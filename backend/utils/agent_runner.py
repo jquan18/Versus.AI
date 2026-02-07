@@ -370,6 +370,7 @@ CRITICAL BROWSER INTERACTION RULES:
             return None
         thought_lower = thought.lower()
 
+        # Check persona-specific triggers
         for trigger in self.persona.triggers:
             trigger_lower = trigger.lower()
 
@@ -380,6 +381,40 @@ CRITICAL BROWSER INTERACTION RULES:
             # URL-based checks
             if "non-https" in trigger_lower and not current_url.startswith("https://"):
                 return "Non-HTTPS connection detected"
+
+        # NEW: Check for general expressions of the metric (impatience/frustration/alarm)
+        # These catch when the agent expresses the metric feeling without specific triggers
+        metric_name = self.persona.metric_name.lower()
+
+        if metric_name == "impatience":
+            impatience_phrases = [
+                "giving up", "too slow", "taking too long", "waste of time",
+                "impatient", "frustrated with speed", "painfully slow",
+                "unacceptably slow", "quit", "quitting"
+            ]
+            for phrase in impatience_phrases:
+                if phrase in thought_lower:
+                    return f"Expressing impatience: {phrase}"
+
+        elif metric_name == "frustration":
+            frustration_phrases = [
+                "frustrated", "confusing", "can't find", "unclear",
+                "difficult to", "hard to", "giving up", "too hard",
+                "doesn't make sense", "lost", "confused", "quit", "quitting"
+            ]
+            for phrase in frustration_phrases:
+                if phrase in thought_lower:
+                    return f"Expressing frustration: {phrase}"
+
+        elif metric_name == "alarm_level":
+            alarm_phrases = [
+                "security concern", "unsafe", "suspicious", "worried",
+                "alarming", "red flag", "security issue", "privacy concern",
+                "not secure", "dangerous", "concerning", "quit", "quitting"
+            ]
+            for phrase in alarm_phrases:
+                if phrase in thought_lower:
+                    return f"Expressing alarm: {phrase}"
 
         return None
 
