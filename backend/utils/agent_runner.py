@@ -7,10 +7,13 @@ Handles:
 - Metric tracking (frustration, impatience, alarm_level)
 - Screenshot capture and thought extraction
 - Quit threshold enforcement
+- Human-like interaction delays for anti-bot stealth
 """
+import asyncio
 import base64
 import io
 import logging
+import random
 from datetime import datetime
 from typing import Optional, Callable, Dict, Any
 from browser_use import Agent, Browser
@@ -34,7 +37,8 @@ class PersonaAgent:
         llm,  # LangChain LLM instance
         websocket_callback: Optional[Callable] = None,
         browser_session: Optional[Browser] = None,
-        network_profile: Optional[NetworkProfile] = None
+        network_profile: Optional[NetworkProfile] = None,
+        ai_instruction: Optional[str] = None
     ):
         """
         Initialize PersonaAgent.
@@ -46,6 +50,7 @@ class PersonaAgent:
             websocket_callback: Async function to broadcast updates
             browser_session: Shared Browser instance (if None, agent creates its own)
             network_profile: Network throttling profile to apply
+            ai_instruction: Custom AI instruction override (defaults to signup flow)
         """
         self.persona = persona
         self.site_url = site_url
@@ -53,6 +58,7 @@ class PersonaAgent:
         self.websocket_callback = websocket_callback
         self.browser_session = browser_session
         self.network_profile = network_profile
+        self.ai_instruction = ai_instruction
 
         # Tracking state
         self.current_metric_value = 0  # Starts at 0, increases with frustration
@@ -60,6 +66,9 @@ class PersonaAgent:
         self.issues_detected = []
         self.should_quit = False
         self._throttling_applied = False
+        # Store thought history WITHOUT screenshots to prevent OOM.
+        # Only the current step's screenshot is sent via WebSocket;
+        # the frontend accumulates per-step screenshots locally.
         self.thought_history: list[AgentThoughtEntry] = []
 
         # Build persona-specific system prompt
@@ -79,16 +88,22 @@ class PersonaAgent:
         Returns:
             Task string with persona context and goal
         """
-        return f"""
-You are {self.persona.name}, a {self.persona.age}-year-old user testing the signup flow at {self.site_url}.
+        # Use custom instruction if provided, otherwise default to signup flow
+        if self.ai_instruction:
+            goal_text = self.ai_instruction
+        else:
+            goal_text = "Complete the signup process"
 
-Your goal: Complete the signup process while staying in character as someone with these traits:
+        return f"""
+You are {self.persona.name}, a {self.persona.age}-year-old user at {self.site_url}.
+
+Your goal: {goal_text} — while staying in character as someone with these traits:
 {self.persona.traits}
 
 Your triggers (things that frustrate you):
 {', '.join(self.persona.triggers)}
 
-Start by navigating to {self.site_url} and attempt to complete the signup flow.
+Start by navigating to {self.site_url} and attempt to {goal_text.lower()}.
 Think out loud about your experience and report any issues you encounter.
 
 CRITICAL BROWSER INTERACTION RULES:
@@ -111,9 +126,18 @@ CRITICAL BROWSER INTERACTION RULES:
         """
         Hook called after each browser action.
 
-        Captures state, takes screenshot, extracts thought, and streams update.
+        Captures state, takes screenshot, extracts thought, streams update,
+        and adds human-like random delays between steps.
         """
         self.step_count += 1
+
+        # ── Human-like random delay between actions (anti-bot) ──
+        delay = random.uniform(0.8, 2.5)
+        self.logger.debug(f"Step {self.step_count}: Anti-bot delay {delay:.1f}s")
+        await asyncio.sleep(delay)
+
+        # ── Simulate human-like mouse movement via CDP ──
+        await self._simulate_mouse_movement(agent)
 
         # Apply network throttling on first step (browser is now started)
         if not self._throttling_applied and self.network_profile and self.browser_session:
@@ -140,7 +164,6 @@ CRITICAL BROWSER INTERACTION RULES:
             thoughts = agent.history.model_thoughts()
             if thoughts:
                 last_thought = thoughts[-1]
-                # Extract thinking field from AgentBrain object
                 if hasattr(last_thought, 'thinking'):
                     thought = last_thought.thinking or ""
                 if hasattr(last_thought, 'evaluation'):
@@ -165,43 +188,32 @@ CRITICAL BROWSER INTERACTION RULES:
                     except Exception:
                         action_text = ""
 
-        # Capture screenshot - try multiple methods for reliability
+        # ── Capture & resize screenshot ──
+        # Resize immediately to prevent large base64 strings from living in memory.
         screenshot_b64 = ""
         try:
-            # Method 1: Use screenshot from browser state summary (already captured above)
             if state and state.screenshot:
                 ss = state.screenshot
-                # state.screenshot is already base64 string from browser-use
-                if ss.startswith("data:image"):
-                    screenshot_b64 = ss
-                else:
-                    screenshot_b64 = f"data:image/png;base64,{ss}"
-                self.logger.info(f"Step {self.step_count}: Screenshot from state summary ({len(ss)} chars)")
+                if not ss.startswith("data:image"):
+                    ss = f"data:image/png;base64,{ss}"
+                # Resize right away to keep memory low
+                screenshot_b64 = self._resize_screenshot(ss)
+                self.logger.info(f"Step {self.step_count}: Screenshot captured ({len(screenshot_b64)} chars after resize)")
         except Exception as e:
             self.logger.warning(f"Step {self.step_count}: Failed to get screenshot from state: {e}")
 
         if not screenshot_b64:
             try:
-                # Method 2: Direct take_screenshot call as fallback
                 if agent.browser_session:
                     raw_bytes = await agent.browser_session.take_screenshot()
                     if raw_bytes:
                         b64_str = base64.b64encode(raw_bytes).decode('utf-8')
-                        screenshot_b64 = f"data:image/png;base64,{b64_str}"
-                        self.logger.info(f"Step {self.step_count}: Screenshot from take_screenshot ({len(b64_str)} chars)")
-                    else:
-                        self.logger.warning(f"Step {self.step_count}: take_screenshot returned empty bytes")
-                else:
-                    self.logger.warning(f"Step {self.step_count}: No browser_session available for screenshot")
+                        raw_data_uri = f"data:image/png;base64,{b64_str}"
+                        screenshot_b64 = self._resize_screenshot(raw_data_uri)
+                        # Immediately free the large raw string
+                        del raw_bytes, b64_str, raw_data_uri
             except Exception as e:
-                self.logger.error(f"Step {self.step_count}: Screenshot fallback error: {e}", exc_info=True)
-
-        # Resize screenshot to reduce WebSocket payload size (max ~800px wide)
-        if screenshot_b64:
-            screenshot_b64 = self._resize_screenshot(screenshot_b64)
-
-        if not screenshot_b64:
-            self.logger.warning(f"Step {self.step_count}: No screenshot captured for {self.persona.name} on {self.site_url}")
+                self.logger.error(f"Step {self.step_count}: Screenshot fallback error: {e}")
 
         # Update metric value based on triggers
         thought = thought if thought else ""
@@ -215,7 +227,9 @@ CRITICAL BROWSER INTERACTION RULES:
             self.should_quit = True
             agent.pause()
 
-        # Accumulate thought history entry (with screenshot)
+        # Accumulate thought history entry WITHOUT screenshot (prevents OOM).
+        # The current step's screenshot is sent via WebSocket and accumulated
+        # on the frontend side.
         thought_entry = AgentThoughtEntry(
             step_number=self.step_count,
             timestamp=datetime.utcnow().isoformat() + "Z",
@@ -227,46 +241,43 @@ CRITICAL BROWSER INTERACTION RULES:
             action=action_text,
             metric_value=self.current_metric_value,
             issue_detected=issue_detected,
-            screenshot=screenshot_b64
+            screenshot=""  # Do NOT store screenshots in memory
         )
         self.thought_history.append(thought_entry)
 
         # Stream update via WebSocket
         if self.websocket_callback:
-            # Strip screenshots from thought_history to keep WebSocket payload small.
-            # The current step's screenshot is sent in AgentUpdate.screenshot;
-            # the frontend accumulates per-step screenshots locally.
-            lightweight_history = []
-            for e in self.thought_history:
-                entry_dict = e.model_dump()
-                entry_dict["screenshot"] = ""  # strip heavy data
-                lightweight_history.append(entry_dict)
+            try:
+                update = AgentUpdate(
+                    persona=self.persona.name,
+                    site=self.site_url,
+                    timestamp=datetime.utcnow().isoformat() + "Z",
+                    current_url=current_url,
+                    screenshot=screenshot_b64,
+                    thought=thought or "",
+                    metric_value=self.current_metric_value,
+                    metric_name=self.persona.metric_name,
+                    issue_detected=issue_detected,
+                    step_number=self.step_count,
+                    thought_history=[e.model_dump() for e in self.thought_history]
+                )
+                await self.websocket_callback(update.model_dump())
+            except Exception as e:
+                self.logger.error(f"Step {self.step_count}: WebSocket broadcast error: {e}")
 
-            update = AgentUpdate(
-                persona=self.persona.name,
-                site=self.site_url,
-                timestamp=datetime.utcnow().isoformat() + "Z",
-                current_url=current_url,
-                screenshot=screenshot_b64,
-                thought=thought or "",
-                metric_value=self.current_metric_value,
-                metric_name=self.persona.metric_name,
-                issue_detected=issue_detected,
-                step_number=self.step_count,
-                thought_history=lightweight_history
-            )
-            await self.websocket_callback(update.model_dump())
+        # Explicitly free the screenshot string now that it's been sent
+        del screenshot_b64
 
-    def _resize_screenshot(self, screenshot_b64: str, max_width: int = 800) -> str:
+    def _resize_screenshot(self, screenshot_b64: str, max_width: int = 640) -> str:
         """
-        Resize a base64 screenshot to reduce payload size for WebSocket.
+        Aggressively resize and compress a base64 screenshot to prevent OOM.
 
         Args:
             screenshot_b64: Base64-encoded screenshot with data URI prefix
-            max_width: Maximum width in pixels
+            max_width: Maximum width in pixels (reduced from 800 to 640)
 
         Returns:
-            Resized base64-encoded screenshot
+            Resized, JPEG-compressed base64-encoded screenshot
         """
         try:
             from PIL import Image
@@ -281,19 +292,23 @@ CRITICAL BROWSER INTERACTION RULES:
             raw_bytes = base64.b64decode(b64_data)
             img = Image.open(io.BytesIO(raw_bytes))
 
-            # Only resize if wider than max_width
+            # Always resize if wider than max_width
             if img.width > max_width:
                 ratio = max_width / img.width
                 new_height = int(img.height * ratio)
                 img = img.resize((max_width, new_height), Image.LANCZOS)
 
-            # Re-encode as JPEG for smaller size
+            # Re-encode as JPEG with lower quality for smaller payload
             buffer = io.BytesIO()
-            img.save(buffer, format="JPEG", quality=70)
+            img.save(buffer, format="JPEG", quality=50, optimize=True)
             b64_str = base64.b64encode(buffer.getvalue()).decode('utf-8')
+
+            # Free intermediates
+            del raw_bytes, buffer
+
             return f"data:image/jpeg;base64,{b64_str}"
         except ImportError:
-            self.logger.debug("Pillow not installed, sending full-size screenshot")
+            self.logger.warning("Pillow not installed — screenshots will be large and may cause OOM!")
             return screenshot_b64
         except Exception as e:
             self.logger.warning(f"Screenshot resize failed: {e}")
@@ -330,34 +345,36 @@ CRITICAL BROWSER INTERACTION RULES:
 
     async def run(self) -> Dict[str, Any]:
         """
-        Run the persona agent through the signup flow.
+        Run the persona agent through the target flow.
 
         Returns:
             Dict with execution results (completion status, metrics, issues)
         """
-        # Create browser-use Agent with persona prompt and its own browser
+        # Create browser-use Agent with persona prompt and stealth config
         agent = Agent(
             task=self.task,
             llm=self.llm,
             extend_system_message=self.system_prompt,
-            use_vision=True,  # Enable vision for screenshot analysis
-            browser_session=self.browser_session  # Each agent has its own browser
+            use_vision=True,
+            browser_session=self.browser_session,  # Each agent has its own browser
         )
 
-        # Run agent with lifecycle hook
-        # Network throttling is applied inside _on_step_end on first step
-        # (after browser is started and CDP session is available)
-
-        # Run agent with lifecycle hook
         try:
             history = await agent.run(
                 on_step_end=self._on_step_end,
                 max_steps=self.persona.browser_config.max_steps
             )
 
-            # Determine completion status
             completed = not self.should_quit
             final_result = history.final_result() if history else "Unknown"
+
+            # Create and broadcast summary
+            await self._broadcast_summary(
+                final_result=final_result or "Agent completed",
+                completed=completed,
+                quit_reason="Exceeded quit threshold" if self.should_quit else None,
+                error=None
+            )
 
             return {
                 "persona": self.persona.name,
@@ -373,6 +390,15 @@ CRITICAL BROWSER INTERACTION RULES:
 
         except Exception as e:
             self.logger.error(f"Agent error for {self.persona.name} on {self.site_url}: {e}", exc_info=True)
+
+            # Create and broadcast error summary
+            await self._broadcast_summary(
+                final_result=f"Agent encountered an error: {e}",
+                completed=False,
+                quit_reason=None,
+                error=str(e)
+            )
+
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
@@ -384,8 +410,113 @@ CRITICAL BROWSER INTERACTION RULES:
                 "thought_history": [e.model_dump() for e in self.thought_history]
             }
 
-        # NOTE: No finally block with browser cleanup
-        # Browser is managed by test orchestrator when using shared browser
+    async def _broadcast_summary(
+        self,
+        final_result: str,
+        completed: bool,
+        quit_reason: Optional[str],
+        error: Optional[str]
+    ):
+        """
+        Create a summary thought entry and broadcast it as the final WebSocket update.
+
+        Args:
+            final_result: The agent's final result text
+            completed: Whether the agent completed successfully
+            quit_reason: Reason for quitting (if applicable)
+            error: Error message (if applicable)
+        """
+        last_url = self.thought_history[-1].current_url if self.thought_history else self.site_url
+
+        # Build evaluation line
+        if error:
+            eval_text = f"Error: {error}"
+        elif completed:
+            eval_text = "Completed successfully"
+        else:
+            eval_text = f"Quit: {quit_reason}" if quit_reason else "Did not complete"
+
+        issues_text = "; ".join(self.issues_detected) if self.issues_detected else "None"
+
+        summary_entry = AgentThoughtEntry(
+            step_number=self.step_count + 1,
+            timestamp=datetime.utcnow().isoformat() + "Z",
+            current_url=last_url,
+            thought=final_result,
+            evaluation=eval_text,
+            memory=f"Total steps: {self.step_count}. Issues found: {len(self.issues_detected)}. Issues: {issues_text}",
+            next_goal="",
+            action="done",
+            metric_value=self.current_metric_value,
+            issue_detected=None,
+            screenshot="",
+            is_summary=True
+        )
+        self.thought_history.append(summary_entry)
+
+        if self.websocket_callback:
+            try:
+                update = AgentUpdate(
+                    persona=self.persona.name,
+                    site=self.site_url,
+                    timestamp=datetime.utcnow().isoformat() + "Z",
+                    current_url=last_url,
+                    screenshot="",
+                    thought=final_result,
+                    metric_value=self.current_metric_value,
+                    metric_name=self.persona.metric_name,
+                    issue_detected=None,
+                    step_number=self.step_count + 1,
+                    thought_history=[e.model_dump() for e in self.thought_history],
+                    is_done=True
+                )
+                await self.websocket_callback(update.model_dump())
+            except Exception as e:
+                self.logger.error(f"Summary broadcast error: {e}")
+
+    async def _simulate_mouse_movement(self, agent: Agent):
+        """
+        Simulate human-like mouse movement via CDP Input.dispatchMouseEvent.
+
+        Moves the mouse through several random waypoints with slight pauses,
+        mimicking natural cursor drift that bot detectors look for.
+        """
+        try:
+            if not agent.browser_session:
+                return
+
+            # Get a CDP session from the browser
+            cdp_session = None
+            # browser-use exposes CDP through internal state
+            if hasattr(agent.browser_session, '_context') and agent.browser_session._context:
+                pages = agent.browser_session._context.pages
+                if pages:
+                    cdp = await pages[0].context.new_cdp_session(pages[0])
+                    cdp_session = cdp
+
+            if not cdp_session:
+                return
+
+            # Generate 3-6 random waypoints to move through
+            num_points = random.randint(3, 6)
+            points = [
+                (random.randint(100, 1200), random.randint(100, 800))
+                for _ in range(num_points)
+            ]
+
+            for x, y in points:
+                await cdp_session.send("Input.dispatchMouseEvent", {
+                    "type": "mouseMoved",
+                    "x": x,
+                    "y": y,
+                })
+                await asyncio.sleep(random.uniform(0.02, 0.08))
+
+            await cdp_session.detach()
+
+        except Exception as e:
+            # Non-critical — don't let mouse simulation errors break the test
+            self.logger.debug(f"Mouse simulation skipped: {e}")
 
     async def _apply_network_throttling(self, agent: Agent):
         """

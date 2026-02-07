@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
-import { WS_URL } from '@/app/lib/constants';
+import { WS_URL, NETWORK_PROFILES } from '@/app/lib/constants';
 import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry } from '@/app/lib/types';
 
 /** Strip trailing slashes so keys match regardless of Pydantic HttpUrl normalization */
@@ -10,21 +10,56 @@ function normalizeUrl(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
+// ============================================
+// Preset AI Instructions
+// ============================================
+const AI_INSTRUCTION_PRESETS = [
+  {
+    label: 'Signup Flow',
+    value: 'Complete the signup/registration process on the website',
+    icon: '📝',
+  },
+  {
+    label: 'Browse & Evaluate',
+    value: 'Browse the website and evaluate the overall user experience, navigation, and content quality without registering',
+    icon: '👁️',
+  },
+  {
+    label: 'Login Flow',
+    value: 'Attempt to find and navigate the login flow, evaluate the login page UX',
+    icon: '🔑',
+  },
+  {
+    label: 'Pricing Check',
+    value: 'Find and evaluate the pricing page, compare plan options and clarity of pricing information',
+    icon: '💰',
+  },
+  {
+    label: 'Custom',
+    value: '',
+    icon: '✏️',
+  },
+];
+
 export default function Dashboard() {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
   const [testRunning, setTestRunning] = useState(false);
   const [testId, setTestId] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const [wsConnected, setWsConnected] = useState(false);
 
   // Accumulate per-step screenshots across WebSocket updates
-  // Key: agentKey (persona-site), Value: Map of stepNumber -> screenshot
   const screenshotMapRef = useRef<Record<string, Record<number, string>>>({});
 
   // URLs
   const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
   const [competitorUrl, setCompetitorUrl] = useState('https://plus500.com/signup');
-  const [networkProfile, setNetworkProfile] = useState<'4G' | '3G' | 'Slow3G'>('4G');
+  const [networkProfile, setNetworkProfile] = useState<'4G' | '3G' | 'Slow3G' | 'NoThrottle'>('4G');
+
+  // AI Instruction
+  const [selectedPreset, setSelectedPreset] = useState(0); // index into presets
+  const [aiInstruction, setAiInstruction] = useState(AI_INSTRUCTION_PRESETS[0].value);
 
   // Load personas on mount
   useEffect(() => {
@@ -37,6 +72,7 @@ export default function Dashboard() {
 
     ws.onopen = () => {
       console.log('WebSocket connected');
+      setWsConnected(true);
     };
 
     ws.onmessage = (event) => {
@@ -46,7 +82,6 @@ export default function Dashboard() {
           const update = message as AgentUpdate;
           const key = `${update.persona}-${normalizeUrl(update.site)}`;
 
-          // Accumulate screenshot for this step
           if (update.screenshot) {
             if (!screenshotMapRef.current[key]) {
               screenshotMapRef.current[key] = {};
@@ -63,19 +98,11 @@ export default function Dashboard() {
       }
     };
 
-    ws.onerror = (error) => {
-      console.error('WebSocket error:', error);
-    };
-
-    ws.onclose = () => {
-      console.log('WebSocket disconnected');
-    };
+    ws.onerror = () => setWsConnected(false);
+    ws.onclose = () => setWsConnected(false);
 
     wsRef.current = ws;
-
-    return () => {
-      ws.close();
-    };
+    return () => { ws.close(); };
   }, []);
 
   const loadPersonas = async () => {
@@ -104,11 +131,17 @@ export default function Dashboard() {
       return;
     }
 
+    if (!aiInstruction.trim()) {
+      alert('Please provide an AI instruction');
+      return;
+    }
+
     const config: TestConfig = {
       deriv_url: derivUrl,
       competitor_url: competitorUrl,
       network_profile: networkProfile,
-      enabled_persona_ids: enabledPersonaIds
+      enabled_persona_ids: enabledPersonaIds,
+      ai_instruction: aiInstruction.trim(),
     };
 
     try {
@@ -125,7 +158,6 @@ export default function Dashboard() {
 
   const stopTest = async () => {
     if (!testId) return;
-
     try {
       await apiClient.stopTest(testId);
       setTestRunning(false);
@@ -144,179 +176,357 @@ export default function Dashboard() {
   const openLogModal = (personaName: string, siteLabel: string, key: string) => {
     const update = agentUpdates[key];
     if (update && update.thought_history && update.thought_history.length > 0) {
-      // Merge accumulated screenshots into thought_history entries
       const screenshots = screenshotMapRef.current[key] || {};
       const enrichedHistory = update.thought_history.map(entry => ({
         ...entry,
         screenshot: screenshots[entry.step_number] || entry.screenshot || '',
       }));
-      setLogModalTitle(`${personaName} - ${siteLabel}`);
+      setLogModalTitle(`${personaName} — ${siteLabel}`);
       setLogModalEntries(enrichedHistory);
       setLogModalOpen(true);
     }
   };
 
+  const handlePresetSelect = (index: number) => {
+    setSelectedPreset(index);
+    if (AI_INSTRUCTION_PRESETS[index].value) {
+      setAiInstruction(AI_INSTRUCTION_PRESETS[index].value);
+    }
+  };
+
+  const enabledCount = personas.filter(p => p.enabled).length;
+  const totalAgents = enabledCount * 2; // each persona × 2 sites
+
   return (
-    <div className="min-h-screen bg-slate-900 text-white p-8">
-      <div className="max-w-7xl mx-auto">
-        <h1 className="text-4xl font-bold mb-8">Versus.AI Dashboard</h1>
-
-        {/* Test Controls */}
-        <div className="bg-slate-800 rounded-lg p-6 mb-8">
-          <h2 className="text-2xl font-semibold mb-4">Test Configuration</h2>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-            <div>
-              <label className="block text-sm font-medium mb-2">Deriv URL</label>
-              <input
-                type="text"
-                value={derivUrl}
-                onChange={(e) => setDerivUrl(e.target.value)}
-                className="w-full px-4 py-2 bg-slate-700 rounded border border-slate-600 focus:outline-none focus:border-purple-500"
-                disabled={testRunning}
-              />
+    <div className="min-h-screen aurora-bg text-white noise-overlay">
+      {/* Top bar */}
+      <header className="sticky top-0 z-40 border-b border-white/5 bg-black/40 backdrop-blur-xl">
+        <div className="max-w-[1600px] mx-auto px-6 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-purple-600 flex items-center justify-center text-sm font-bold">V</div>
+            <h1 className="text-lg font-semibold tracking-tight">Versus.AI</h1>
+            <span className="text-xs text-white/40 hidden sm:inline">Dashboard</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ${wsConnected ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'}`} />
+              {wsConnected ? 'Connected' : 'Disconnected'}
             </div>
+            {testRunning && (
+              <div className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-purple-500/10 text-purple-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
+                Test Running
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
 
-            <div>
-              <label className="block text-sm font-medium mb-2">Competitor URL</label>
-              <input
-                type="text"
-                value={competitorUrl}
-                onChange={(e) => setCompetitorUrl(e.target.value)}
-                className="w-full px-4 py-2 bg-slate-700 rounded border border-slate-600 focus:outline-none focus:border-purple-500"
-                disabled={testRunning}
-              />
-            </div>
+      <main className="max-w-[1600px] mx-auto px-6 py-8 space-y-6">
+        {/* Section 1: Test Configuration */}
+        <section className="glass rounded-2xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-white/5 flex items-center gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-cyan-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            <h2 className="text-base font-semibold">Test Configuration</h2>
           </div>
 
-          <div className="mb-4">
-            <label className="block text-sm font-medium mb-2">Network Profile</label>
-            <select
-              value={networkProfile}
-              onChange={(e) => setNetworkProfile(e.target.value as any)}
-              className="px-4 py-2 bg-slate-700 rounded border border-slate-600 focus:outline-none focus:border-purple-500"
-              disabled={testRunning}
-            >
-              <option value="4G">4G (4 Mbps)</option>
-              <option value="3G">3G (1.6 Mbps)</option>
-              <option value="Slow3G">Slow 3G (500 Kbps)</option>
-            </select>
-          </div>
-
-          <div className="mb-6">
-            <h3 className="text-lg font-medium mb-3">Select Personas</h3>
-            <div className="flex gap-4">
-              {personas.map(persona => (
-                <label key={persona.id} className="flex items-center gap-2 cursor-pointer">
+          <div className="p-6 space-y-6">
+            {/* URLs */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-white/60 uppercase tracking-wider">Target URL (Deriv)</label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-3 flex items-center text-cyan-400/60">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                    </svg>
+                  </span>
                   <input
-                    type="checkbox"
-                    checked={persona.enabled}
-                    onChange={(e) => togglePersona(persona.id, e.target.checked)}
+                    type="text"
+                    value={derivUrl}
+                    onChange={(e) => setDerivUrl(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 bg-white/5 rounded-xl border border-white/10 text-sm focus:outline-none focus:border-cyan-400/50 focus:ring-1 focus:ring-cyan-400/20 transition-all placeholder:text-white/20"
+                    placeholder="https://deriv.com/signup"
                     disabled={testRunning}
-                    className="w-5 h-5"
                   />
-                  <span>{persona.icon} {persona.name}</span>
-                </label>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-white/60 uppercase tracking-wider">Competitor URL</label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-3 flex items-center text-purple-400/60">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                    </svg>
+                  </span>
+                  <input
+                    type="text"
+                    value={competitorUrl}
+                    onChange={(e) => setCompetitorUrl(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 bg-white/5 rounded-xl border border-white/10 text-sm focus:outline-none focus:border-purple-400/50 focus:ring-1 focus:ring-purple-400/20 transition-all placeholder:text-white/20"
+                    placeholder="https://plus500.com/signup"
+                    disabled={testRunning}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Network Profile */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-white/60 uppercase tracking-wider">Network Profile</label>
+              <div className="flex flex-wrap gap-2">
+                {NETWORK_PROFILES.map((profile) => (
+                  <button
+                    key={profile.value}
+                    onClick={() => setNetworkProfile(profile.value)}
+                    disabled={testRunning}
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-all border ${
+                      networkProfile === profile.value
+                        ? 'bg-cyan-400/10 border-cyan-400/40 text-cyan-300 shadow-[0_0_12px_rgba(0,240,255,0.1)]'
+                        : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
+                    } disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    <span className="block">{profile.label}</span>
+                    <span className="block text-[10px] mt-0.5 opacity-60">{profile.description}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Section 2: AI Instruction */}
+        <section className="glass rounded-2xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-white/5 flex items-center gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+            </svg>
+            <h2 className="text-base font-semibold">AI Task Instruction</h2>
+            <span className="text-xs text-white/30 ml-1">Tell the AI what to do on the websites</span>
+          </div>
+
+          <div className="p-6 space-y-4">
+            {/* Preset buttons */}
+            <div className="flex flex-wrap gap-2">
+              {AI_INSTRUCTION_PRESETS.map((preset, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => handlePresetSelect(idx)}
+                  disabled={testRunning}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium transition-all border ${
+                    selectedPreset === idx
+                      ? 'bg-purple-500/15 border-purple-400/40 text-purple-300 shadow-[0_0_12px_rgba(168,85,247,0.1)]'
+                      : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
+                  } disabled:opacity-40 disabled:cursor-not-allowed`}
+                >
+                  <span>{preset.icon}</span>
+                  <span>{preset.label}</span>
+                </button>
               ))}
             </div>
+
+            {/* Instruction textarea */}
+            <div className="relative">
+              <textarea
+                value={aiInstruction}
+                onChange={(e) => {
+                  setAiInstruction(e.target.value);
+                  // If user types custom text, switch to "Custom" preset
+                  const matchIdx = AI_INSTRUCTION_PRESETS.findIndex(p => p.value === e.target.value);
+                  setSelectedPreset(matchIdx >= 0 ? matchIdx : AI_INSTRUCTION_PRESETS.length - 1);
+                }}
+                disabled={testRunning}
+                rows={3}
+                className="w-full px-4 py-3 bg-white/5 rounded-xl border border-white/10 text-sm focus:outline-none focus:border-purple-400/50 focus:ring-1 focus:ring-purple-400/20 transition-all placeholder:text-white/20 resize-none"
+                placeholder="E.g. Browse the website and evaluate the homepage UX without registering..."
+              />
+              <div className="absolute bottom-2 right-3 text-[10px] text-white/20">
+                {aiInstruction.length} chars
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Section 3: Personas */}
+        <section className="glass rounded-2xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-white/5 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+              </svg>
+              <h2 className="text-base font-semibold">Persona Agents</h2>
+            </div>
+            <span className="text-xs text-white/40">{enabledCount} of {personas.length} enabled · {totalAgents} agents will run</span>
           </div>
 
+          <div className="p-6">
+            {personas.length === 0 ? (
+              <div className="text-center py-8 text-white/30 text-sm">Loading personas...</div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {personas.map(persona => {
+                  const archetypeColors: Record<string, string> = {
+                    accessibility_focused: 'from-purple-500/20 to-purple-900/10 border-purple-500/20',
+                    speed_focused: 'from-blue-500/20 to-blue-900/10 border-blue-500/20',
+                    security_focused: 'from-emerald-500/20 to-emerald-900/10 border-emerald-500/20',
+                    custom: 'from-gray-500/20 to-gray-900/10 border-gray-500/20',
+                  };
+                  const colorClass = archetypeColors[persona.archetype] || archetypeColors.custom;
+
+                  return (
+                    <button
+                      key={persona.id}
+                      onClick={() => !testRunning && togglePersona(persona.id, !persona.enabled)}
+                      disabled={testRunning}
+                      className={`relative text-left p-4 rounded-xl border transition-all ${
+                        persona.enabled
+                          ? `bg-gradient-to-br ${colorClass} shadow-lg`
+                          : 'bg-white/[0.02] border-white/5 opacity-50 hover:opacity-70'
+                      } disabled:cursor-not-allowed group`}
+                    >
+                      {/* Enabled indicator */}
+                      <div className={`absolute top-3 right-3 w-2.5 h-2.5 rounded-full transition-all ${
+                        persona.enabled ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]' : 'bg-white/10'
+                      }`} />
+
+                      <div className="flex items-center gap-3 mb-2">
+                        <span className="text-2xl">{persona.icon}</span>
+                        <div>
+                          <div className="font-medium text-sm">{persona.name}</div>
+                          <div className="text-[11px] text-white/40">{persona.age}yo · {persona.archetype.replace('_', ' ')}</div>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-white/30 line-clamp-2 leading-relaxed">{persona.traits}</p>
+
+                      {/* Metric badge */}
+                      <div className="mt-2 flex items-center gap-2">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-white/40 capitalize">
+                          {persona.metric_name}
+                        </span>
+                        <span className="text-[10px] text-white/25">
+                          Quit @ {persona.quit_threshold}/10
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Start/Stop Button */}
+        <div className="flex items-center justify-center gap-4">
           <button
             onClick={testRunning ? stopTest : startTest}
-            className={`px-6 py-3 rounded-lg font-semibold ${
+            disabled={!wsConnected}
+            className={`relative px-10 py-3.5 rounded-2xl font-semibold text-sm tracking-wide transition-all ${
               testRunning
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-purple-600 hover:bg-purple-700'
-            } transition-colors`}
+                ? 'bg-red-500/80 hover:bg-red-500 text-white shadow-[0_0_30px_rgba(239,68,68,0.2)]'
+                : 'bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-white shadow-[0_0_30px_rgba(0,240,255,0.15)]'
+            } disabled:opacity-30 disabled:cursor-not-allowed btn-shimmer`}
           >
-            {testRunning ? 'Stop Test' : 'Start Test'}
+            {testRunning ? (
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+                  <rect x="6" y="6" width="12" height="12" rx="1" />
+                </svg>
+                Stop Test
+              </span>
+            ) : (
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+                Launch Test
+              </span>
+            )}
           </button>
         </div>
 
-        {/* Agent Views */}
-        {testRunning && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {enabledPersonas.flatMap(persona => {
-              const derivKey = `${persona.name}-${normalizeUrl(derivUrl)}`;
-              const competitorKey = `${persona.name}-${normalizeUrl(competitorUrl)}`;
-              return [
-                <div key={`${persona.id}-deriv`} className="bg-slate-800 rounded-lg p-4">
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-xl font-semibold">
-                      {persona.icon} {persona.name} - Deriv
-                    </h3>
-                    {agentUpdates[derivKey]?.thought_history?.length > 0 && (
-                      <button
-                        onClick={() => openLogModal(persona.name, 'Deriv', derivKey)}
-                        className="px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-700 rounded-md transition-colors flex items-center gap-1.5"
-                        title="View agent thought history"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                        </svg>
-                        View Logs
-                      </button>
-                    )}
-                  </div>
-                  {agentUpdates[derivKey] ? (
-                    <AgentView update={agentUpdates[derivKey]} />
-                  ) : (
-                    <div className="text-slate-400 text-center py-8">Waiting for updates...</div>
-                  )}
-                </div>,
+        {/* Agent Views - Live Test Results */}
+        {(testRunning || Object.keys(agentUpdates).length > 0) && enabledPersonas.length > 0 && (
+          <section className="space-y-4">
+            <div className="flex items-center gap-2 px-1">
+              {testRunning ? (
+                <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
+              ) : (
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              )}
+              <h2 className="text-base font-semibold text-white/80">
+                {testRunning ? 'Live Agent Activity' : 'Test Results'}
+              </h2>
+              <span className="text-xs text-white/30">
+                {testRunning
+                  ? `${Object.keys(agentUpdates).length} of ${totalAgents} agents reporting`
+                  : `${Object.keys(agentUpdates).length} agents completed`}
+              </span>
+            </div>
 
-                <div key={`${persona.id}-competitor`} className="bg-slate-800 rounded-lg p-4">
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-xl font-semibold">
-                      {persona.icon} {persona.name} - Competitor
-                    </h3>
-                    {agentUpdates[competitorKey]?.thought_history?.length > 0 && (
-                      <button
-                        onClick={() => openLogModal(persona.name, 'Competitor', competitorKey)}
-                        className="px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-700 rounded-md transition-colors flex items-center gap-1.5"
-                        title="View agent thought history"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                        </svg>
-                        View Logs
-                      </button>
-                    )}
-                  </div>
-                  {agentUpdates[competitorKey] ? (
-                    <AgentView update={agentUpdates[competitorKey]} />
-                  ) : (
-                    <div className="text-slate-400 text-center py-8">Waiting for updates...</div>
-                  )}
-                </div>
-              ];
-            })}
-          </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {enabledPersonas.flatMap(persona => {
+                const derivKey = `${persona.name}-${normalizeUrl(derivUrl)}`;
+                const competitorKey = `${persona.name}-${normalizeUrl(competitorUrl)}`;
+                return [
+                  <AgentCard
+                    key={`${persona.id}-deriv`}
+                    persona={persona}
+                    siteLabel="Deriv"
+                    siteColor="cyan"
+                    agentKey={derivKey}
+                    update={agentUpdates[derivKey]}
+                    onViewLogs={() => openLogModal(persona.name, 'Deriv', derivKey)}
+                  />,
+                  <AgentCard
+                    key={`${persona.id}-competitor`}
+                    persona={persona}
+                    siteLabel="Competitor"
+                    siteColor="purple"
+                    agentKey={competitorKey}
+                    update={agentUpdates[competitorKey]}
+                    onViewLogs={() => openLogModal(persona.name, 'Competitor', competitorKey)}
+                  />,
+                ];
+              })}
+            </div>
+          </section>
         )}
 
+        {/* Empty state */}
         {!testRunning && Object.keys(agentUpdates).length === 0 && (
-          <div className="text-center text-slate-400 py-16">
-            <p className="text-xl">Configure your test and click "Start Test" to begin</p>
+          <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
+            <div className="w-20 h-20 rounded-full bg-white/[0.03] border border-white/5 flex items-center justify-center">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-white/15" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <div>
+              <p className="text-white/40 text-sm font-medium">No test running</p>
+              <p className="text-white/20 text-xs mt-1">Configure your test above and click &quot;Launch Test&quot; to begin</p>
+            </div>
           </div>
         )}
-      </div>
+      </main>
+
       {/* Thought History Log Modal */}
       {logModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-slate-800 rounded-xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-slate-700">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-4" onClick={() => setLogModalOpen(false)}>
+          <div className="bg-[#0d0d0d] rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-white/10" onClick={e => e.stopPropagation()}>
             {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700">
-              <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <div className="flex items-center justify-between px-6 py-4 border-b border-white/5">
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                 </svg>
                 Thought History — {logModalTitle}
               </h2>
-              <button
-                onClick={() => setLogModalOpen(false)}
-                className="text-slate-400 hover:text-white transition-colors p-1"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <button onClick={() => setLogModalOpen(false)} className="text-white/30 hover:text-white transition-colors p-1.5 hover:bg-white/5 rounded-lg">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                 </svg>
               </button>
@@ -325,132 +535,222 @@ export default function Dashboard() {
             {/* Modal Body */}
             <div className="overflow-y-auto flex-1 px-6 py-4 space-y-3">
               {logModalEntries.length === 0 ? (
-                <div className="text-slate-400 text-center py-8">No thought history recorded yet.</div>
+                <div className="text-white/30 text-center py-8 text-sm">No thought history recorded yet.</div>
               ) : (
-                logModalEntries.map((entry, idx) => (
-                  <div key={idx} className="bg-slate-900 rounded-lg p-4 border border-slate-700">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-bold text-indigo-400">Step {entry.step_number}</span>
-                      <span className="text-xs text-slate-500">{new Date(entry.timestamp).toLocaleTimeString()}</span>
-                    </div>
-                    <div className="text-xs text-slate-500 mb-2 truncate">{entry.current_url}</div>
+                logModalEntries.map((entry, idx) =>
+                  entry.is_summary ? (
+                    /* ── Summary Card ── */
+                    <div key={idx} className="rounded-xl p-5 border-2 border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-cyan-500/5 to-transparent">
+                      <div className="flex items-center gap-2 mb-3">
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
+                          Summary
+                        </span>
+                        <span className="text-[10px] text-white/30">{new Date(entry.timestamp).toLocaleTimeString()}</span>
+                      </div>
 
-                    {entry.screenshot && (
-                      <div className="mb-3">
-                        <img
-                          src={entry.screenshot}
-                          alt={`Step ${entry.step_number} screenshot`}
-                          className="w-full rounded border border-slate-700"
-                        />
+                      {/* Final Result */}
+                      <div className="bg-black/20 rounded-lg p-4 mb-3 border border-white/5">
+                        <div className="text-[10px] font-medium text-emerald-400/70 uppercase tracking-wider mb-1.5">Final Result</div>
+                        <div className="text-sm text-white/70 leading-relaxed whitespace-pre-wrap">{entry.thought}</div>
                       </div>
-                    )}
 
-                    {entry.evaluation && (
-                      <div className="mb-1.5">
-                        <span className="text-xs font-semibold text-yellow-400">❔ Eval: </span>
-                        <span className="text-xs text-slate-300">{entry.evaluation}</span>
+                      {/* Stats Row */}
+                      <div className="flex flex-wrap gap-2 mb-3">
+                        {entry.evaluation && (
+                          <span className={`text-[10px] font-medium px-2.5 py-1 rounded-full border ${
+                            entry.evaluation.startsWith('Completed')
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                              : 'bg-red-500/10 text-red-400 border-red-500/20'
+                          }`}>
+                            {entry.evaluation}
+                          </span>
+                        )}
+                        <MetricPill value={entry.metric_value} />
                       </div>
-                    )}
-                    {entry.thought && (
-                      <div className="mb-1.5">
-                        <span className="text-xs font-semibold text-purple-400">💭 Thought: </span>
-                        <span className="text-xs text-slate-300">{entry.thought}</span>
-                      </div>
-                    )}
-                    {entry.memory && (
-                      <div className="mb-1.5">
-                        <span className="text-xs font-semibold text-blue-400">🧠 Memory: </span>
-                        <span className="text-xs text-slate-300">{entry.memory}</span>
-                      </div>
-                    )}
-                    {entry.next_goal && (
-                      <div className="mb-1.5">
-                        <span className="text-xs font-semibold text-green-400">🎯 Next Goal: </span>
-                        <span className="text-xs text-slate-300">{entry.next_goal}</span>
-                      </div>
-                    )}
-                    {entry.action && (
-                      <div className="mb-1.5">
-                        <span className="text-xs font-semibold text-cyan-400">▶️ Action: </span>
-                        <span className="text-xs text-slate-300 font-mono">{entry.action}</span>
-                      </div>
-                    )}
 
-                    <div className="flex items-center gap-3 mt-2 pt-2 border-t border-slate-700">
-                      <span className="text-xs text-slate-400">Metric: {entry.metric_value}/10</span>
-                      {entry.issue_detected && (
-                        <span className="text-xs text-red-400">⚠ {entry.issue_detected}</span>
+                      {/* Issues Summary */}
+                      {entry.memory && (
+                        <div className="text-[10px] text-white/40 leading-relaxed">{entry.memory}</div>
                       )}
                     </div>
-                  </div>
-                ))
+                  ) : (
+                    /* ── Regular Step Card ── */
+                    <div key={idx} className="bg-white/[0.03] rounded-xl p-4 border border-white/5">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs font-bold text-cyan-400">Step {entry.step_number}</span>
+                        <span className="text-[10px] text-white/30">{new Date(entry.timestamp).toLocaleTimeString()}</span>
+                      </div>
+                      <div className="text-[10px] text-white/20 mb-2 truncate font-mono">{entry.current_url}</div>
+
+                      {entry.screenshot && (
+                        <div className="mb-3">
+                          <img src={entry.screenshot} alt={`Step ${entry.step_number}`} className="w-full rounded-lg border border-white/5" />
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5 text-xs">
+                        {entry.evaluation && (
+                          <div><span className="font-medium text-yellow-400/80">❔ Eval:</span> <span className="text-white/50">{entry.evaluation}</span></div>
+                        )}
+                        {entry.thought && (
+                          <div><span className="font-medium text-purple-400/80">💭 Thought:</span> <span className="text-white/50">{entry.thought}</span></div>
+                        )}
+                        {entry.memory && (
+                          <div><span className="font-medium text-blue-400/80">🧠 Memory:</span> <span className="text-white/50">{entry.memory}</span></div>
+                        )}
+                        {entry.next_goal && (
+                          <div><span className="font-medium text-green-400/80">🎯 Next Goal:</span> <span className="text-white/50">{entry.next_goal}</span></div>
+                        )}
+                        {entry.action && (
+                          <div><span className="font-medium text-cyan-400/80">▶️ Action:</span> <span className="text-white/50 font-mono">{entry.action}</span></div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-3 mt-2.5 pt-2.5 border-t border-white/5">
+                        <MetricPill value={entry.metric_value} />
+                        {entry.issue_detected && (
+                          <span className="text-[10px] text-red-400/80">⚠ {entry.issue_detected}</span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                )
               )}
             </div>
 
             {/* Modal Footer */}
-            <div className="px-6 py-3 border-t border-slate-700 flex justify-between items-center">
-              <span className="text-xs text-slate-500">{logModalEntries.length} steps recorded</span>
-              <button
-                onClick={() => setLogModalOpen(false)}
-                className="px-4 py-2 text-sm font-medium bg-slate-700 hover:bg-slate-600 rounded-md transition-colors"
-              >
+            <div className="px-6 py-3 border-t border-white/5 flex justify-between items-center">
+              <span className="text-[10px] text-white/25">{logModalEntries.length} steps recorded</span>
+              <button onClick={() => setLogModalOpen(false)} className="px-4 py-1.5 text-xs font-medium bg-white/5 hover:bg-white/10 rounded-lg transition-colors">
                 Close
               </button>
             </div>
           </div>
         </div>
-      )}    </div>
+      )}
+    </div>
   );
 }
 
-function AgentView({ update }: { update: AgentUpdate }) {
+// ============================================
+// Sub-Components
+// ============================================
+
+function MetricPill({ value }: { value: number }) {
+  const color = value >= 7 ? 'text-red-400 bg-red-400/10' : value >= 4 ? 'text-yellow-400 bg-yellow-400/10' : 'text-emerald-400 bg-emerald-400/10';
   return (
-    <div>
-      <div className="mb-3">
-        <div className="text-sm text-slate-400 mb-1">Step {update.step_number}</div>
-        <div className="text-sm text-slate-400 truncate">{update.current_url}</div>
-      </div>
+    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${color}`}>
+      {value}/10
+    </span>
+  );
+}
 
-      {update.screenshot && (
-        <div className="mb-3">
-          <img
-            src={update.screenshot}
-            alt="Agent screenshot"
-            className="w-full rounded border border-slate-700"
-          />
-        </div>
-      )}
+function AgentCard({
+  persona,
+  siteLabel,
+  siteColor,
+  agentKey,
+  update,
+  onViewLogs,
+}: {
+  persona: Persona;
+  siteLabel: string;
+  siteColor: 'cyan' | 'purple';
+  agentKey: string;
+  update?: AgentUpdate;
+  onViewLogs: () => void;
+}) {
+  const borderColor = siteColor === 'cyan' ? 'border-cyan-500/20' : 'border-purple-500/20';
+  const accentColor = siteColor === 'cyan' ? 'text-cyan-400' : 'text-purple-400';
 
-      <div className="bg-slate-700 rounded p-3 mb-3">
-        <div className="text-sm font-medium text-purple-300 mb-1">Thought:</div>
-        <div className="text-sm">{update.thought}</div>
-      </div>
-
-      <div className="flex items-center gap-4">
-        <div className="flex-1">
-          <div className="text-sm text-slate-400 mb-1">{update.metric_name}</div>
-          <div className="flex items-center gap-2">
-            <div className="flex-1 bg-slate-700 rounded-full h-2">
-              <div
-                className={`h-2 rounded-full ${
-                  update.metric_value >= 7 ? 'bg-red-500' :
-                  update.metric_value >= 4 ? 'bg-yellow-500' :
-                  'bg-blue-500'
-                }`}
-                style={{ width: `${update.metric_value * 10}%` }}
-              />
-            </div>
-            <span className="text-sm font-medium">{update.metric_value}/10</span>
+  return (
+    <div className={`glass rounded-xl border ${borderColor} overflow-hidden`}>
+      {/* Card header */}
+      <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">{persona.icon}</span>
+          <div>
+            <span className="text-sm font-medium">{persona.name}</span>
+            <span className={`ml-2 text-xs font-medium ${accentColor}`}>{siteLabel}</span>
           </div>
         </div>
+        <div className="flex items-center gap-2">
+          {update && (
+            <span className="text-[10px] text-white/30">Step {update.step_number}</span>
+          )}
+          {update?.is_done && (
+            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              Completed
+            </span>
+          )}
+          {(update?.thought_history?.length ?? 0) > 0 && (
+            <button
+              onClick={onViewLogs}
+              className="px-2.5 py-1 text-[10px] font-medium bg-white/5 hover:bg-white/10 rounded-lg transition-colors flex items-center gap-1"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+              Logs
+            </button>
+          )}
+        </div>
       </div>
 
-      {update.issue_detected && (
-        <div className="mt-3 bg-red-900/30 border border-red-700 rounded p-3">
-          <div className="text-sm font-medium text-red-300">Issue Detected:</div>
-          <div className="text-sm text-red-200">{update.issue_detected}</div>
-        </div>
-      )}
+      {/* Card body */}
+      <div className="p-4">
+        {update ? (
+          <div className="space-y-3">
+            {/* URL */}
+            <div className="text-[10px] text-white/20 font-mono truncate">{update.current_url}</div>
+
+            {/* Screenshot */}
+            {update.screenshot && (
+              <img src={update.screenshot} alt="Agent screenshot" className="w-full rounded-lg border border-white/5" />
+            )}
+
+            {/* Thought bubble */}
+            <div className="bg-white/[0.03] rounded-lg p-3 border-l-2 border-purple-400/30">
+              <div className="text-[10px] font-medium text-purple-300/60 mb-1">💭 Thought</div>
+              <div className="text-xs text-white/60 leading-relaxed">{update.thought}</div>
+            </div>
+
+            {/* Metric bar */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] text-white/30 capitalize">{update.metric_name}</span>
+                <MetricPill value={update.metric_value} />
+              </div>
+              <div className="w-full bg-white/5 rounded-full h-1.5 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    update.metric_value >= 7 ? 'bg-gradient-to-r from-red-500 to-red-400' :
+                    update.metric_value >= 4 ? 'bg-gradient-to-r from-yellow-500 to-yellow-400' :
+                    'bg-gradient-to-r from-emerald-500 to-cyan-400'
+                  }`}
+                  style={{ width: `${update.metric_value * 10}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Issue detected */}
+            {update.issue_detected && (
+              <div className="bg-red-500/5 border border-red-500/10 rounded-lg p-2.5">
+                <div className="text-[10px] font-medium text-red-400/80 mb-0.5">⚠ Issue Detected</div>
+                <div className="text-xs text-red-300/60">{update.issue_detected}</div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center py-10 text-white/15">
+            <svg className="h-6 w-6 animate-spin mb-2 opacity-40" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+            </svg>
+            <span className="text-xs">Waiting for updates...</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

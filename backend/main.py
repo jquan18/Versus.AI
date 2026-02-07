@@ -82,6 +82,71 @@ async def _ensure_subprocess_support():
     logger.info("Patched asyncio.create_subprocess_exec for Windows SelectorEventLoop compatibility")
 
 
+def _patch_browser_use_paint_order():
+    """
+    Monkey patch browser_use paint_order to handle AttributeError gracefully.
+
+    Fixes: AttributeError: 'Rect' object has no attribute 'send'
+    This error occurs when bounds values are coroutines or have property issues.
+    Instead of crashing, we gracefully skip paint order calculation.
+    """
+    logger = logging.getLogger(__name__)
+    try:
+        from browser_use.dom.serializer import paint_order
+
+        # Patch the calculate_paint_order method to catch AttributeError
+        _OriginalPaintOrderRemoverInit = paint_order.PaintOrderRemover.__init__
+        _OriginalCalculatePaintOrder = paint_order.PaintOrderRemover.calculate_paint_order
+
+        def safe_calculate_paint_order(self, *args, **kwargs):
+            try:
+                return _OriginalCalculatePaintOrder(self, *args, **kwargs)
+            except AttributeError as e:
+                # Log the error but don't crash - paint order is optimization, not critical
+                if "'Rect' object has no attribute 'send'" in str(e) or 'send' in str(e):
+                    logger.debug(f"Skipping paint order calculation due to Rect attribute error: {e}")
+                else:
+                    logger.warning(f"Skipping paint order calculation due to AttributeError: {e}")
+                # Return None to skip paint order processing
+                return None
+            except (TypeError, ValueError) as e:
+                logger.warning(f"Skipping paint order calculation due to {type(e).__name__}: {e}")
+                return None
+
+        paint_order.PaintOrderRemover.calculate_paint_order = safe_calculate_paint_order
+
+        # Also patch RectUnionPure methods to handle errors gracefully
+        _OriginalRectUnionContains = paint_order.RectUnionPure.contains
+
+        def safe_rect_union_contains(self, r):
+            try:
+                return _OriginalRectUnionContains(self, r)
+            except (AttributeError, TypeError) as e:
+                logger.debug(f"RectUnionPure.contains() error: {e}, returning False")
+                return False
+
+        paint_order.RectUnionPure.contains = safe_rect_union_contains
+
+        # Patch Rect.intersects method
+        _OriginalRectIntersects = paint_order.Rect.intersects
+
+        def safe_rect_intersects(self, other):
+            try:
+                return _OriginalRectIntersects(self, other)
+            except (AttributeError, TypeError) as e:
+                logger.debug(f"Rect.intersects() error: {e}, returning False")
+                return False
+
+        paint_order.Rect.intersects = safe_rect_intersects
+
+        logger.info("Applied browser_use paint_order safety patch")
+        return True
+
+    except Exception as e:
+        logger.warning(f"Could not patch browser_use paint_order: {e}")
+        return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -100,6 +165,9 @@ async def lifespan(app: FastAPI):
 
     # Ensure subprocess support on Windows (patch if needed)
     await _ensure_subprocess_support()
+
+    # Patch browser_use paint_order to handle corrupted Rect values
+    _patch_browser_use_paint_order()
 
     # Load default personas if table is empty
     repository = PersonaRepository()

@@ -12,6 +12,7 @@ class NetworkProfile(str, Enum):
     FOUR_G = "4G"
     THREE_G = "3G"
     SLOW_3G = "Slow3G"
+    NO_THROTTLE = "NoThrottle"
 
 
 class TestStatus(str, Enum):
@@ -30,6 +31,10 @@ class TestConfig(BaseModel):
     competitor_url: HttpUrl = Field(..., description="Competitor signup URL to test")
     network_profile: NetworkProfile = Field(NetworkProfile.FOUR_G, description="Network throttling profile")
     enabled_persona_ids: List[str] = Field(..., description="List of persona IDs to run")
+    ai_instruction: Optional[str] = Field(
+        None,
+        description="Custom AI instruction override. Defaults to signup flow testing if not provided."
+    )
 
     class Config:
         use_enum_values = True
@@ -38,7 +43,8 @@ class TestConfig(BaseModel):
                 "deriv_url": "https://deriv.com/signup",
                 "competitor_url": "https://plus500.com/signup",
                 "network_profile": "4G",
-                "enabled_persona_ids": ["margaret_67_retiree", "alex_32_trader", "david_45_compliance"]
+                "enabled_persona_ids": ["margaret_67_retiree", "alex_32_trader", "david_45_compliance"],
+                "ai_instruction": "Complete the signup process on the website"
             }
         }
 
@@ -57,6 +63,7 @@ class AgentThoughtEntry(BaseModel):
     metric_value: int = Field(0, ge=0, le=10, description="Metric value at this step")
     issue_detected: Optional[str] = Field(None, description="Issue detected at this step")
     screenshot: str = Field("", description="Base64-encoded screenshot at this step")
+    is_summary: bool = Field(False, description="Whether this is a final summary entry")
 
 
 class AgentUpdate(BaseModel):
@@ -74,6 +81,7 @@ class AgentUpdate(BaseModel):
     issue_detected: Optional[str] = Field(None, description="Description of UX issue or null")
     step_number: int = Field(..., ge=1, description="Current step number")
     thought_history: List[Dict[str, Any]] = Field(default_factory=list, description="Full thought history up to this step")
+    is_done: bool = Field(False, description="Whether the agent has finished its task")
 
     class Config:
         json_schema_extra = {

@@ -48,6 +48,7 @@ export interface TestConfig {
   competitor_url: string;
   network_profile: NetworkProfile;
   enabled_persona_ids: string[];
+  ai_instruction?: string;
 }
 
 export interface AgentResult {
@@ -107,6 +108,7 @@ export interface AgentThoughtEntry {
   metric_value: number;
   issue_detected?: string;
   screenshot?: string;
+  is_summary?: boolean;
 }
 
 export interface AgentUpdate {
@@ -122,6 +124,7 @@ export interface AgentUpdate {
   issue_detected?: string;
   step_number: number;
   thought_history: AgentThoughtEntry[];
+  is_done?: boolean;
 }
 
 export interface TestComplete {
