@@ -11,7 +11,7 @@ Analyzes UX issues detected by personas and classifies them by:
 import json
 import logging
 from typing import List, Dict, Any
-import google.generativeai as genai
+from google import genai
 
 from backend.config import get_settings
 from backend.models import RootCause
@@ -28,8 +28,8 @@ class RootCauseAnalyzer:
             raise ValueError(
                 "GOOGLE_API_KEY or GEMINI_API_KEY must be set for root cause analysis"
             )
-        genai.configure(api_key=api_key)
-        self.model = genai.GenerativeModel(settings.ROOT_CAUSE_ANALYSIS_MODEL)
+        self.client = genai.Client(api_key=api_key)
+        self.model_name = settings.ROOT_CAUSE_ANALYSIS_MODEL
         self.logger = logging.getLogger(__name__)
 
     async def analyze_issues(self, issues: List[Dict[str, Any]]) -> List[RootCause]:
@@ -143,7 +143,7 @@ Respond with ONLY the JSON object, no additional text.
 """
 
         # Call Gemini
-        response = self.model.generate_content(prompt)
+        response = self.client.models.generate_content(model=self.model_name, contents=prompt)
         response_text = response.text.strip()
 
         # Extract JSON from response
