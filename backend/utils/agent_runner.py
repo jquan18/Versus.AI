@@ -11,6 +11,7 @@ Handles:
 - Actual browser action tracking for reproduction steps
 """
 import base64
+import io
 import logging
 import os
 import shutil
@@ -109,6 +110,21 @@ Your triggers (things that frustrate you):
 
 Start by navigating to {self.site_url} and attempt to complete the signup flow.
 Think out loud about your experience and report any issues you encounter.
+
+CRITICAL BROWSER INTERACTION RULES:
+1. NEVER use the 'dropdown_options' action. Most modern websites use custom dropdown components
+   (divs, buttons, spans) that are NOT standard HTML <select> elements. Instead:
+   - Click the dropdown element to open it
+   - Wait briefly for options to appear
+   - Then click the desired option directly
+   - If you can't find dropdown options, try using 'find_elements' to locate them
+2. If a website blocks you (Cloudflare, CAPTCHA, security block), do NOT waste steps trying
+   to bypass it. Immediately call 'done' with success=False and explain the block.
+3. Do NOT search on external search engines for alternative links. If the target URL is blocked,
+   report it as a finding and finish.
+4. Do NOT attempt to solve CAPTCHAs. Report them as an accessibility/usability issue and finish.
+5. Use 'click' actions to interact with form elements. If an element doesn't respond,
+   try 'evaluate' with JavaScript to click it directly.
 """
 
     async def _on_step_end(self, agent: Agent):
@@ -124,12 +140,15 @@ Think out loud about your experience and report any issues you encounter.
             self._throttling_applied = True
             await self._apply_network_throttling(agent)
 
-        # Get browser state
+        # Get browser state (includes screenshot)
+        state = None
+        current_url = self.site_url
         try:
-            state = await agent.browser_session.get_browser_state_summary()
-            current_url = state.url if state else self.site_url
-        except:
-            current_url = self.site_url
+            state = await agent.browser_session.get_browser_state_summary(include_screenshot=True)
+            if state:
+                current_url = state.url or self.site_url
+        except Exception as e:
+            self.logger.warning(f"Failed to get browser state: {e}")
 
         # Extract thought from agent's last reasoning
         thought = "Processing..."
@@ -179,14 +198,40 @@ Think out loud about your experience and report any issues you encounter.
         # Take screenshot
         screenshot_b64 = None
         try:
-            screenshots = agent.history.screenshots()
-            if screenshots:
-                raw_b64 = screenshots[-1]
-                if raw_b64:
-                    # Add data URL prefix so frontend <img> can render it
-                    screenshot_b64 = f"data:image/png;base64,{raw_b64}"
+            # Method 1: Use screenshot from browser state summary (already captured above)
+            if state and state.screenshot:
+                ss = state.screenshot
+                # state.screenshot is already base64 string from browser-use
+                if ss.startswith("data:image"):
+                    screenshot_b64 = ss
+                else:
+                    screenshot_b64 = f"data:image/png;base64,{ss}"
+                self.logger.info(f"Step {self.step_count}: Screenshot from state summary ({len(ss)} chars)")
         except Exception as e:
-            self.logger.error(f"Screenshot error: {e}", exc_info=True)
+            self.logger.warning(f"Step {self.step_count}: Failed to get screenshot from state: {e}")
+
+        if not screenshot_b64:
+            try:
+                # Method 2: Direct take_screenshot call as fallback
+                if agent.browser_session:
+                    raw_bytes = await agent.browser_session.take_screenshot()
+                    if raw_bytes:
+                        b64_str = base64.b64encode(raw_bytes).decode('utf-8')
+                        screenshot_b64 = f"data:image/png;base64,{b64_str}"
+                        self.logger.info(f"Step {self.step_count}: Screenshot from take_screenshot ({len(b64_str)} chars)")
+                    else:
+                        self.logger.warning(f"Step {self.step_count}: take_screenshot returned empty bytes")
+                else:
+                    self.logger.warning(f"Step {self.step_count}: No browser_session available for screenshot")
+            except Exception as e:
+                self.logger.error(f"Step {self.step_count}: Screenshot fallback error: {e}", exc_info=True)
+
+        # Resize screenshot to reduce WebSocket payload size (max ~800px wide)
+        if screenshot_b64:
+            screenshot_b64 = self._resize_screenshot(screenshot_b64)
+
+        if not screenshot_b64:
+            self.logger.warning(f"Step {self.step_count}: No screenshot captured for {self.persona.name} on {self.site_url}")
 
         # Update metric value based on triggers
         thought = thought if thought else ""
@@ -200,7 +245,7 @@ Think out loud about your experience and report any issues you encounter.
             self.should_quit = True
             agent.pause()
 
-        # Accumulate thought history entry
+        # Accumulate thought history entry (with screenshot)
         thought_entry = AgentThoughtEntry(
             step_number=self.step_count,
             timestamp=datetime.utcnow().isoformat() + "Z",
@@ -211,26 +256,78 @@ Think out loud about your experience and report any issues you encounter.
             next_goal=next_goal,
             action=action_text,
             metric_value=self.current_metric_value,
-            issue_detected=issue_detected
+            issue_detected=issue_detected,
+            screenshot=screenshot_b64
         )
         self.thought_history.append(thought_entry)
 
         # Stream update via WebSocket
         if self.websocket_callback:
+            # Strip screenshots from thought_history to keep WebSocket payload small.
+            # The current step's screenshot is sent in AgentUpdate.screenshot;
+            # the frontend accumulates per-step screenshots locally.
+            lightweight_history = []
+            for e in self.thought_history:
+                entry_dict = e.model_dump()
+                entry_dict["screenshot"] = ""  # strip heavy data
+                lightweight_history.append(entry_dict)
+
             update = AgentUpdate(
                 persona=self.persona.name,
                 site=self.site_url,
                 timestamp=datetime.utcnow().isoformat() + "Z",
                 current_url=current_url,
-                screenshot=screenshot_b64 or "",
+                screenshot=screenshot_b64,
                 thought=thought or "",
                 metric_value=self.current_metric_value,
                 metric_name=self.persona.metric_name,
                 issue_detected=issue_detected,
                 step_number=self.step_count,
-                thought_history=[e.model_dump() for e in self.thought_history]
+                thought_history=lightweight_history
             )
             await self.websocket_callback(update.model_dump())
+
+    def _resize_screenshot(self, screenshot_b64: str, max_width: int = 800) -> str:
+        """
+        Resize a base64 screenshot to reduce payload size for WebSocket.
+
+        Args:
+            screenshot_b64: Base64-encoded screenshot with data URI prefix
+            max_width: Maximum width in pixels
+
+        Returns:
+            Resized base64-encoded screenshot
+        """
+        try:
+            from PIL import Image
+
+            # Strip data URI prefix
+            if ";base64," in screenshot_b64:
+                header, b64_data = screenshot_b64.split(";base64,", 1)
+            else:
+                return screenshot_b64
+
+            # Decode
+            raw_bytes = base64.b64decode(b64_data)
+            img = Image.open(io.BytesIO(raw_bytes))
+
+            # Only resize if wider than max_width
+            if img.width > max_width:
+                ratio = max_width / img.width
+                new_height = int(img.height * ratio)
+                img = img.resize((max_width, new_height), Image.LANCZOS)
+
+            # Re-encode as JPEG for smaller size
+            buffer = io.BytesIO()
+            img.save(buffer, format="JPEG", quality=70)
+            b64_str = base64.b64encode(buffer.getvalue()).decode('utf-8')
+            return f"data:image/jpeg;base64,{b64_str}"
+        except ImportError:
+            self.logger.debug("Pillow not installed, sending full-size screenshot")
+            return screenshot_b64
+        except Exception as e:
+            self.logger.warning(f"Screenshot resize failed: {e}")
+            return screenshot_b64
 
     def _check_triggers(self, thought, current_url):
         """

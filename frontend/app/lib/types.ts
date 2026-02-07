@@ -106,6 +106,7 @@ export interface AgentThoughtEntry {
   action: string;
   metric_value: number;
   issue_detected?: string;
+  screenshot?: string;
 }
 
 export interface AgentUpdate {

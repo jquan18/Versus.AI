@@ -5,12 +5,21 @@ import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
 import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry } from '@/app/lib/types';
 
+/** Strip trailing slashes so keys match regardless of Pydantic HttpUrl normalization */
+function normalizeUrl(url: string): string {
+  return url.replace(/\/+$/, '');
+}
+
 export default function Dashboard() {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
   const [testRunning, setTestRunning] = useState(false);
   const [testId, setTestId] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+
+  // Accumulate per-step screenshots across WebSocket updates
+  // Key: agentKey (persona-site), Value: Map of stepNumber -> screenshot
+  const screenshotMapRef = useRef<Record<string, Record<number, string>>>({});
 
   // URLs
   const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
@@ -35,7 +44,16 @@ export default function Dashboard() {
         const message = JSON.parse(event.data);
         if (message.type === 'agent_update') {
           const update = message as AgentUpdate;
-          const key = `${update.persona}-${update.site}`;
+          const key = `${update.persona}-${normalizeUrl(update.site)}`;
+
+          // Accumulate screenshot for this step
+          if (update.screenshot) {
+            if (!screenshotMapRef.current[key]) {
+              screenshotMapRef.current[key] = {};
+            }
+            screenshotMapRef.current[key][update.step_number] = update.screenshot;
+          }
+
           setAgentUpdates(prev => ({ ...prev, [key]: update }));
         } else if (message.type === 'test_complete') {
           setTestRunning(false);
@@ -98,6 +116,7 @@ export default function Dashboard() {
       setTestId(result.test_id);
       setTestRunning(true);
       setAgentUpdates({});
+      screenshotMapRef.current = {};
     } catch (error) {
       console.error('Failed to start test:', error);
       alert('Failed to start test');
@@ -125,8 +144,14 @@ export default function Dashboard() {
   const openLogModal = (personaName: string, siteLabel: string, key: string) => {
     const update = agentUpdates[key];
     if (update && update.thought_history && update.thought_history.length > 0) {
+      // Merge accumulated screenshots into thought_history entries
+      const screenshots = screenshotMapRef.current[key] || {};
+      const enrichedHistory = update.thought_history.map(entry => ({
+        ...entry,
+        screenshot: screenshots[entry.step_number] || entry.screenshot || '',
+      }));
       setLogModalTitle(`${personaName} - ${siteLabel}`);
-      setLogModalEntries(update.thought_history);
+      setLogModalEntries(enrichedHistory);
       setLogModalOpen(true);
     }
   };
@@ -212,8 +237,8 @@ export default function Dashboard() {
         {testRunning && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {enabledPersonas.flatMap(persona => {
-              const derivKey = `${persona.name}-${derivUrl}`;
-              const competitorKey = `${persona.name}-${competitorUrl}`;
+              const derivKey = `${persona.name}-${normalizeUrl(derivUrl)}`;
+              const competitorKey = `${persona.name}-${normalizeUrl(competitorUrl)}`;
               return [
                 <div key={`${persona.id}-deriv`} className="bg-slate-800 rounded-lg p-4">
                   <div className="flex items-center justify-between mb-2">
@@ -309,6 +334,16 @@ export default function Dashboard() {
                       <span className="text-xs text-slate-500">{new Date(entry.timestamp).toLocaleTimeString()}</span>
                     </div>
                     <div className="text-xs text-slate-500 mb-2 truncate">{entry.current_url}</div>
+
+                    {entry.screenshot && (
+                      <div className="mb-3">
+                        <img
+                          src={entry.screenshot}
+                          alt={`Step ${entry.step_number} screenshot`}
+                          className="w-full rounded border border-slate-700"
+                        />
+                      </div>
+                    )}
 
                     {entry.evaluation && (
                       <div className="mb-1.5">

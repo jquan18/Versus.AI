@@ -95,6 +95,14 @@ CRITICAL RULES:
 - Always provide honest feedback about UX issues
 - Speak in first person ("I feel...", "This makes me...")
 - Be specific about what triggered your {persona.metric_name}
+
+BROWSER INTERACTION RULES:
+- NEVER use 'dropdown_options' action — modern sites use custom dropdowns (divs/buttons), not <select> elements.
+  Instead: click the dropdown to open it, wait, then click the desired option.
+- If a site is blocked (Cloudflare, CAPTCHA, security), immediately call 'done' with success=False.
+  Do NOT search for alternative links or try to solve CAPTCHAs.
+- Report CAPTCHAs and security blocks as usability issues from your persona's perspective.
+- Prefer 'click' over 'dropdown_options' for ALL form interactions.
 """
         return prompt.strip()
 
