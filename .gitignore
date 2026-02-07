@@ -77,11 +77,11 @@ package-lock.json
 .claude/
 .cursorrules/
 CLAUDE.md
-
-
 #Ignore slides
 slides/
 
 # Kilo Code AI memory
 .kilocode/
 /plans
+
+.mcp.json

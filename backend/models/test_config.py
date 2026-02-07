@@ -1,0 +1,104 @@
+"""
+Test execution configuration and result models.
+"""
+from enum import Enum
+from typing import Optional, List, Dict, Any, Literal
+from datetime import datetime
+from pydantic import BaseModel, Field
+
+
+class NetworkProfile(str, Enum):
+    """Network throttling profiles."""
+    FOUR_G = "4G"
+    THREE_G = "3G"
+    SLOW_3G = "Slow3G"
+
+
+class TestStatus(str, Enum):
+    """Test execution status."""
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    STOPPED = "stopped"
+
+
+class TestConfig(BaseModel):
+    """Configuration for a competitive test run."""
+
+    deriv_url: str = Field(..., description="Deriv signup URL to test")
+    competitor_url: str = Field(..., description="Competitor signup URL to test")
+    network_profile: NetworkProfile = Field(NetworkProfile.FOUR_G, description="Network throttling profile")
+    enabled_persona_ids: List[str] = Field(..., description="List of persona IDs to run")
+
+    class Config:
+        use_enum_values = True
+        json_schema_extra = {
+            "example": {
+                "deriv_url": "https://deriv.com/signup",
+                "competitor_url": "https://plus500.com/signup",
+                "network_profile": "4G",
+                "enabled_persona_ids": ["margaret_67_retiree", "alex_32_trader", "david_45_compliance"]
+            }
+        }
+
+
+class AgentUpdate(BaseModel):
+    """Real-time agent update message sent via WebSocket."""
+
+    type: Literal["agent_update"] = "agent_update"
+    persona: str = Field(..., description="Persona name")
+    site: str = Field(..., description="Site URL being tested")
+    timestamp: str = Field(..., description="ISO timestamp")
+    current_url: str = Field(..., description="Current page URL")
+    screenshot: str = Field(..., description="Base64-encoded screenshot")
+    thought: str = Field(..., description="Persona's inner monologue")
+    metric_value: int = Field(..., ge=0, le=10, description="Current metric value (0-10)")
+    metric_name: str = Field(..., description="Metric being tracked")
+    issue_detected: Optional[str] = Field(None, description="Description of UX issue or null")
+    step_number: int = Field(..., ge=1, description="Current step number")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "type": "agent_update",
+                "persona": "Margaret",
+                "site": "https://deriv.com/signup",
+                "timestamp": "2026-02-07T10:23:45Z",
+                "current_url": "https://deriv.com/signup/step-2",
+                "screenshot": "data:image/png;base64,iVBORw0KG...",
+                "thought": "This text is too small for me to read comfortably",
+                "metric_value": 7,
+                "metric_name": "frustration",
+                "issue_detected": "Text under 16px detected",
+                "step_number": 12
+            }
+        }
+
+
+class RootCause(BaseModel):
+    """Root cause analysis result."""
+
+    team: str = Field(..., description="Team responsible (Frontend/Backend/UX/Infrastructure/Mobile)")
+    severity: str = Field(..., description="Severity level (P0/P1/P2)")
+    root_cause: str = Field(..., description="Short description of root cause")
+    affected_component: str = Field(..., description="Specific component affected")
+    reproduction_steps: List[str] = Field(..., description="Steps to reproduce the issue")
+    suggested_fix: str = Field(..., description="Recommended fix")
+
+
+class TestResult(BaseModel):
+    """Final test results for a competitive test run."""
+
+    test_id: str = Field(..., description="Unique test run identifier")
+    status: TestStatus = Field(..., description="Test execution status")
+    started_at: datetime = Field(..., description="Test start timestamp")
+    completed_at: Optional[datetime] = Field(None, description="Test completion timestamp")
+    deriv_completion_rate: float = Field(..., ge=0.0, le=1.0, description="Deriv completion rate (0-1)")
+    competitor_completion_rate: float = Field(..., ge=0.0, le=1.0, description="Competitor completion rate (0-1)")
+    agent_results: List[Dict[str, Any]] = Field(default_factory=list, description="Per-agent results")
+    root_causes: List[RootCause] = Field(default_factory=list, description="Detected issues with root cause analysis")
+    network_profile: NetworkProfile = Field(..., description="Network profile used")
+
+    class Config:
+        use_enum_values = True

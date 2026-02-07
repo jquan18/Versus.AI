@@ -1,0 +1,61 @@
+{
+  "browser_use": {
+    "base_url": "https://api.browser-use.com/v1",
+    "default_model": "bu-3-0",
+    "supported_models": [
+      "bu-3-0",
+      "bu-2-0",
+      "bu-1-0"
+    ],
+    "requires_api_key": true,
+    "supports_vision": true,
+    "description": "Recommended: 3-5x faster, optimized for browser automation"
+  },
+  "openai": {
+    "base_url": "https://api.openai.com/v1",
+    "default_model": "gpt-5",
+    "supported_models": [
+      "gpt-5",
+      "gpt-5.3-codex",
+      "gpt-5.2",
+      "gpt-4o"
+    ],
+    "requires_api_key": true,
+    "supports_vision": true
+  },
+  "anthropic": {
+    "base_url": "https://api.anthropic.com/v1",
+    "default_model": "claude-opus-4.6",
+    "supported_models": [
+      "claude-opus-4.6",
+      "claude-sonnet-4.5",
+      "claude-haiku-4.5"
+    ],
+    "requires_api_key": true,
+    "supports_vision": true
+  },
+  "google": {
+    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    "default_model": "gemini-3-flash",
+    "supported_models": [
+      "gemini-3-flash",
+      "gemini-3-pro",
+      "gemini-ultra-2"
+    ],
+    "requires_api_key": true,
+    "supports_vision": true,
+    "description": "Default LLM: Fast, free tier, optimized for automation"
+  },
+  "ollama": {
+    "base_url": "http://localhost:11434",
+    "default_model": "llama4",
+    "supported_models": [
+      "llama4",
+      "mistral-large-3",
+      "deepseek-v3",
+      "qwen2.5"
+    ],
+    "requires_api_key": false,
+    "supports_vision": false
+  }
+}

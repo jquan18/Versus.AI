@@ -1,13 +1,111 @@
-from fastapi import FastAPI
+"""
+Versus.AI Backend - FastAPI application with WebSocket support.
+"""
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from backend.config import get_settings
+from backend.routers import personas_router, tests_router
+from backend.utils.connection_manager import ConnectionManager
+from backend.utils.persona_repository import PersonaRepository
+from backend.utils.test_orchestrator import TestOrchestrator
+from backend.routers.tests import init_test_router
 
-app = FastAPI()
+# Global connection manager
+manager = ConnectionManager()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Application lifespan manager for startup and shutdown events.
+    """
+    # Startup
+    settings = get_settings()
+    print(f"Starting Versus.AI Backend (DEBUG={settings.DEBUG})")
+
+    # Load default personas if table is empty
+    repository = PersonaRepository()
+    loaded_count = repository.load_default_personas()
+    if loaded_count > 0:
+        print(f"Loaded {loaded_count} default personas")
+
+    # Initialize test orchestrator
+    orchestrator = TestOrchestrator(manager)
+    init_test_router(orchestrator, repository)
+    print("Test orchestrator initialized")
+
+    yield
+
+    # Shutdown
+    print("Shutting down Versus.AI Backend")
+
+
+# Create FastAPI app
+app = FastAPI(
+    title="Versus.AI API",
+    description="Autonomous Mystery Shopper - AI Persona Swarm for Mobile Signup Testing",
+    version="3.1.0",
+    lifespan=lifespan
+)
+
+# Add CORS middleware (allow all origins for development)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # In production, specify exact origins
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Include routers
+app.include_router(personas_router)
+app.include_router(tests_router)
 
 
 @app.get("/")
-def read_root():
-    return {"Hello": "World"}
+async def root():
+    """Root endpoint."""
+    return {
+        "name": "Versus.AI API",
+        "version": "3.1.0",
+        "status": "running",
+        "websocket_connections": manager.get_connection_count()
+    }
 
 
-@app.get("/items/{item_id}")
-def read_item(item_id: int, q: str | None = None):
-    return {"item_id": item_id, "q": q}
+@app.get("/health")
+async def health_check():
+    """Health check endpoint."""
+    return {
+        "status": "healthy",
+        "websocket_connections": manager.get_connection_count()
+    }
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    """
+    WebSocket endpoint for real-time agent updates.
+
+    Clients connect to receive live updates from running agents.
+    """
+    await manager.connect(websocket)
+    try:
+        # Keep connection alive and listen for messages
+        while True:
+            # Wait for messages from client (if any)
+            data = await websocket.receive_text()
+
+            # Echo back for testing
+            await manager.send_personal_message(
+                f"Message received: {data}",
+                websocket
+            )
+
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+        print("WebSocket client disconnected")
+    except Exception as e:
+        print(f"WebSocket error: {e}")
+        manager.disconnect(websocket)

@@ -1,0 +1,204 @@
+"""
+Root Cause Analyzer - Gemini-powered bug classification and team routing.
+
+Analyzes UX issues detected by personas and classifies them by:
+- Team responsibility (Frontend/Backend/UX/Infrastructure/Mobile)
+- Severity level (P0/P1/P2)
+- Root cause description
+- Reproduction steps
+- Suggested fix
+"""
+import json
+from typing import List, Dict, Any
+import google.generativeai as genai
+
+from backend.config import get_settings
+from backend.models import RootCause
+
+
+class RootCauseAnalyzer:
+    """Analyzes UX issues and performs root cause classification."""
+
+    def __init__(self):
+        """Initialize Gemini LLM for root cause analysis."""
+        settings = get_settings()
+        genai.configure(api_key=settings.GEMINI_API_KEY)
+        self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
+
+    async def analyze_issues(self, issues: List[Dict[str, Any]]) -> List[RootCause]:
+        """
+        Analyze detected issues and generate root cause reports.
+
+        Args:
+            issues: List of issue dicts with persona, site, issue description
+
+        Returns:
+            List of RootCause objects with team assignments and severity
+        """
+        if not issues:
+            return []
+
+        # Group issues by similarity
+        grouped_issues = self._group_similar_issues(issues)
+
+        # Analyze each unique issue
+        root_causes = []
+        for issue_group in grouped_issues:
+            try:
+                root_cause = await self._analyze_single_issue(issue_group)
+                if root_cause:
+                    root_causes.append(root_cause)
+            except Exception as e:
+                print(f"Error analyzing issue: {e}")
+
+        return root_causes
+
+    def _group_similar_issues(self, issues: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+        """
+        Group similar issues together to avoid duplicate analysis.
+
+        Args:
+            issues: List of issue dicts
+
+        Returns:
+            List of issue groups (each group is a list of similar issues)
+        """
+        # Simple grouping by issue text for now
+        # In production, could use embeddings or fuzzy matching
+        grouped = {}
+        for issue in issues:
+            issue_text = issue.get("issue", "")
+            # Normalize issue text
+            key = issue_text.lower().strip()
+
+            if key not in grouped:
+                grouped[key] = []
+            grouped[key].append(issue)
+
+        return list(grouped.values())
+
+    async def _analyze_single_issue(self, issue_group: List[Dict[str, Any]]) -> RootCause:
+        """
+        Analyze a single issue group and generate root cause.
+
+        Args:
+            issue_group: List of similar issues
+
+        Returns:
+            RootCause object
+        """
+        # Get representative issue
+        representative = issue_group[0]
+        issue_text = representative.get("issue", "")
+        affected_personas = [i.get("persona", "") for i in issue_group]
+        affected_sites = list(set([i.get("site", "") for i in issue_group]))
+
+        # Build analysis prompt
+        prompt = f"""
+You are a UX issue analyzer. Analyze this UX issue and provide a detailed root cause analysis.
+
+ISSUE DETECTED:
+{issue_text}
+
+AFFECTED PERSONAS:
+{', '.join(affected_personas)}
+
+AFFECTED SITES:
+{', '.join(affected_sites)}
+
+PROVIDE YOUR ANALYSIS IN THIS EXACT JSON FORMAT:
+{{
+  "team": "Frontend|Backend|UX|Infrastructure|Mobile",
+  "severity": "P0|P1|P2",
+  "root_cause": "Short description of root cause (50 chars max)",
+  "affected_component": "Specific component affected (e.g., SignupForm, LoginButton)",
+  "reproduction_steps": [
+    "Step 1",
+    "Step 2",
+    "Step 3"
+  ],
+  "suggested_fix": "Recommended fix (100 chars max)"
+}}
+
+SEVERITY DEFINITIONS:
+- P0: Blocks signup completion, security issue, or accessibility violation
+- P1: Significant UX degradation, affects multiple users
+- P2: Minor annoyance, cosmetic issue
+
+TEAM ASSIGNMENT RULES:
+- Frontend: UI components, layout, styling, client-side validation
+- Backend: API issues, server errors, data validation
+- UX: Design inconsistency, unclear copy, confusing flows
+- Infrastructure: Performance, network issues, CDN problems
+- Mobile: Mobile-specific rendering, touch targets, viewport issues
+
+Respond with ONLY the JSON object, no additional text.
+"""
+
+        # Call Gemini
+        response = self.model.generate_content(prompt)
+        response_text = response.text.strip()
+
+        # Extract JSON from response
+        # Try to find JSON block
+        if "```json" in response_text:
+            json_start = response_text.find("```json") + 7
+            json_end = response_text.find("```", json_start)
+            response_text = response_text[json_start:json_end].strip()
+        elif "```" in response_text:
+            json_start = response_text.find("```") + 3
+            json_end = response_text.find("```", json_start)
+            response_text = response_text[json_start:json_end].strip()
+
+        # Parse JSON
+        try:
+            data = json.loads(response_text)
+            return RootCause(**data)
+        except json.JSONDecodeError as e:
+            print(f"Failed to parse Gemini response: {e}")
+            print(f"Response text: {response_text}")
+
+            # Fallback to basic root cause
+            return RootCause(
+                team="UX",
+                severity="P2",
+                root_cause=issue_text[:50],
+                affected_component="Unknown",
+                reproduction_steps=["Issue detected during automated test"],
+                suggested_fix="Manual investigation required"
+            )
+
+    def classify_team(self, issue_text: str) -> str:
+        """
+        Quick rule-based team classification (fallback for when Gemini is unavailable).
+
+        Args:
+            issue_text: Issue description
+
+        Returns:
+            Team name
+        """
+        issue_lower = issue_text.lower()
+
+        # Frontend indicators
+        if any(keyword in issue_lower for keyword in ["text", "button", "font", "color", "layout", "css"]):
+            return "Frontend"
+
+        # Mobile indicators
+        if any(keyword in issue_lower for keyword in ["mobile", "touch", "viewport", "responsive"]):
+            return "Mobile"
+
+        # Backend indicators
+        if any(keyword in issue_lower for keyword in ["api", "server", "error 500", "timeout"]):
+            return "Backend"
+
+        # Security indicators
+        if any(keyword in issue_lower for keyword in ["https", "security", "privacy", "mfa"]):
+            return "Backend"
+
+        # Performance indicators
+        if any(keyword in issue_lower for keyword in ["slow", "performance", "load time"]):
+            return "Infrastructure"
+
+        # Default to UX
+        return "UX"

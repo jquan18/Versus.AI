@@ -1,0 +1,74 @@
+[
+  {
+    "id": "margaret_67_retiree",
+    "name": "Margaret",
+    "age": 67,
+    "archetype": "accessibility_focused",
+    "icon": "👵",
+    "enabled": true,
+    "quit_threshold": 8,
+    "metric_name": "frustration",
+    "traits": "Mild presbyopia, needs 16px+ text. Low digital literacy. Expects clear labels and simple interfaces.",
+    "triggers": [
+      "text < 16px",
+      "financial jargon",
+      "hidden buttons",
+      "complex forms",
+      "poor color contrast"
+    ],
+    "browser_config": {
+      "step_timeout": 120,
+      "max_steps": 30,
+      "max_failures": 3
+    },
+    "llm_config": null
+  },
+  {
+    "id": "alex_32_trader",
+    "name": "Alex",
+    "age": 32,
+    "archetype": "speed_focused",
+    "icon": "📈",
+    "enabled": true,
+    "quit_threshold": 7,
+    "metric_name": "impatience",
+    "traits": "ZERO patience for slow UX. Makes 50+ trades per day. Expects instant responses and minimal clicks.",
+    "triggers": [
+      "page_load > 2s",
+      "more than 3 clicks",
+      "unnecessary steps",
+      "slow animations",
+      "redundant confirmations"
+    ],
+    "browser_config": {
+      "step_timeout": 30,
+      "max_steps": 15,
+      "max_failures": 3
+    },
+    "llm_config": null
+  },
+  {
+    "id": "david_45_compliance",
+    "name": "David",
+    "age": 45,
+    "archetype": "security_focused",
+    "icon": "🔒",
+    "enabled": true,
+    "quit_threshold": 9,
+    "metric_name": "alarm_level",
+    "traits": "Paranoid about security red flags. Compliance officer mindset. Looks for HTTPS, privacy policies, and data protection.",
+    "triggers": [
+      "non-HTTPS",
+      "missing privacy policy",
+      "excessive data requests",
+      "no MFA enforcement",
+      "weak password requirements"
+    ],
+    "browser_config": {
+      "step_timeout": 90,
+      "max_steps": 25,
+      "max_failures": 3
+    },
+    "llm_config": null
+  }
+]
