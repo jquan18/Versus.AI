@@ -26,6 +26,7 @@ from browser_use import Agent, Browser
 from backend.models import Persona, AgentUpdate, AgentThoughtEntry
 from backend.utils.persona_prompt_builder import PersonaPromptBuilder
 from backend.utils.network_profiles import NetworkProfile
+from backend.utils.captcha_solver import CaptchaSolver
 
 # Directory for storing recordings
 RECORDINGS_DIR = Path(__file__).parent.parent / "recordings"
@@ -90,6 +91,14 @@ class PersonaAgent:
         self.action_history: List[Dict[str, Any]] = []
         self.video_path: Optional[str] = None
         self._recording_dir: Optional[Path] = None
+
+        # NEW: CAPTCHA solver for bypassing security challenges
+        try:
+            self.captcha_solver = CaptchaSolver(provider="openai")
+            self.logger.info("CAPTCHA solver initialized")
+        except Exception as e:
+            self.logger.warning(f"CAPTCHA solver not available: {e}")
+            self.captcha_solver = None
 
         # Build persona-specific system prompt
         prompt_builder = PersonaPromptBuilder()
@@ -254,6 +263,28 @@ CRITICAL BROWSER INTERACTION RULES:
                         del raw_bytes, b64_str, raw_data_uri
             except Exception as e:
                 self.logger.error(f"Step {self.step_count}: Screenshot fallback error: {e}")
+
+        # NEW: Check for CAPTCHA and attempt to solve
+        if screenshot_b64 and self.captcha_solver:
+            try:
+                # Extract base64 data (remove data:image/png;base64, prefix if present)
+                screenshot_data = screenshot_b64.split(',')[1] if ',' in screenshot_b64 else screenshot_b64
+
+                # Check if CAPTCHA exists and solve it
+                captcha_found, captcha_type = await self.captcha_solver.check_captcha_and_solve(
+                    agent.browser_session._current_page if agent.browser_session else None,
+                    screenshot_data
+                )
+
+                if captcha_found:
+                    self.logger.info(f"CAPTCHA detected and handled: {captcha_type}")
+                    # Record CAPTCHA encounter as an issue
+                    self.issues_detected.append(f"CAPTCHA challenge encountered: {captcha_type}")
+                    # Give the page time to load after CAPTCHA solve
+                    await asyncio.sleep(2)
+
+            except Exception as e:
+                self.logger.warning(f"CAPTCHA detection/solving error: {e}")
 
         # Update metric value based on triggers
         thought = thought if thought else ""
