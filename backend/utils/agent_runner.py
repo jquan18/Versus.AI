@@ -128,7 +128,17 @@ CRITICAL BROWSER INTERACTION RULES:
 
         Captures state, takes screenshot, extracts thought, streams update,
         and adds human-like random delays between steps.
+
+        IMPORTANT: This callback MUST NOT raise exceptions — doing so would
+        crash browser-use's internal event loop and kill the agent silently.
         """
+        try:
+            await self._on_step_end_impl(agent)
+        except Exception as e:
+            self.logger.error(f"Step {self.step_count} callback error: {e}", exc_info=True)
+
+    async def _on_step_end_impl(self, agent: Agent):
+        """Inner implementation of step-end hook (separated for safe error handling)."""
         self.step_count += 1
 
         # ── Human-like random delay between actions (anti-bot) ──
@@ -391,13 +401,16 @@ CRITICAL BROWSER INTERACTION RULES:
         except Exception as e:
             self.logger.error(f"Agent error for {self.persona.name} on {self.site_url}: {e}", exc_info=True)
 
-            # Create and broadcast error summary
-            await self._broadcast_summary(
-                final_result=f"Agent encountered an error: {e}",
-                completed=False,
-                quit_reason=None,
-                error=str(e)
-            )
+            # Create and broadcast error summary (protected to avoid masking original error)
+            try:
+                await self._broadcast_summary(
+                    final_result=f"Agent encountered an error: {e}",
+                    completed=False,
+                    quit_reason=None,
+                    error=str(e)
+                )
+            except Exception as broadcast_err:
+                self.logger.error(f"Failed to broadcast error summary: {broadcast_err}")
 
             return {
                 "persona": self.persona.name,

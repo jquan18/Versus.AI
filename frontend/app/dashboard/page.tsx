@@ -551,7 +551,7 @@ export default function Dashboard() {
                       {/* Final Result */}
                       <div className="bg-black/20 rounded-lg p-4 mb-3 border border-white/5">
                         <div className="text-[10px] font-medium text-emerald-400/70 uppercase tracking-wider mb-1.5">Final Result</div>
-                        <div className="text-sm text-white/70 leading-relaxed whitespace-pre-wrap">{entry.thought}</div>
+                        <FormattedText text={entry.thought} className="text-sm text-white/70" />
                       </div>
 
                       {/* Stats Row */}
@@ -593,10 +593,16 @@ export default function Dashboard() {
                           <div><span className="font-medium text-yellow-400/80">❔ Eval:</span> <span className="text-white/50">{entry.evaluation}</span></div>
                         )}
                         {entry.thought && (
-                          <div><span className="font-medium text-purple-400/80">💭 Thought:</span> <span className="text-white/50">{entry.thought}</span></div>
+                          <div>
+                            <span className="font-medium text-purple-400/80">💭 Thought:</span>
+                            <FormattedText text={entry.thought} className="text-white/50 mt-0.5" />
+                          </div>
                         )}
                         {entry.memory && (
-                          <div><span className="font-medium text-blue-400/80">🧠 Memory:</span> <span className="text-white/50">{entry.memory}</span></div>
+                          <div>
+                            <span className="font-medium text-blue-400/80">🧠 Memory:</span>
+                            <FormattedText text={entry.memory} className="text-white/50 mt-0.5" />
+                          </div>
                         )}
                         {entry.next_goal && (
                           <div><span className="font-medium text-green-400/80">🎯 Next Goal:</span> <span className="text-white/50">{entry.next_goal}</span></div>
@@ -635,6 +641,90 @@ export default function Dashboard() {
 // ============================================
 // Sub-Components
 // ============================================
+
+/** Lightweight markdown renderer for agent output text. */
+function FormattedText({ text, className = '' }: { text: string; className?: string }) {
+  const lines = text.split('\n');
+  const elements: React.ReactNode[] = [];
+  let listItems: React.ReactNode[] = [];
+  let listType: 'ul' | 'ol' | null = null;
+
+  const flushList = () => {
+    if (listItems.length > 0 && listType) {
+      const Tag = listType;
+      elements.push(
+        <Tag key={`list-${elements.length}`} className={`${listType === 'ul' ? 'list-disc' : 'list-decimal'} pl-4 space-y-0.5`}>
+          {listItems}
+        </Tag>
+      );
+      listItems = [];
+      listType = null;
+    }
+  };
+
+  const formatInline = (str: string): React.ReactNode[] => {
+    const parts: React.ReactNode[] = [];
+    const regex = /\*\*(.+?)\*\*/g;
+    let last = 0;
+    let match;
+    while ((match = regex.exec(str)) !== null) {
+      if (match.index > last) parts.push(str.slice(last, match.index));
+      parts.push(<strong key={match.index} className="text-white/80 font-semibold">{match[1]}</strong>);
+      last = regex.lastIndex;
+    }
+    if (last < str.length) parts.push(str.slice(last));
+    return parts;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+
+    // Headers
+    const h4Match = trimmed.match(/^#{4,}\s+(.+)/);
+    if (h4Match) {
+      flushList();
+      elements.push(<div key={i} className="text-[11px] font-semibold text-white/60 mt-2 mb-0.5">{formatInline(h4Match[1])}</div>);
+      continue;
+    }
+    const h3Match = trimmed.match(/^#{2,3}\s+(.+)/);
+    if (h3Match) {
+      flushList();
+      elements.push(<div key={i} className="text-xs font-bold text-white/70 mt-2.5 mb-1">{formatInline(h3Match[1])}</div>);
+      continue;
+    }
+
+    // Unordered list
+    const ulMatch = trimmed.match(/^[-*]\s+(.+)/);
+    if (ulMatch) {
+      if (listType !== 'ul') flushList();
+      listType = 'ul';
+      listItems.push(<li key={i}>{formatInline(ulMatch[1])}</li>);
+      continue;
+    }
+
+    // Ordered list
+    const olMatch = trimmed.match(/^\d+[.)]\s+(.+)/);
+    if (olMatch) {
+      if (listType !== 'ol') flushList();
+      listType = 'ol';
+      listItems.push(<li key={i}>{formatInline(olMatch[1])}</li>);
+      continue;
+    }
+
+    // Regular text
+    flushList();
+    elements.push(<p key={i} className="leading-relaxed">{formatInline(trimmed)}</p>);
+  }
+  flushList();
+
+  return <div className={`space-y-1 ${className}`}>{elements}</div>;
+}
 
 function MetricPill({ value }: { value: number }) {
   const color = value >= 7 ? 'text-red-400 bg-red-400/10' : value >= 4 ? 'text-yellow-400 bg-yellow-400/10' : 'text-emerald-400 bg-emerald-400/10';
@@ -712,7 +802,7 @@ function AgentCard({
             {/* Thought bubble */}
             <div className="bg-white/[0.03] rounded-lg p-3 border-l-2 border-purple-400/30">
               <div className="text-[10px] font-medium text-purple-300/60 mb-1">💭 Thought</div>
-              <div className="text-xs text-white/60 leading-relaxed">{update.thought}</div>
+              <FormattedText text={update.thought} className="text-xs text-white/60" />
             </div>
 
             {/* Metric bar */}

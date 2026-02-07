@@ -57,12 +57,16 @@ class ConnectionManager:
         Args:
             message: Message dictionary (will be JSON serialized)
         """
-        # Convert dict to JSON string
-        message_json = json.dumps(message)
+        # Convert dict to JSON string (protected to avoid crashing caller)
+        try:
+            message_json = json.dumps(message, default=str)
+        except Exception as e:
+            self.logger.error(f"JSON serialization failed: {e}", exc_info=True)
+            return
 
-        # Send to all active connections
+        # Send to all active connections (copy list to avoid mutation during iteration)
         disconnected = []
-        for connection in self.active_connections:
+        for connection in list(self.active_connections):
             try:
                 await connection.send_text(message_json)
             except Exception as e:
