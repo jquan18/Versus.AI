@@ -43,6 +43,21 @@ class TestConfig(BaseModel):
         }
 
 
+class AgentThoughtEntry(BaseModel):
+    """A single entry in the agent's thought history log."""
+
+    step_number: int = Field(..., ge=1, description="Step number")
+    timestamp: str = Field(..., description="ISO timestamp")
+    current_url: str = Field("", description="Current page URL")
+    thought: str = Field("", description="Agent's inner monologue")
+    evaluation: str = Field("", description="Agent's evaluation of the current state")
+    memory: str = Field("", description="Agent's memory note")
+    next_goal: str = Field("", description="Agent's next goal")
+    action: str = Field("", description="Action taken")
+    metric_value: int = Field(0, ge=0, le=10, description="Metric value at this step")
+    issue_detected: Optional[str] = Field(None, description="Issue detected at this step")
+
+
 class AgentUpdate(BaseModel):
     """Real-time agent update message sent via WebSocket."""
 
@@ -57,6 +72,7 @@ class AgentUpdate(BaseModel):
     metric_name: str = Field(..., description="Metric being tracked")
     issue_detected: Optional[str] = Field(None, description="Description of UX issue or null")
     step_number: int = Field(..., ge=1, description="Current step number")
+    thought_history: List[Dict[str, Any]] = Field(default_factory=list, description="Full thought history up to this step")
 
     class Config:
         json_schema_extra = {

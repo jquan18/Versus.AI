@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Optional, Callable, Dict, Any
 from browser_use import Agent, Browser
 
-from backend.models import Persona, AgentUpdate
+from backend.models import Persona, AgentUpdate, AgentThoughtEntry
 from backend.utils.persona_prompt_builder import PersonaPromptBuilder
 from backend.utils.network_profiles import NetworkProfile
 
@@ -59,6 +59,7 @@ class PersonaAgent:
         self.issues_detected = []
         self.should_quit = False
         self._throttling_applied = False
+        self.thought_history: list[AgentThoughtEntry] = []
 
         # Build persona-specific system prompt
         prompt_builder = PersonaPromptBuilder()
@@ -112,15 +113,38 @@ Think out loud about your experience and report any issues you encounter.
 
         # Extract thought from agent's last reasoning
         thought = "Processing..."
+        evaluation = ""
+        memory = ""
+        next_goal = ""
+        action_text = ""
         if agent.history and agent.history.model_thoughts():
             thoughts = agent.history.model_thoughts()
             if thoughts:
                 last_thought = thoughts[-1]
                 # Extract thinking field from AgentBrain object
                 if hasattr(last_thought, 'thinking'):
-                    thought = last_thought.thinking
-                elif hasattr(last_thought, 'next_goal'):
-                    thought = last_thought.next_goal
+                    thought = last_thought.thinking or ""
+                if hasattr(last_thought, 'evaluation'):
+                    evaluation = last_thought.evaluation or ""
+                elif hasattr(last_thought, 'eval'):
+                    evaluation = last_thought.eval or ""
+                if hasattr(last_thought, 'memory'):
+                    memory = last_thought.memory or ""
+                if hasattr(last_thought, 'next_goal'):
+                    next_goal = last_thought.next_goal or ""
+                    if not thought:
+                        thought = next_goal
+
+        # Extract last action text
+        if agent.history and agent.history.model_actions():
+            actions = agent.history.model_actions()
+            if actions:
+                last_actions = actions[-1]
+                if last_actions:
+                    try:
+                        action_text = str(last_actions[0]) if last_actions else ""
+                    except Exception:
+                        action_text = ""
 
         # Take screenshot
         screenshot_b64 = None
@@ -146,6 +170,21 @@ Think out loud about your experience and report any issues you encounter.
             self.should_quit = True
             agent.pause()
 
+        # Accumulate thought history entry
+        thought_entry = AgentThoughtEntry(
+            step_number=self.step_count,
+            timestamp=datetime.utcnow().isoformat() + "Z",
+            current_url=current_url,
+            thought=thought or "",
+            evaluation=evaluation,
+            memory=memory,
+            next_goal=next_goal,
+            action=action_text,
+            metric_value=self.current_metric_value,
+            issue_detected=issue_detected
+        )
+        self.thought_history.append(thought_entry)
+
         # Stream update via WebSocket
         if self.websocket_callback:
             update = AgentUpdate(
@@ -158,7 +197,8 @@ Think out loud about your experience and report any issues you encounter.
                 metric_value=self.current_metric_value,
                 metric_name=self.persona.metric_name,
                 issue_detected=issue_detected,
-                step_number=self.step_count
+                step_number=self.step_count,
+                thought_history=[e.model_dump() for e in self.thought_history]
             )
             await self.websocket_callback(update.model_dump())
 
@@ -230,7 +270,8 @@ Think out loud about your experience and report any issues you encounter.
                 "steps_taken": self.step_count,
                 "final_metric_value": self.current_metric_value,
                 "issues_detected": self.issues_detected,
-                "final_result": final_result
+                "final_result": final_result,
+                "thought_history": [e.model_dump() for e in self.thought_history]
             }
 
         except Exception as e:
@@ -242,7 +283,8 @@ Think out loud about your experience and report any issues you encounter.
                 "error": str(e),
                 "steps_taken": self.step_count,
                 "final_metric_value": self.current_metric_value,
-                "issues_detected": self.issues_detected
+                "issues_detected": self.issues_detected,
+                "thought_history": [e.model_dump() for e in self.thought_history]
             }
 
         # NOTE: No finally block with browser cleanup
