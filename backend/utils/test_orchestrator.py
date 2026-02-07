@@ -8,10 +8,13 @@ Coordinates:
 - Result aggregation and root cause analysis
 """
 import asyncio
+import logging
 import uuid
 from datetime import datetime
 from typing import List, Dict, Any, Optional
+from browser_use import Browser
 
+from backend.config import get_settings
 from backend.models import TestConfig, TestResult, TestStatus, Persona
 from backend.utils.agent_runner import PersonaAgent
 from backend.utils.llm_factory import LLMFactory
@@ -44,6 +47,12 @@ class TestOrchestrator:
         # Active test tracking
         self.active_tests: Dict[str, Dict[str, Any]] = {}
 
+        # Synchronization lock to prevent race conditions
+        self._test_lock = asyncio.Lock()
+
+        # Logger
+        self.logger = logging.getLogger(__name__)
+
     async def start_test(
         self,
         test_config: TestConfig,
@@ -61,20 +70,28 @@ class TestOrchestrator:
         """
         test_id = str(uuid.uuid4())
 
-        # Initialize test record
-        test_record = {
-            "test_id": test_id,
-            "status": TestStatus.RUNNING,
-            "started_at": datetime.utcnow(),
-            "config": test_config,
-            "personas": personas,
-            "agent_results": []
-        }
-        self.active_tests[test_id] = test_record
+        # Initialize test record with lock to prevent race conditions
+        async with self._test_lock:
+            test_record = {
+                "test_id": test_id,
+                "status": TestStatus.RUNNING,
+                "started_at": datetime.utcnow(),
+                "config": test_config,
+                "personas": personas,
+                "agent_results": [],
+                "task_handle": None  # Will store asyncio.Task for cancellation
+            }
+            self.active_tests[test_id] = test_record
 
-        # Start test execution in background
-        asyncio.create_task(self._run_test(test_id, test_config, personas))
+        # Start test execution in background and store task handle
+        task = asyncio.create_task(self._run_test(test_id, test_config, personas))
 
+        # Store task handle for cancellation support
+        async with self._test_lock:
+            if test_id in self.active_tests:
+                self.active_tests[test_id]["task_handle"] = task
+
+        self.logger.info(f"Test {test_id} started")
         return test_id
 
     async def _run_test(
@@ -84,59 +101,86 @@ class TestOrchestrator:
         personas: List[Persona]
     ):
         """
-        Execute test run with parallel agents.
+        Execute test run with parallel agents using shared browser.
 
         Args:
             test_id: Test identifier
             test_config: Test configuration
             personas: List of personas to run
         """
+        browser = None
         try:
-            # Get network profile config (for potential future use)
-            network_config = get_network_profile(
-                NetworkProfile(test_config.network_profile)
-            )
+            self.logger.info(f"Test {test_id}: Creating shared browser")
 
-            # Create tasks for parallel execution
+            # Create shared browser instance
+            settings = get_settings()
+            browser = Browser(keep_alive=True, headless=settings.HEADLESS)
+            await browser.start()
+
+            # Get network profile
+            network_profile = NetworkProfile(test_config.network_profile)
+
+            # Create tasks for parallel execution (6 agents sharing 1 browser)
             tasks = []
-
             for persona in personas:
                 # Create 2 tasks per persona (Deriv + Competitor)
                 for site_url in [test_config.deriv_url, test_config.competitor_url]:
                     task = self._run_agent(
                         test_id=test_id,
                         persona=persona,
-                        site_url=site_url,
-                        network_config=network_config
+                        site_url=str(site_url),  # Convert HttpUrl to str
+                        network_profile=network_profile,
+                        browser_session=browser
                     )
                     tasks.append(task)
 
             # Run all 6 agents in parallel
+            self.logger.info(f"Test {test_id}: Starting {len(tasks)} parallel agents")
             agent_results = await asyncio.gather(*tasks, return_exceptions=True)
 
             # Aggregate results
             await self._finalize_test(test_id, agent_results)
 
+        except asyncio.CancelledError:
+            # Test was cancelled via stop_test()
+            self.logger.info(f"Test {test_id} cancelled")
+            async with self._test_lock:
+                if test_id in self.active_tests:
+                    self.active_tests[test_id]["status"] = TestStatus.STOPPED
+                    self.active_tests[test_id]["stopped_at"] = datetime.utcnow()
+            raise  # Re-raise to properly cancel the task
         except Exception as e:
-            print(f"Test {test_id} failed: {e}")
-            self.active_tests[test_id]["status"] = TestStatus.FAILED
-            self.active_tests[test_id]["error"] = str(e)
+            self.logger.error(f"Test {test_id} failed: {e}", exc_info=True)
+            async with self._test_lock:
+                if test_id in self.active_tests:
+                    self.active_tests[test_id]["status"] = TestStatus.FAILED
+                    self.active_tests[test_id]["error"] = str(e)
+        finally:
+            # Clean up browser
+            if browser:
+                try:
+                    self.logger.info(f"Test {test_id}: Closing browser")
+                    await browser.kill()
+                except Exception as e:
+                    self.logger.error(f"Test {test_id}: Browser cleanup error: {e}", exc_info=True)
 
     async def _run_agent(
         self,
         test_id: str,
         persona: Persona,
         site_url: str,
-        network_config: Dict[str, Any]
+        network_profile: NetworkProfile,
+        browser_session: Browser
     ) -> Dict[str, Any]:
         """
-        Run a single persona agent on a specific site.
+        Run a single persona agent on a specific site using shared browser.
 
         Args:
             test_id: Test identifier
             persona: Persona configuration
             site_url: Target site URL
-            network_config: Network throttling configuration
+            network_profile: Network throttling profile
+            browser_session: Shared Browser instance
 
         Returns:
             Agent execution result
@@ -150,13 +194,14 @@ class TestOrchestrator:
         async def ws_callback(update: Dict[str, Any]):
             await self.connection_manager.broadcast(update)
 
-        # Create and run persona agent
-        # browser-use will manage its own browser instance
+        # Create and run persona agent with shared browser
         agent = PersonaAgent(
             persona=persona,
             site_url=site_url,
             llm=llm,
-            websocket_callback=ws_callback
+            websocket_callback=ws_callback,
+            browser_session=browser_session,
+            network_profile=network_profile
         )
 
         result = await agent.run()
@@ -226,11 +271,18 @@ class TestOrchestrator:
         Returns:
             Test status dict or None if not found
         """
-        return self.active_tests.get(test_id)
+        test_record = self.active_tests.get(test_id)
+        if not test_record:
+            return None
 
-    def stop_test(self, test_id: str) -> bool:
+        # Don't expose task_handle in API response
+        status_dict = test_record.copy()
+        status_dict.pop("task_handle", None)
+        return status_dict
+
+    async def stop_test(self, test_id: str) -> bool:
         """
-        Stop a running test.
+        Stop a running test by cancelling its task.
 
         Args:
             test_id: Test identifier
@@ -238,9 +290,24 @@ class TestOrchestrator:
         Returns:
             True if test was stopped, False if not found or already complete
         """
-        if test_id in self.active_tests:
+        async with self._test_lock:
+            if test_id not in self.active_tests:
+                self.logger.warning(f"Test {test_id} not found")
+                return False
+
             test_record = self.active_tests[test_id]
-            if test_record["status"] == TestStatus.RUNNING:
+
+            if test_record["status"] != TestStatus.RUNNING:
+                self.logger.info(f"Test {test_id} not running (status: {test_record['status']})")
+                return False
+
+            task_handle = test_record.get("task_handle")
+            if task_handle and not task_handle.done():
+                self.logger.info(f"Cancelling test {test_id}")
+                task_handle.cancel()
                 test_record["status"] = TestStatus.STOPPED
+                test_record["stopped_at"] = datetime.utcnow()
                 return True
-        return False
+            else:
+                self.logger.warning(f"Test {test_id} task unavailable or already done")
+                return False

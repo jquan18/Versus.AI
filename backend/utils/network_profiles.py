@@ -3,6 +3,7 @@ Network throttling profiles for Playwright browser contexts.
 
 Based on Chrome DevTools network throttling presets.
 """
+import logging
 from enum import Enum
 from typing import Dict, Any
 
@@ -60,22 +61,53 @@ def get_network_profile(profile: NetworkProfile) -> Dict[str, Any]:
     return NETWORK_PROFILES[profile].copy()
 
 
-def apply_network_profile(context, profile: NetworkProfile):
+async def apply_network_throttling_cdp(
+    browser_session,
+    profile: NetworkProfile
+) -> bool:
     """
-    Apply network throttling to a Playwright browser context.
+    Apply network throttling via CDP (Chrome DevTools Protocol).
 
     Args:
-        context: Playwright BrowserContext instance
+        browser_session: browser-use Browser instance
         profile: Network profile to apply
 
+    Returns:
+        True if successful, False otherwise
+
     Note:
-        This uses Playwright's CDP (Chrome DevTools Protocol) to set network conditions.
-        Must be called after context creation but before navigation.
+        Must be called BEFORE first navigation for the throttling to take effect.
     """
+    logger = logging.getLogger(__name__)
     config = get_network_profile(profile)
 
-    # Playwright's network throttling via CDP
-    # This requires playwright's context to support CDP
-    # For now, we'll store it in context for manual application
-    context._network_profile = config
-    return config
+    # Skip throttling for NoThrottle profile
+    if profile == NetworkProfile.NO_THROTTLE:
+        logger.info("Network throttling: NoThrottle (skipping CDP configuration)")
+        return True
+
+    try:
+        # Get CDP session from browser-use Browser
+        cdp_session = await browser_session.get_or_create_cdp_session()
+
+        # Apply network conditions via CDP
+        await cdp_session.send(
+            "Network.emulateNetworkConditions",
+            {
+                "offline": False,
+                "downloadThroughput": int(config["download_throughput"]),
+                "uploadThroughput": int(config["upload_throughput"]),
+                "latency": int(config["latency"])
+            }
+        )
+
+        logger.info(
+            f"Applied throttling: {profile.value} "
+            f"(down={config['download_throughput']/1024:.1f}KB/s, "
+            f"up={config['upload_throughput']/1024:.1f}KB/s, "
+            f"latency={config['latency']}ms)"
+        )
+        return True
+    except Exception as e:
+        logger.error(f"Throttling failed for {profile.value}: {e}", exc_info=True)
+        return False

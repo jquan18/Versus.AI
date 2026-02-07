@@ -1,6 +1,7 @@
 """
 Versus.AI Backend - FastAPI application with WebSocket support.
 """
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,25 +21,32 @@ async def lifespan(app: FastAPI):
     """
     Application lifespan manager for startup and shutdown events.
     """
-    # Startup
+    # Configure logging
     settings = get_settings()
-    print(f"Starting Versus.AI Backend (DEBUG={settings.DEBUG})")
+    logging.basicConfig(
+        level=getattr(logging, settings.LOG_LEVEL),
+        format=settings.LOG_FORMAT
+    )
+    logger = logging.getLogger(__name__)
+
+    # Startup
+    logger.info(f"Starting Versus.AI Backend (DEBUG={settings.DEBUG})")
 
     # Load default personas if table is empty
     repository = PersonaRepository()
     loaded_count = repository.load_default_personas()
     if loaded_count > 0:
-        print(f"Loaded {loaded_count} default personas")
+        logger.info(f"Loaded {loaded_count} default personas")
 
     # Initialize test orchestrator
     orchestrator = TestOrchestrator(manager)
     init_test_router(orchestrator, repository)
-    print("Test orchestrator initialized")
+    logger.info("Test orchestrator initialized")
 
     yield
 
     # Shutdown
-    print("Shutting down Versus.AI Backend")
+    logger.info("Shutting down Versus.AI Backend")
 
 
 # Create FastAPI app
@@ -88,24 +96,29 @@ async def websocket_endpoint(websocket: WebSocket):
     """
     WebSocket endpoint for real-time agent updates.
 
-    Clients connect to receive live updates from running agents.
+    This is a broadcast-only channel: server pushes agent updates to clients.
+    Clients should NOT send messages (they will be ignored).
     """
+    logger = logging.getLogger(__name__)
     await manager.connect(websocket)
     try:
-        # Keep connection alive and listen for messages
+        # Keep connection alive by listening for messages
+        # But don't act on them (broadcast-only channel)
         while True:
-            # Wait for messages from client (if any)
+            # Receive messages to keep connection alive
             data = await websocket.receive_text()
 
-            # Echo back for testing
-            await manager.send_personal_message(
-                f"Message received: {data}",
-                websocket
-            )
+            # Log for debugging only, don't echo back to prevent injection
+            if get_settings().DEBUG:
+                logger.debug(f"WebSocket received (ignored): {data[:100]}")
+
+            # Don't echo back - this is a broadcast-only channel
+            # Clients receive agent updates via ConnectionManager.broadcast()
+            # No client-to-server commands allowed
 
     except WebSocketDisconnect:
         manager.disconnect(websocket)
-        print("WebSocket client disconnected")
+        logger.info("WebSocket client disconnected")
     except Exception as e:
-        print(f"WebSocket error: {e}")
+        logger.error(f"WebSocket error: {e}", exc_info=True)
         manager.disconnect(websocket)

@@ -2,18 +2,20 @@
 WebSocket connection manager for real-time agent updates.
 """
 import json
-from typing import List
+import logging
+from typing import List, Dict, Any
 from fastapi import WebSocket
 
 
 class ConnectionManager:
     """Manages WebSocket connections and broadcasts messages."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize connection manager."""
         self.active_connections: List[WebSocket] = []
+        self.logger = logging.getLogger(__name__)
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(self, websocket: WebSocket) -> None:
         """
         Accept and register a new WebSocket connection.
 
@@ -22,9 +24,9 @@ class ConnectionManager:
         """
         await websocket.accept()
         self.active_connections.append(websocket)
-        print(f"New WebSocket connection. Total: {len(self.active_connections)}")
+        self.logger.info(f"New WebSocket connection. Total: {len(self.active_connections)}")
 
-    def disconnect(self, websocket: WebSocket):
+    def disconnect(self, websocket: WebSocket) -> None:
         """
         Remove a WebSocket connection.
 
@@ -33,9 +35,9 @@ class ConnectionManager:
         """
         if websocket in self.active_connections:
             self.active_connections.remove(websocket)
-            print(f"WebSocket disconnected. Total: {len(self.active_connections)}")
+            self.logger.info(f"WebSocket disconnected. Total: {len(self.active_connections)}")
 
-    async def send_personal_message(self, message: str, websocket: WebSocket):
+    async def send_personal_message(self, message: str, websocket: WebSocket) -> None:
         """
         Send a message to a specific WebSocket connection.
 
@@ -46,9 +48,9 @@ class ConnectionManager:
         try:
             await websocket.send_text(message)
         except Exception as e:
-            print(f"Error sending personal message: {e}")
+            self.logger.error(f"Error sending personal message: {e}", exc_info=True)
 
-    async def broadcast(self, message: dict):
+    async def broadcast(self, message: Dict[str, Any]) -> None:
         """
         Broadcast a message to all connected WebSocket clients.
 
@@ -64,14 +66,14 @@ class ConnectionManager:
             try:
                 await connection.send_text(message_json)
             except Exception as e:
-                print(f"Error broadcasting to connection: {e}")
+                self.logger.error(f"Error broadcasting to connection: {e}", exc_info=True)
                 disconnected.append(connection)
 
         # Remove disconnected connections
         for connection in disconnected:
             self.disconnect(connection)
 
-    async def broadcast_agent_update(self, agent_update: dict):
+    async def broadcast_agent_update(self, agent_update: Dict[str, Any]) -> None:
         """
         Broadcast an agent update to all clients.
 

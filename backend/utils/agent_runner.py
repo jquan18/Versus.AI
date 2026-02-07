@@ -9,12 +9,14 @@ Handles:
 - Quit threshold enforcement
 """
 import base64
+import logging
 from datetime import datetime
 from typing import Optional, Callable, Dict, Any
-from browser_use import Agent
+from browser_use import Agent, Browser
 
 from backend.models import Persona, AgentUpdate
 from backend.utils.persona_prompt_builder import PersonaPromptBuilder
+from backend.utils.network_profiles import NetworkProfile
 
 
 class PersonaAgent:
@@ -29,7 +31,9 @@ class PersonaAgent:
         persona: Persona,
         site_url: str,
         llm,  # LangChain LLM instance
-        websocket_callback: Optional[Callable] = None
+        websocket_callback: Optional[Callable] = None,
+        browser_session: Optional[Browser] = None,
+        network_profile: Optional[NetworkProfile] = None
     ):
         """
         Initialize PersonaAgent.
@@ -39,11 +43,15 @@ class PersonaAgent:
             site_url: Target site URL to test
             llm: LangChain LLM instance (ChatGoogle, ChatOpenAI, etc)
             websocket_callback: Async function to broadcast updates
+            browser_session: Shared Browser instance (if None, agent creates its own)
+            network_profile: Network throttling profile to apply
         """
         self.persona = persona
         self.site_url = site_url
         self.llm = llm
         self.websocket_callback = websocket_callback
+        self.browser_session = browser_session
+        self.network_profile = network_profile
 
         # Tracking state
         self.current_metric_value = 0  # Starts at 0, increases with frustration
@@ -57,6 +65,9 @@ class PersonaAgent:
 
         # Task description for the agent
         self.task = self._build_task_description()
+
+        # Logger
+        self.logger = logging.getLogger(f"{__name__}.{persona.name}")
 
     def _build_task_description(self) -> str:
         """
@@ -112,7 +123,7 @@ Think out loud about your experience and report any issues you encounter.
             if screenshots:
                 screenshot_b64 = screenshots[-1]
         except Exception as e:
-            print(f"Screenshot error: {e}")
+            self.logger.error(f"Screenshot error: {e}", exc_info=True)
 
         # Update metric value based on triggers
         issue_detected = self._check_triggers(thought, current_url)
@@ -174,18 +185,18 @@ Think out loud about your experience and report any issues you encounter.
         Returns:
             Dict with execution results (completion status, metrics, issues)
         """
-        # Create browser-use Agent with persona prompt
+        # Create browser-use Agent with persona prompt and shared browser
         agent = Agent(
             task=self.task,
             llm=self.llm,
             extend_system_message=self.system_prompt,
-            use_vision=True  # Enable vision for screenshot analysis
+            use_vision=True,  # Enable vision for screenshot analysis
+            browser_session=self.browser_session  # Use shared browser if provided
         )
 
-        # Inject browser context (browser-use will use this instead of creating new one)
-        # Note: browser-use API may require setting browser_session manually
-        # For now, we'll run with default and let browser-use manage it
-        # TODO: Investigate browser-use API for context injection
+        # Apply network throttling before navigation (if shared browser provided)
+        if self.network_profile and self.browser_session:
+            await self._apply_network_throttling(agent)
 
         # Run agent with lifecycle hook
         try:
@@ -210,7 +221,7 @@ Think out loud about your experience and report any issues you encounter.
             }
 
         except Exception as e:
-            print(f"Agent error for {self.persona.name} on {self.site_url}: {e}")
+            self.logger.error(f"Agent error for {self.persona.name} on {self.site_url}: {e}", exc_info=True)
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
@@ -220,3 +231,27 @@ Think out loud about your experience and report any issues you encounter.
                 "final_metric_value": self.current_metric_value,
                 "issues_detected": self.issues_detected
             }
+
+        # NOTE: No finally block with browser cleanup
+        # Browser is managed by test orchestrator when using shared browser
+
+    async def _apply_network_throttling(self, agent: Agent):
+        """
+        Apply network throttling via CDP before agent navigation.
+
+        Args:
+            agent: browser-use Agent instance
+        """
+        from backend.utils.network_profiles import apply_network_throttling_cdp
+
+        if not self.network_profile or not self.browser_session:
+            return
+
+        self.logger.info(f"Applying network profile: {self.network_profile.value}")
+        success = await apply_network_throttling_cdp(
+            self.browser_session,
+            self.network_profile
+        )
+
+        if not success:
+            self.logger.warning("Throttling failed - continuing at full speed")
