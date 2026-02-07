@@ -45,6 +45,7 @@ export default function Dashboard() {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
   const [testRunning, setTestRunning] = useState(false);
+  const [testStopping, setTestStopping] = useState(false);
   const [testId, setTestId] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
@@ -92,6 +93,7 @@ export default function Dashboard() {
           setAgentUpdates(prev => ({ ...prev, [key]: update }));
         } else if (message.type === 'test_complete') {
           setTestRunning(false);
+          setTestStopping(false);
         }
       } catch (e) {
         console.error('Failed to parse WebSocket message:', e);
@@ -159,10 +161,13 @@ export default function Dashboard() {
   const stopTest = async () => {
     if (!testId) return;
     try {
+      setTestStopping(true);
       await apiClient.stopTest(testId);
-      setTestRunning(false);
+      // Don't set testRunning=false here — wait for 'test_complete' WebSocket
+      // message which arrives after summaries are generated for all agents
     } catch (error) {
       console.error('Failed to stop test:', error);
+      setTestStopping(false);
     }
   };
 
@@ -213,9 +218,15 @@ export default function Dashboard() {
               {wsConnected ? 'Connected' : 'Disconnected'}
             </div>
             {testRunning && (
-              <div className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-purple-500/10 text-purple-400">
-                <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
-                Test Running
+              <div className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ${
+                testStopping
+                  ? 'bg-amber-500/10 text-amber-400'
+                  : 'bg-purple-500/10 text-purple-400'
+              }`}>
+                <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                  testStopping ? 'bg-amber-400' : 'bg-purple-400'
+                }`} />
+                {testStopping ? 'Generating Summary...' : 'Test Running'}
               </div>
             )}
           </div>
@@ -423,14 +434,24 @@ export default function Dashboard() {
         <div className="flex items-center justify-center gap-4">
           <button
             onClick={testRunning ? stopTest : startTest}
-            disabled={!wsConnected}
+            disabled={!wsConnected || testStopping}
             className={`relative px-10 py-3.5 rounded-2xl font-semibold text-sm tracking-wide transition-all ${
-              testRunning
-                ? 'bg-red-500/80 hover:bg-red-500 text-white shadow-[0_0_30px_rgba(239,68,68,0.2)]'
-                : 'bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-white shadow-[0_0_30px_rgba(0,240,255,0.15)]'
+              testStopping
+                ? 'bg-amber-500/80 text-white shadow-[0_0_30px_rgba(245,158,11,0.2)] cursor-wait'
+                : testRunning
+                  ? 'bg-red-500/80 hover:bg-red-500 text-white shadow-[0_0_30px_rgba(239,68,68,0.2)]'
+                  : 'bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-white shadow-[0_0_30px_rgba(0,240,255,0.15)]'
             } disabled:opacity-30 disabled:cursor-not-allowed btn-shimmer`}
           >
-            {testRunning ? (
+            {testStopping ? (
+              <span className="flex items-center gap-2">
+                <svg className="h-4 w-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+                Generating Summary...
+              </span>
+            ) : testRunning ? (
               <span className="flex items-center gap-2">
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
                   <rect x="6" y="6" width="12" height="12" rx="1" />
