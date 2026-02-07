@@ -24,7 +24,7 @@ import { useRouter } from "next/navigation";
 
 interface Persona {
   name: string;
-  icon: string;
+  icon: ReactNode;
   age: number;
   role: string;
   archetype: string;
@@ -37,7 +37,7 @@ interface Persona {
 
 interface BattleCell {
   persona: string;
-  icon: string;
+  icon: ReactNode;
   site: string;
   thought: string;
   meter: number;
@@ -56,7 +56,9 @@ interface BattleComparison {
 const PERSONAS: Persona[] = [
   {
     name: "Margaret",
-    icon: "👵",
+    icon: (
+      <img src="/icons/grandma.png" alt="Margaret" className="w-10 h-10 rounded-full object-cover" />
+    ),
     age: 67,
     role: "Retired Teacher",
     archetype: "The Accessibility Hawk",
@@ -68,7 +70,9 @@ const PERSONAS: Persona[] = [
   },
   {
     name: "Alex",
-    icon: "📈",
+    icon: (
+      <img src="/icons/teenage.png" alt="Alex" className="w-10 h-10 rounded-full object-cover" />
+    ),
     age: 32,
     role: "Day Trader",
     archetype: "The Speed Demon",
@@ -80,7 +84,9 @@ const PERSONAS: Persona[] = [
   },
   {
     name: "David",
-    icon: "🔒",
+    icon: (
+      <img src="/icons/tech.png" alt="David" className="w-10 h-10 rounded-full object-cover" />
+    ),
     age: 45,
     role: "Compliance Officer",
     archetype: "The Security Sentinel",
@@ -132,12 +138,12 @@ const METRICS = [
 ];
 
 const BATTLE_GRID: BattleCell[] = [
-  { persona: "Margaret", icon: "👵", site: "Deriv", thought: "The font is only 12px... I can barely read this.", meter: 0.82 },
-  { persona: "Margaret", icon: "👵", site: "Competitor", thought: "Nice! Large text and clear buttons.", meter: 0.25 },
-  { persona: "Alex", icon: "📈", site: "Deriv", thought: "4.9 second load time? I'm already gone.", meter: 0.91 },
-  { persona: "Alex", icon: "📈", site: "Competitor", thought: "Loaded in 1.2s. Acceptable.", meter: 0.35 },
-  { persona: "David", icon: "🔒", site: "Deriv", thought: "Where is the privacy policy link?", meter: 0.75 },
-  { persona: "David", icon: "🔒", site: "Competitor", thought: "HTTPS, privacy policy, GDPR badge. Good.", meter: 0.18 },
+  { persona: "Margaret", icon: (<img src="/icons/grandma.png" alt="Margaret" className="w-6 h-6 rounded-full object-cover" />), site: "Deriv", thought: "The font is only 12px... I can barely read this.", meter: 0.82 },
+  { persona: "Margaret", icon: (<img src="/icons/grandma.png" alt="Margaret" className="w-6 h-6 rounded-full object-cover" />), site: "Competitor", thought: "Nice! Large text and clear buttons.", meter: 0.25 },
+  { persona: "Alex", icon: (<img src="/icons/teenage.png" alt="Alex" className="w-6 h-6 rounded-full object-cover" />), site: "Deriv", thought: "4.9 second load time? I'm already gone.", meter: 0.91 },
+  { persona: "Alex", icon: (<img src="/icons/teenage.png" alt="Alex" className="w-6 h-6 rounded-full object-cover" />), site: "Competitor", thought: "Loaded in 1.2s. Acceptable.", meter: 0.35 },
+  { persona: "David", icon: (<img src="/icons/tech.png" alt="David" className="w-6 h-6 rounded-full object-cover" />), site: "Deriv", thought: "Where is the privacy policy link?", meter: 0.75 },
+  { persona: "David", icon: (<img src="/icons/tech.png" alt="David" className="w-6 h-6 rounded-full object-cover" />), site: "Competitor", thought: "HTTPS, privacy policy, GDPR badge. Good.", meter: 0.18 },
 ];
 
 const BATTLE_COMPARISONS: BattleComparison[] = [
@@ -473,15 +479,19 @@ function PersonaCard3D({ persona }: { persona: Persona }) {
 
       {/* Header */}
       <div className="flex items-start justify-between mb-5">
-        <div>
-          <span className="text-4xl">{persona.icon}</span>
-          <h3 className="text-xl font-bold text-white mt-2">{persona.name}</h3>
-          <p
-            className="text-sm font-semibold mt-0.5"
-            style={{ color: persona.accentHex }}
-          >
-            {persona.archetype}
-          </p>
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-full overflow-hidden flex items-center justify-center bg-white/3">
+            {persona.icon}
+          </div>
+          <div>
+            <h3 className="text-xl font-bold text-white mt-0">{persona.name}</h3>
+            <p
+              className="text-sm font-semibold mt-0.5"
+              style={{ color: persona.accentHex }}
+            >
+              {persona.archetype}
+            </p>
+          </div>
         </div>
         <RadialGauge value={persona.frustration} color={persona.accentHex} />
       </div>
@@ -736,13 +746,11 @@ function SwarmDeployVisual({ progress }: { progress: number }) {
             />
 
             <div className="text-center">
-              <motion.span
-                className="text-2xl md:text-3xl block"
-                animate={progress > 0.2 ? { scale: [1, 1.15, 1] } : {}}
-                transition={{ duration: 1.5, repeat: Infinity, delay: i * 0.3 }}
-              >
-                {agent.icon}
-              </motion.span>
+              <motion.div className="mx-auto">
+                <div className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center bg-white/3">
+                  {agent.icon}
+                </div>
+              </motion.div>
               <p className="text-sm font-semibold text-white/90 mt-2">{agent.name}</p>
               <p className="text-[10px] text-white/30 mt-0.5 truncate">{agent.archetype}</p>
 
@@ -1350,7 +1358,7 @@ function PersonaRowHeader({ persona, index }: { persona: Persona; index: number 
       />
       
       <div className="pl-4 md:pl-5 flex items-center gap-3">
-        <span className="text-2xl md:text-3xl">{persona.icon}</span>
+        <div className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center bg-white/3">{persona.icon}</div>
         <div>
           <h3 className="text-lg md:text-xl font-bold text-white">{persona.name}</h3>
           <p className="text-xs md:text-sm font-medium" style={{ color: persona.accentHex }}>
@@ -1532,8 +1540,8 @@ function CommandCenterSection() {
               <div key={lane.persona.name} className="rounded-2xl border border-white/[0.08] bg-white/[0.03] overflow-hidden">
                 <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] bg-white/[0.02]">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center" style={{ color: lane.persona.accentHex }}>
-                      <span className="text-lg">{lane.persona.icon}</span>
+                    <div className="w-9 h-9 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center overflow-hidden" style={{ color: lane.persona.accentHex }}>
+                      {lane.persona.icon}
                     </div>
                     <div>
                       <p className="text-sm font-semibold text-white">{lane.persona.name}</p>
