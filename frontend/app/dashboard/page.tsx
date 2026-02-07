@@ -197,9 +197,7 @@ export default function Dashboard() {
         {/* Agent Views */}
         {testRunning && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {enabledPersonas.map(persona => (
-              <>
-                {/* Deriv */}
+            {enabledPersonas.flatMap(persona => [
                 <div key={`${persona.id}-deriv`} className="bg-slate-800 rounded-lg p-4">
                   <h3 className="text-xl font-semibold mb-2">
                     {persona.icon} {persona.name} - Deriv
@@ -209,9 +207,8 @@ export default function Dashboard() {
                   ) : (
                     <div className="text-slate-400 text-center py-8">Waiting for updates...</div>
                   )}
-                </div>
+                </div>,
 
-                {/* Competitor */}
                 <div key={`${persona.id}-competitor`} className="bg-slate-800 rounded-lg p-4">
                   <h3 className="text-xl font-semibold mb-2">
                     {persona.icon} {persona.name} - Competitor
@@ -222,8 +219,7 @@ export default function Dashboard() {
                     <div className="text-slate-400 text-center py-8">Waiting for updates...</div>
                   )}
                 </div>
-              </>
-            ))}
+            ])}
           </div>
         )}
 
