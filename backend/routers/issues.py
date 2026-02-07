@@ -7,6 +7,7 @@ Provides endpoints for:
 - Marking issues as resolved
 - Finding similar issues
 """
+from datetime import datetime, timedelta
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
@@ -45,31 +46,13 @@ async def list_issues(
     repository = IssueRepository()
     
     try:
-        # Get issues from repository (we'll filter in-memory for now)
-        from datetime import datetime, timedelta
-        cutoff_date = (datetime.utcnow() - timedelta(days=days_back)).isoformat()
-        
-        response = repository.table.select("*")\
-            .gte("created_at", cutoff_date)\
-            .order("created_at", desc=True)\
-            .limit(limit)\
-            .execute()
-        
-        if not response.data:
-            return {"issues": [], "total": 0}
-        
-        issues = response.data
-        
-        # Apply filters
-        if team:
-            issues = [i for i in issues if i.get("team") == team]
-        if severity:
-            issues = [i for i in issues if i.get("severity") == severity]
-        if resolved is not None:
-            if resolved:
-                issues = [i for i in issues if i.get("resolved_at") is not None]
-            else:
-                issues = [i for i in issues if i.get("resolved_at") is None]
+        issues = await repository.list_issues(
+            team=team,
+            severity=severity,
+            resolved=resolved,
+            days_back=days_back,
+            limit=limit
+        )
         
         return {
             "issues": issues,
@@ -229,16 +212,14 @@ async def reopen_issue(issue_id: str):
             detail=f"Issue {issue_id} not found"
         )
     
-    try:
-        repository.table.update({
-            "resolved_at": None,
-            "resolution_notes": None
-        }).eq("id", issue_id).execute()
-        
-        updated_issue = await repository.get_issue_by_id(issue_id)
-        return updated_issue
-    except Exception as e:
+    # Reopen the issue using repository method
+    success = await repository.reopen_issue(issue_id)
+    if not success:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to reopen issue: {str(e)}"
+            detail="Failed to reopen issue"
         )
+    
+    # Return updated issue
+    updated_issue = await repository.get_issue_by_id(issue_id)
+    return updated_issue
