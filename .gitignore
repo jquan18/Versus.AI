@@ -78,3 +78,7 @@ package-lock.json
 .cursorrules/
 docs/
 CLAUDE.md
+
+
+#Ignore slides
+slides/
