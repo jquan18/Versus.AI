@@ -133,6 +133,15 @@ export default function Dashboard() {
     }
   };
 
+  const fetchTestResults = async (id: string) => {
+    try {
+      const results = await apiClient.getTestResults(id);
+      setTestResults(results);
+    } catch (error) {
+      console.error('Failed to fetch test results:', error);
+    }
+  };
+
   const startTest = async () => {
     const enabledPersonaIds = personas.filter(p => p.enabled).map(p => p.id);
 
