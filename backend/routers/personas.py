@@ -166,6 +166,39 @@ async def update_persona(persona_id: str, request: PersonaUpdateRequest):
     return updated_persona
 
 
+@router.patch("/{persona_id}/toggle", response_model=Persona)
+async def toggle_persona(persona_id: str):
+    """
+    Toggle persona enabled/disabled state.
+
+    Args:
+        persona_id: Persona ID
+
+    Returns:
+        Persona: Updated persona with toggled state
+
+    Raises:
+        HTTPException: 404 if persona not found
+    """
+    repository = PersonaRepository()
+
+    # Get current persona
+    persona = repository.get_persona(persona_id)
+    if not persona:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Persona {persona_id} not found"
+        )
+
+    # Toggle enabled state
+    updated_persona = repository.update_persona(
+        persona_id,
+        {"enabled": not persona.enabled}
+    )
+
+    return updated_persona
+
+
 @router.delete("/{persona_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_persona(persona_id: str):
     """
