@@ -1089,6 +1089,9 @@ function PersonaShowcaseSection() {
             Three AI agents with engineered personalities that experience your product
             the way real humans do — with all the impatience, confusion, and frustration intact.
           </p>
+          <p className="text-xs text-white/40 mt-3">
+            Calibrated to accessibility, speed, and security so no critical persona is missed.
+          </p>
         </motion.div>
 
         <div className="grid md:grid-cols-3 gap-6 md:gap-8" style={{ perspective: "1200px" }}>
@@ -1455,6 +1458,169 @@ function LiveBattleSection() {
 }
 
 // ─────────────────────────────────────────────
+// SECTION 6: COMMAND CENTER PREVIEW
+// ─────────────────────────────────────────────
+
+function CommandCenterSection() {
+  const lanes = [
+    {
+      persona: PERSONAS[0],
+      role: "Accessibility",
+      status: "ACTIVE",
+      url: "deriv.com/signup",
+      thought: "Scanning form legibility...",
+      metricLabel: "Frustration Index",
+      metricValue: "22%",
+      metricTone: "bg-emerald-500",
+    },
+    {
+      persona: PERSONAS[1],
+      role: "Speed",
+      status: "ACTIVE",
+      url: "deriv.com/trading",
+      thought: "Waiting for chart render...",
+      metricLabel: "Frustration Index",
+      metricValue: "51%",
+      metricTone: "bg-amber-500",
+    },
+    {
+      persona: PERSONAS[2],
+      role: "Security",
+      status: "ACTIVE",
+      url: "deriv.com/verify",
+      thought: "Checking privacy policy...",
+      metricLabel: "Trust Score",
+      metricValue: "High",
+      metricTone: "bg-cyan",
+    },
+  ];
+
+  return (
+    <section className="py-32 md:py-44 px-6">
+      <div className="max-w-6xl mx-auto">
+        <motion.div
+          className="text-center mb-12 md:mb-16"
+          initial={{ opacity: 0, y: 40 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.8, ease: EASE_SMOOTH }}
+        >
+          <p className="text-xs font-medium text-white/30 tracking-[0.3em] uppercase mb-4">
+            Command Center
+          </p>
+          <h2 className="text-4xl md:text-5xl lg:text-6xl font-bold">
+            Live <span className="text-shimmer">Ops</span> Console
+          </h2>
+          <p className="text-white/40 mt-4 max-w-2xl mx-auto text-base">
+            A unified control room where every persona reports friction, signals, and quit risk in real time.
+          </p>
+        </motion.div>
+
+        <motion.div
+          className="rounded-3xl border border-white/[0.08] bg-white/[0.02] overflow-hidden"
+          initial={{ opacity: 0, y: 30 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.8, ease: EASE_SMOOTH }}
+        >
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 px-6 md:px-8 py-5 border-b border-white/[0.06] bg-white/[0.02]">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan/30 to-magenta/30 border border-white/10 flex items-center justify-center">
+                <span className="text-lg">⚙️</span>
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-white/80">Versus.AI Operations</p>
+                <p className="text-xs text-white/40">Multi-agent stream active</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-white/40">
+              <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">Agents: 3</span>
+              <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">Model: Gemini 3 Flash</span>
+              <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">Uptime: 00:04:12</span>
+            </div>
+          </div>
+
+          <div className="grid lg:grid-cols-3 gap-4 md:gap-5 p-4 md:p-6">
+            {lanes.map((lane) => (
+              <div key={lane.persona.name} className="rounded-2xl border border-white/[0.08] bg-white/[0.03] overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] bg-white/[0.02]">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center" style={{ color: lane.persona.accentHex }}>
+                      <span className="text-lg">{lane.persona.icon}</span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-white">{lane.persona.name}</p>
+                      <p className="text-[10px] text-white/40 uppercase tracking-wide">{lane.role}</p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold px-2.5 py-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 text-emerald-300">
+                    {lane.status}
+                  </span>
+                </div>
+
+                <div className="p-4">
+                  <div className="rounded-lg border border-white/[0.08] bg-black/40 overflow-hidden">
+                    <div className="flex items-center gap-2 px-3 py-2 border-b border-white/[0.06]">
+                      <div className="flex gap-1.5">
+                        <div className="w-2 h-2 rounded-full bg-red-500/60" />
+                        <div className="w-2 h-2 rounded-full bg-yellow-500/60" />
+                        <div className="w-2 h-2 rounded-full bg-green-500/60" />
+                      </div>
+                      <div className="flex-1 mx-2 h-4 rounded bg-white/[0.04] flex items-center px-2">
+                        <span className="text-[9px] text-white/30 font-mono truncate">{lane.url}</span>
+                      </div>
+                    </div>
+                    <div className="p-3 space-y-2">
+                      <div className="h-3 w-2/3 rounded bg-white/[0.06]" />
+                      <div className="h-8 rounded border border-white/[0.08] bg-white/[0.02]" />
+                      <div className="h-3 w-1/2 rounded bg-white/[0.06]" />
+                      <div className="h-8 rounded border border-white/[0.08] bg-white/[0.02]" />
+                      <div className="h-7 rounded bg-white/[0.05]" />
+                    </div>
+                  </div>
+
+                  <div className="mt-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-white/60 font-mono">
+                    {lane.thought}
+                  </div>
+
+                  <div className="mt-4 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-white/40">
+                      <span>{lane.metricLabel}</span>
+                      <span className="text-white/70 font-semibold">{lane.metricValue}</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+                      <div className={`h-full ${lane.metricTone}`} style={{ width: lane.metricLabel === "Trust Score" ? "80%" : lane.metricValue }} />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-white/35">
+                      <span>Last action</span>
+                      <span className="text-white/60">Observing</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="px-6 md:px-8 pb-6">
+            <div className="rounded-2xl border border-white/[0.08] bg-black/40 p-4 font-mono text-xs text-white/50">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-white/40 uppercase tracking-[0.3em]">Activity Log</span>
+                <span className="text-white/30">streaming</span>
+              </div>
+              <div className="space-y-2">
+                <p>10:42:05  System initialized. 3 personas deployed.</p>
+                <p>10:42:12  Margaret flagged font size below 16px threshold.</p>
+                <p>10:42:19  Alex waiting on chart render beyond 4s.</p>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      </div>
+    </section>
+  );
+}
+
+// ─────────────────────────────────────────────
 // SECTION 6: TECH STACK
 // ─────────────────────────────────────────────
 
@@ -1630,6 +1796,10 @@ function CTAFooterSection() {
             the way real humans do.
           </p>
 
+          <p className="text-xs text-white/40 mt-4">
+            Trusted by product, QA, and growth teams who ship fast.
+          </p>
+
           <div className="mt-12 flex flex-col sm:flex-row items-center justify-center gap-4">
             <MagneticButton className="px-10 py-5 bg-gradient-to-r from-cyan to-magenta rounded-full text-black font-bold text-lg tracking-wide" onClick={() => router.push('/dashboard')}>
               Start Testing Now →
@@ -1732,6 +1902,7 @@ export default function Home() {
         <PersonaShowcaseSection />
       </div>
       <LiveBattleSection />
+      <CommandCenterSection />
       <div id="tech">
         <TechStackSection />
       </div>
