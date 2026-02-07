@@ -55,7 +55,7 @@ export default function Dashboard() {
 
   // URLs
   const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
-  const [competitorUrl, setCompetitorUrl] = useState('https://plus500.com/signup');
+  const [competitorUrl, setCompetitorUrl] = useState('https://my.exness.com/accounts/sign-up');
   const [networkProfile, setNetworkProfile] = useState<'4G' | '3G' | 'Slow3G' | 'NoThrottle'>('4G');
 
   // AI Instruction
@@ -218,14 +218,12 @@ export default function Dashboard() {
               {wsConnected ? 'Connected' : 'Disconnected'}
             </div>
             {testRunning && (
-              <div className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ${
-                testStopping
+              <div className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ${testStopping
                   ? 'bg-amber-500/10 text-amber-400'
                   : 'bg-purple-500/10 text-purple-400'
-              }`}>
-                <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${
-                  testStopping ? 'bg-amber-400' : 'bg-purple-400'
-                }`} />
+                }`}>
+                <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${testStopping ? 'bg-amber-400' : 'bg-purple-400'
+                  }`} />
                 {testStopping ? 'Generating Summary...' : 'Test Running'}
               </div>
             )}
@@ -279,7 +277,7 @@ export default function Dashboard() {
                     value={competitorUrl}
                     onChange={(e) => setCompetitorUrl(e.target.value)}
                     className="w-full pl-10 pr-4 py-2.5 bg-white/5 rounded-xl border border-white/10 text-sm focus:outline-none focus:border-purple-400/50 focus:ring-1 focus:ring-purple-400/20 transition-all placeholder:text-white/20"
-                    placeholder="https://plus500.com/signup"
+                    placeholder="https://my.exness.com/accounts/sign-up"
                     disabled={testRunning}
                   />
                 </div>
@@ -295,11 +293,10 @@ export default function Dashboard() {
                     key={profile.value}
                     onClick={() => setNetworkProfile(profile.value)}
                     disabled={testRunning}
-                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-all border ${
-                      networkProfile === profile.value
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-all border ${networkProfile === profile.value
                         ? 'bg-cyan-400/10 border-cyan-400/40 text-cyan-300 shadow-[0_0_12px_rgba(0,240,255,0.1)]'
                         : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
-                    } disabled:opacity-40 disabled:cursor-not-allowed`}
+                      } disabled:opacity-40 disabled:cursor-not-allowed`}
                   >
                     <span className="block">{profile.label}</span>
                     <span className="block text-[10px] mt-0.5 opacity-60">{profile.description}</span>
@@ -328,11 +325,10 @@ export default function Dashboard() {
                   key={idx}
                   onClick={() => handlePresetSelect(idx)}
                   disabled={testRunning}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium transition-all border ${
-                    selectedPreset === idx
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium transition-all border ${selectedPreset === idx
                       ? 'bg-purple-500/15 border-purple-400/40 text-purple-300 shadow-[0_0_12px_rgba(168,85,247,0.1)]'
                       : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
-                  } disabled:opacity-40 disabled:cursor-not-allowed`}
+                    } disabled:opacity-40 disabled:cursor-not-allowed`}
                 >
                   <span>{preset.icon}</span>
                   <span>{preset.label}</span>
@@ -393,16 +389,14 @@ export default function Dashboard() {
                       key={persona.id}
                       onClick={() => !testRunning && togglePersona(persona.id, !persona.enabled)}
                       disabled={testRunning}
-                      className={`relative text-left p-4 rounded-xl border transition-all ${
-                        persona.enabled
+                      className={`relative text-left p-4 rounded-xl border transition-all ${persona.enabled
                           ? `bg-gradient-to-br ${colorClass} shadow-lg`
                           : 'bg-white/[0.02] border-white/5 opacity-50 hover:opacity-70'
-                      } disabled:cursor-not-allowed group`}
+                        } disabled:cursor-not-allowed group`}
                     >
                       {/* Enabled indicator */}
-                      <div className={`absolute top-3 right-3 w-2.5 h-2.5 rounded-full transition-all ${
-                        persona.enabled ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]' : 'bg-white/10'
-                      }`} />
+                      <div className={`absolute top-3 right-3 w-2.5 h-2.5 rounded-full transition-all ${persona.enabled ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]' : 'bg-white/10'
+                        }`} />
 
                       <div className="flex items-center gap-3 mb-2">
                         <span className="text-2xl">{persona.icon}</span>
@@ -435,13 +429,12 @@ export default function Dashboard() {
           <button
             onClick={testRunning ? stopTest : startTest}
             disabled={!wsConnected || testStopping}
-            className={`relative px-10 py-3.5 rounded-2xl font-semibold text-sm tracking-wide transition-all ${
-              testStopping
+            className={`relative px-10 py-3.5 rounded-2xl font-semibold text-sm tracking-wide transition-all ${testStopping
                 ? 'bg-amber-500/80 text-white shadow-[0_0_30px_rgba(245,158,11,0.2)] cursor-wait'
                 : testRunning
                   ? 'bg-red-500/80 hover:bg-red-500 text-white shadow-[0_0_30px_rgba(239,68,68,0.2)]'
                   : 'bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-white shadow-[0_0_30px_rgba(0,240,255,0.15)]'
-            } disabled:opacity-30 disabled:cursor-not-allowed btn-shimmer`}
+              } disabled:opacity-30 disabled:cursor-not-allowed btn-shimmer`}
           >
             {testStopping ? (
               <span className="flex items-center gap-2">
@@ -578,11 +571,10 @@ export default function Dashboard() {
                       {/* Stats Row */}
                       <div className="flex flex-wrap gap-2 mb-3">
                         {entry.evaluation && (
-                          <span className={`text-[10px] font-medium px-2.5 py-1 rounded-full border ${
-                            entry.evaluation.startsWith('Completed')
+                          <span className={`text-[10px] font-medium px-2.5 py-1 rounded-full border ${entry.evaluation.startsWith('Completed')
                               ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                               : 'bg-red-500/10 text-red-400 border-red-500/20'
-                          }`}>
+                            }`}>
                             {entry.evaluation}
                           </span>
                         )}
@@ -834,11 +826,10 @@ function AgentCard({
               </div>
               <div className="w-full bg-white/5 rounded-full h-1.5 overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    update.metric_value >= 7 ? 'bg-gradient-to-r from-red-500 to-red-400' :
-                    update.metric_value >= 4 ? 'bg-gradient-to-r from-yellow-500 to-yellow-400' :
-                    'bg-gradient-to-r from-emerald-500 to-cyan-400'
-                  }`}
+                  className={`h-full rounded-full transition-all duration-500 ${update.metric_value >= 7 ? 'bg-gradient-to-r from-red-500 to-red-400' :
+                      update.metric_value >= 4 ? 'bg-gradient-to-r from-yellow-500 to-yellow-400' :
+                        'bg-gradient-to-r from-emerald-500 to-cyan-400'
+                    }`}
                   style={{ width: `${update.metric_value * 10}%` }}
                 />
               </div>

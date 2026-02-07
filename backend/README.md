@@ -189,6 +189,7 @@ ROOT_CAUSE_ANALYSIS_MODEL=gemini-3-flash
 ```
 
 **Generate Encryption Key:**
+
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
@@ -219,9 +220,9 @@ Production: https://your-domain.com
 
 ### Interactive Docs
 
-- **Swagger UI**: http://localhost:8000/docs
-- **ReDoc**: http://localhost:8000/redoc
-- **OpenAPI JSON**: http://localhost:8000/openapi.json
+- **Swagger UI**: <http://localhost:8000/docs>
+- **ReDoc**: <http://localhost:8000/redoc>
+- **OpenAPI JSON**: <http://localhost:8000/openapi.json>
 
 ### Core Endpoints
 
@@ -232,6 +233,7 @@ GET /health
 ```
 
 **Response:**
+
 ```json
 {
   "status": "healthy",
@@ -248,6 +250,7 @@ GET /api/personas
 ```
 
 **Response:**
+
 ```json
 [
   {
@@ -280,10 +283,11 @@ Content-Type: application/json
 ```
 
 **Request:**
+
 ```json
 {
   "deriv_url": "https://deriv.com/signup",
-  "competitor_url": "https://plus500.com/signup",
+  "competitor_url": "https://my.exness.com/accounts/sign-up",
   "network_profile": "4G",
   "enabled_persona_ids": [
     "margaret_67_retiree",
@@ -294,6 +298,7 @@ Content-Type: application/json
 ```
 
 **Response:**
+
 ```json
 {
   "test_id": "550e8400-e29b-41d4-a716-446655440000",
@@ -303,6 +308,7 @@ Content-Type: application/json
 ```
 
 **Network Profiles:**
+
 - `4G`: 4 Mbps down, 3 Mbps up, 20ms latency
 - `3G`: 1.6 Mbps down, 750 Kbps up, 150ms latency
 - `Slow3G`: 500 Kbps down, 500 Kbps up, 400ms latency
@@ -317,6 +323,7 @@ GET /api/tests/{test_id}
 ```
 
 **Response:**
+
 ```json
 {
   "test_id": "550e8400-e29b-41d4-a716-446655440000",
@@ -324,7 +331,7 @@ GET /api/tests/{test_id}
   "started_at": "2026-02-07T10:00:00Z",
   "config": {
     "deriv_url": "https://deriv.com/signup",
-    "competitor_url": "https://plus500.com/signup",
+    "competitor_url": "https://my.exness.com/accounts/sign-up",
     "network_profile": "4G"
   },
   "personas": [...],
@@ -333,6 +340,7 @@ GET /api/tests/{test_id}
 ```
 
 **Statuses:**
+
 - `pending`: Test queued
 - `running`: Agents active
 - `completed`: Test finished successfully
@@ -348,6 +356,7 @@ POST /api/tests/{test_id}/stop
 ```
 
 **Response:**
+
 ```json
 {
   "test_id": "550e8400-e29b-41d4-a716-446655440000",
@@ -374,6 +383,7 @@ ws.onmessage = (event) => {
 #### Message Types
 
 **Agent Update:**
+
 ```json
 {
   "type": "agent_update",
@@ -391,6 +401,7 @@ ws.onmessage = (event) => {
 ```
 
 **Test Complete:**
+
 ```json
 {
   "type": "test_complete",
@@ -408,12 +419,14 @@ ws.onmessage = (event) => {
 ### 1. Test Orchestrator (`utils/test_orchestrator.py`)
 
 **Responsibilities:**
+
 - Manage test lifecycle (start, stop, status)
 - Create shared Browser instance
 - Coordinate 6 parallel PersonaAgent tasks
 - Aggregate results and trigger root cause analysis
 
 **Key Methods:**
+
 - `start_test(test_config, personas)` → Returns test_id
 - `stop_test(test_id)` → Cancels running test
 - `get_test_status(test_id)` → Returns current state
@@ -423,6 +436,7 @@ ws.onmessage = (event) => {
 ### 2. Persona Agent (`utils/agent_runner.py`)
 
 **Responsibilities:**
+
 - Wrap browser-use Agent with persona behavior
 - Apply persona-specific system prompt
 - Track frustration metrics
@@ -430,6 +444,7 @@ ws.onmessage = (event) => {
 - Enforce quit threshold
 
 **Key Methods:**
+
 - `run()` → Execute agent through signup flow
 - `_on_step_end(agent)` → Lifecycle hook for updates
 - `_check_triggers(thought, url)` → Detect UX issues
@@ -439,11 +454,13 @@ ws.onmessage = (event) => {
 ### 3. Connection Manager (`utils/connection_manager.py`)
 
 **Responsibilities:**
+
 - Manage WebSocket connections
 - Broadcast messages to all clients
 - Handle connection/disconnection
 
 **Key Methods:**
+
 - `connect(websocket)` → Register new client
 - `disconnect(websocket)` → Remove client
 - `broadcast(message)` → Send to all clients
@@ -453,12 +470,14 @@ ws.onmessage = (event) => {
 ### 4. LLM Factory (`utils/llm_factory.py`)
 
 **Responsibilities:**
+
 - Create browser-use compatible LLM clients
 - Support multiple providers (Google, OpenAI, Anthropic, Ollama)
 - Decrypt encrypted API keys
 - Validate LLM configurations
 
 **Supported Providers:**
+
 - `GOOGLE`: Gemini via ChatGoogle
 - `OPENAI`: GPT via ChatOpenAI
 - `ANTHROPIC`: Claude via ChatAnthropic
@@ -469,6 +488,7 @@ ws.onmessage = (event) => {
 ### 5. Root Cause Analyzer (`utils/root_cause_analyzer.py`)
 
 **Responsibilities:**
+
 - Analyze detected UX issues
 - Classify by team responsibility
 - Assign severity (P0/P1/P2)
@@ -480,10 +500,12 @@ ws.onmessage = (event) => {
 ### 6. Network Profiles (`utils/network_profiles.py`)
 
 **Responsibilities:**
+
 - Define network throttling configurations
 - Apply CDP-based throttling to browser
 
 **Profiles:**
+
 ```python
 NetworkProfile.FOUR_G     # 4 Mbps down, 20ms latency
 NetworkProfile.THREE_G    # 1.6 Mbps down, 150ms latency
@@ -553,6 +575,7 @@ logger.error("Error that needs attention", exc_info=True)
 ### Memory Management
 
 **Current Architecture:**
+
 - 1 Browser instance shared across 6 agents
 - Each agent gets isolated browser context
 - Memory usage: ~4GB total
@@ -575,7 +598,7 @@ curl -X POST http://localhost:8000/api/tests/start \
   -H "Content-Type: application/json" \
   -d '{
     "deriv_url": "https://deriv.com/signup",
-    "competitor_url": "https://plus500.com/signup",
+    "competitor_url": "https://my.exness.com/accounts/sign-up",
     "network_profile": "4G",
     "enabled_persona_ids": ["margaret_67_retiree"]
   }'
@@ -639,11 +662,13 @@ LOG_LEVEL=DEBUG
 ### v3.1.0 (2026-02-07)
 
 **Performance Improvements:**
+
 - ✅ 33% memory reduction (6GB → 4GB) via shared browser
 - ✅ Functional network throttling via CDP
 - ✅ Cancellable tests with proper task management
 
 **Code Quality:**
+
 - ✅ Production-ready logging infrastructure
 - ✅ Type-safe URL validation with HttpUrl
 - ✅ Centralized model configuration
@@ -655,7 +680,8 @@ See `/docs/BACKEND_IMPROVEMENTS_COMPLETE.md` for full details.
 ## Support
 
 For questions or issues:
-- Check API docs at http://localhost:8000/docs
+
+- Check API docs at <http://localhost:8000/docs>
 - Review `/docs` folder for detailed documentation
 - Enable `LOG_LEVEL=DEBUG` for troubleshooting
 

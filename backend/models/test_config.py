@@ -41,7 +41,7 @@ class TestConfig(BaseModel):
         json_schema_extra = {
             "example": {
                 "deriv_url": "https://deriv.com/signup",
-                "competitor_url": "https://plus500.com/signup",
+                "competitor_url": "https://my.exness.com/accounts/sign-up",
                 "network_profile": "4G",
                 "enabled_persona_ids": ["margaret_67_retiree", "alex_32_trader", "david_45_compliance"],
                 "ai_instruction": "Complete the signup process on the website"
@@ -103,7 +103,7 @@ class AgentUpdate(BaseModel):
 
 class RelatedIssue(BaseModel):
     """Reference to a similar historical issue."""
-    
+
     issue_id: str = Field(..., description="Historical issue ID (e.g., ISSUE-ABC12345)")
     issue_text: str = Field(..., description="Original issue description")
     similarity_score: float = Field(..., ge=0.0, le=1.0, description="Similarity score (0.0 to 1.0)")
@@ -119,7 +119,7 @@ class RootCause(BaseModel):
 
     # Issue identification
     issue_id: Optional[str] = Field(None, description="Unique issue ID (e.g., ISSUE-ABC12345)")
-    
+
     # Core analysis
     team: str = Field(..., description="Team responsible (Frontend/Backend/UX/Infrastructure/Mobile)")
     severity: str = Field(..., description="Severity level (P0/P1/P2)")
@@ -127,18 +127,18 @@ class RootCause(BaseModel):
     affected_component: str = Field(..., description="Specific component affected")
     reproduction_steps: List[str] = Field(..., description="Steps to reproduce the issue")
     suggested_fix: str = Field(..., description="Recommended fix")
-    
+
     # Historical context (NEW)
     related_issues: List[RelatedIssue] = Field(
-        default_factory=list, 
+        default_factory=list,
         description="Similar issues from past test runs"
     )
     occurrence_count: int = Field(
-        1, 
+        1,
         description="How many times this issue has been detected"
     )
     is_recurring: bool = Field(
-        False, 
+        False,
         description="True if this issue has occurred 3+ times"
     )
     historical_context: Optional[str] = Field(

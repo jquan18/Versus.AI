@@ -154,7 +154,7 @@ def test_models():
         # Test TestConfig
         config = TestConfig(
             deriv_url="https://deriv.com/signup",
-            competitor_url="https://plus500.com/signup",
+            competitor_url="https://my.exness.com/accounts/sign-up",
             network_profile="4G",
             enabled_persona_ids=["margaret_67_retiree"]
         )
