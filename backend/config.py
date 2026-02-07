@@ -10,9 +10,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
-    # LLM API Keys (always use own models)
-    GOOGLE_API_KEY: Optional[str] = None  # Preferred (new name as of 2025-05)
-    GEMINI_API_KEY: Optional[str] = None  # Backward compat (deprecated)
+    # LLM API Keys
+    MAYNOR_API_KEY: Optional[str] = None  # Primary: MaynorAPI (OpenAI-compatible proxy)
+    MAYNOR_BASE_URL: str = "https://apipro.maynor1024.live"  # MaynorAPI base URL
+    GOOGLE_API_KEY: Optional[str] = None  # Fallback (new name as of 2025-05)
+    GEMINI_API_KEY: Optional[str] = None  # Fallback (deprecated)
     BROWSER_USE_API_KEY: Optional[str] = None  # Optional: For ChatBrowserUse if needed
 
     # Supabase Configuration
@@ -63,9 +65,9 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
-    # LLM Model Configuration
-    DEFAULT_LLM_MODEL: str = "gemini-2.0-flash"
-    ROOT_CAUSE_ANALYSIS_MODEL: str = "gemini-3-flash"
+    # LLM Model Configuration (via MaynorAPI - OpenAI compatible)
+    DEFAULT_LLM_MODEL: str = "gpt-4o"
+    ROOT_CAUSE_ANALYSIS_MODEL: str = "gpt-4o"
 
     @field_validator('LOG_LEVEL')
     @classmethod
@@ -83,6 +85,10 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="ignore"
     )
+
+    def get_maynor_api_key(self) -> Optional[str]:
+        """Get MaynorAPI key."""
+        return self.MAYNOR_API_KEY
 
     def get_google_api_key(self) -> Optional[str]:
         """Get Google API key (tries GOOGLE_API_KEY first, then GEMINI_API_KEY)."""
