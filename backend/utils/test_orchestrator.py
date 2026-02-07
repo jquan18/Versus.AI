@@ -129,15 +129,28 @@ class TestOrchestrator:
             for persona in personas:
                 # Create 2 tasks per persona (Deriv + Competitor)
                 for site_url in [test_config.deriv_url, test_config.competitor_url]:
-                    # Create browser for this agent
-                    agent_browser = Browser(headless=settings.HEADLESS)
+                    # Stealth browser config for anti-bot evasion
+                    agent_browser = Browser(
+                        headless=settings.HEADLESS,
+                        disable_security=False,       # Keep security on (disabling raises flags)
+                        deterministic_rendering=False, # DO NOT enable (increases bot detection)
+                        enable_default_extensions=True, # Loads uBlock Origin, ClearURLs, etc.
+                        wait_between_actions=0.5,      # Slower = more human-like (default 0.1)
+                        minimum_wait_page_load_time=0.5,
+                        wait_for_network_idle_page_load_time=1.0,
+                        highlight_elements=False,      # Don't highlight (looks robotic)
+                        args=[
+                            '--disable-blink-features=AutomationControlled',
+                        ],
+                    )
                     browsers.append(agent_browser)
                     task = self._run_agent(
                         test_id=test_id,
                         persona=persona,
                         site_url=str(site_url),  # Convert HttpUrl to str
                         network_profile=network_profile,
-                        browser_session=agent_browser
+                        browser_session=agent_browser,
+                        ai_instruction=test_config.ai_instruction
                     )
                     tasks.append(task)
 
@@ -186,7 +199,8 @@ class TestOrchestrator:
         persona: Persona,
         site_url: str,
         network_profile: NetworkProfile,
-        browser_session: Browser
+        browser_session: Browser,
+        ai_instruction: str = None
     ) -> Dict[str, Any]:
         """
         Run a single persona agent on a specific site with its own browser.
@@ -197,6 +211,7 @@ class TestOrchestrator:
             site_url: Target site URL
             network_profile: Network throttling profile
             browser_session: Dedicated Browser instance for this agent
+            ai_instruction: Custom AI instruction override
 
         Returns:
             Agent execution result
@@ -224,6 +239,7 @@ class TestOrchestrator:
             websocket_callback=ws_callback,
             browser_session=browser_session,
             network_profile=network_profile,
+            ai_instruction=ai_instruction,
             enable_recording=True,  # Enable screen recording for bug reproduction
             test_id=test_id         # Pass test ID for organizing recordings
         )
