@@ -77,3 +77,4 @@ package-lock.json
 .claude/
 .cursorrules/
 docs/
+CLAUDE.md
