@@ -72,7 +72,7 @@ class Settings(BaseSettings):
 
     # LLM Model Configuration (via MaynorAPI - OpenAI compatible)
     DEFAULT_LLM_MODEL: str = "gpt-5.2"
-    ROOT_CAUSE_ANALYSIS_MODEL: str = "o3-pro"
+    ROOT_CAUSE_ANALYSIS_MODEL: str = "gpt-5.2"
 
     @field_validator('LOG_LEVEL')
     @classmethod
