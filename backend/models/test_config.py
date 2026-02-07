@@ -56,6 +56,7 @@ class AgentThoughtEntry(BaseModel):
     action: str = Field("", description="Action taken")
     metric_value: int = Field(0, ge=0, le=10, description="Metric value at this step")
     issue_detected: Optional[str] = Field(None, description="Issue detected at this step")
+    screenshot: str = Field("", description="Base64-encoded screenshot at this step")
 
 
 class AgentUpdate(BaseModel):
