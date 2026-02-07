@@ -6,6 +6,7 @@ from .persona import Persona, BrowserConfig
 from .test_config import (
     TestConfig,
     AgentUpdate,
+    AgentThoughtEntry,
     TestResult,
     TestStatus,
     NetworkProfile,
@@ -19,6 +20,7 @@ __all__ = [
     "BrowserConfig",
     "TestConfig",
     "AgentUpdate",
+    "AgentThoughtEntry",
     "TestResult",
     "TestStatus",
     "NetworkProfile",

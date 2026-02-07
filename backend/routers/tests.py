@@ -154,6 +154,48 @@ async def get_test_results(
     return test_record
 
 
+@router.get("/{test_id}/agents/{agent_key:path}/history", response_model=dict)
+async def get_agent_history(
+    test_id: str,
+    agent_key: str,
+    orchestrator: TestOrchestrator = Depends(get_orchestrator)
+):
+    """
+    Get the thought history for a specific agent.
+
+    Args:
+        test_id: Test ID
+        agent_key: Agent key in format "PersonaName-SiteURL"
+
+    Returns:
+        dict: Agent thought history
+    """
+    test_record = orchestrator.get_test_status(test_id)
+    if not test_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Test {test_id} not found"
+        )
+
+    # Search through agent_results for matching agent
+    agent_results = test_record.get("agent_results", [])
+    for result in agent_results:
+        if isinstance(result, dict):
+            key = f"{result.get('persona', '')}-{result.get('site', '')}"
+            if key == agent_key:
+                return {
+                    "agent_key": agent_key,
+                    "persona": result.get("persona", ""),
+                    "site": result.get("site", ""),
+                    "thought_history": result.get("thought_history", [])
+                }
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Agent {agent_key} not found in test {test_id}"
+    )
+
+
 @router.post("/{test_id}/stop", response_model=dict)
 async def stop_test(
     test_id: str,

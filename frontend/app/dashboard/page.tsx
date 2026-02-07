@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
-import type { Persona, AgentUpdate, TestConfig } from '@/app/lib/types';
+import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry } from '@/app/lib/types';
 
 export default function Dashboard() {
   const [personas, setPersonas] = useState<Persona[]>([]);
@@ -117,6 +117,20 @@ export default function Dashboard() {
 
   const enabledPersonas = personas.filter(p => p.enabled);
 
+  // Log viewer modal state
+  const [logModalOpen, setLogModalOpen] = useState(false);
+  const [logModalTitle, setLogModalTitle] = useState('');
+  const [logModalEntries, setLogModalEntries] = useState<AgentThoughtEntry[]>([]);
+
+  const openLogModal = (personaName: string, siteLabel: string, key: string) => {
+    const update = agentUpdates[key];
+    if (update && update.thought_history && update.thought_history.length > 0) {
+      setLogModalTitle(`${personaName} - ${siteLabel}`);
+      setLogModalEntries(update.thought_history);
+      setLogModalOpen(true);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-900 text-white p-8">
       <div className="max-w-7xl mx-auto">
@@ -197,29 +211,61 @@ export default function Dashboard() {
         {/* Agent Views */}
         {testRunning && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {enabledPersonas.flatMap(persona => [
+            {enabledPersonas.flatMap(persona => {
+              const derivKey = `${persona.name}-${derivUrl}`;
+              const competitorKey = `${persona.name}-${competitorUrl}`;
+              return [
                 <div key={`${persona.id}-deriv`} className="bg-slate-800 rounded-lg p-4">
-                  <h3 className="text-xl font-semibold mb-2">
-                    {persona.icon} {persona.name} - Deriv
-                  </h3>
-                  {agentUpdates[`${persona.name}-${derivUrl}`] ? (
-                    <AgentView update={agentUpdates[`${persona.name}-${derivUrl}`]} />
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="text-xl font-semibold">
+                      {persona.icon} {persona.name} - Deriv
+                    </h3>
+                    {agentUpdates[derivKey]?.thought_history?.length > 0 && (
+                      <button
+                        onClick={() => openLogModal(persona.name, 'Deriv', derivKey)}
+                        className="px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-700 rounded-md transition-colors flex items-center gap-1.5"
+                        title="View agent thought history"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        View Logs
+                      </button>
+                    )}
+                  </div>
+                  {agentUpdates[derivKey] ? (
+                    <AgentView update={agentUpdates[derivKey]} />
                   ) : (
                     <div className="text-slate-400 text-center py-8">Waiting for updates...</div>
                   )}
                 </div>,
 
                 <div key={`${persona.id}-competitor`} className="bg-slate-800 rounded-lg p-4">
-                  <h3 className="text-xl font-semibold mb-2">
-                    {persona.icon} {persona.name} - Competitor
-                  </h3>
-                  {agentUpdates[`${persona.name}-${competitorUrl}`] ? (
-                    <AgentView update={agentUpdates[`${persona.name}-${competitorUrl}`]} />
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="text-xl font-semibold">
+                      {persona.icon} {persona.name} - Competitor
+                    </h3>
+                    {agentUpdates[competitorKey]?.thought_history?.length > 0 && (
+                      <button
+                        onClick={() => openLogModal(persona.name, 'Competitor', competitorKey)}
+                        className="px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-700 rounded-md transition-colors flex items-center gap-1.5"
+                        title="View agent thought history"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        View Logs
+                      </button>
+                    )}
+                  </div>
+                  {agentUpdates[competitorKey] ? (
+                    <AgentView update={agentUpdates[competitorKey]} />
                   ) : (
                     <div className="text-slate-400 text-center py-8">Waiting for updates...</div>
                   )}
                 </div>
-            ])}
+              ];
+            })}
           </div>
         )}
 
@@ -229,7 +275,96 @@ export default function Dashboard() {
           </div>
         )}
       </div>
-    </div>
+      {/* Thought History Log Modal */}
+      {logModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-slate-800 rounded-xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-slate-700">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700">
+              <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                Thought History — {logModalTitle}
+              </h2>
+              <button
+                onClick={() => setLogModalOpen(false)}
+                className="text-slate-400 hover:text-white transition-colors p-1"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="overflow-y-auto flex-1 px-6 py-4 space-y-3">
+              {logModalEntries.length === 0 ? (
+                <div className="text-slate-400 text-center py-8">No thought history recorded yet.</div>
+              ) : (
+                logModalEntries.map((entry, idx) => (
+                  <div key={idx} className="bg-slate-900 rounded-lg p-4 border border-slate-700">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-bold text-indigo-400">Step {entry.step_number}</span>
+                      <span className="text-xs text-slate-500">{new Date(entry.timestamp).toLocaleTimeString()}</span>
+                    </div>
+                    <div className="text-xs text-slate-500 mb-2 truncate">{entry.current_url}</div>
+
+                    {entry.evaluation && (
+                      <div className="mb-1.5">
+                        <span className="text-xs font-semibold text-yellow-400">❔ Eval: </span>
+                        <span className="text-xs text-slate-300">{entry.evaluation}</span>
+                      </div>
+                    )}
+                    {entry.thought && (
+                      <div className="mb-1.5">
+                        <span className="text-xs font-semibold text-purple-400">💭 Thought: </span>
+                        <span className="text-xs text-slate-300">{entry.thought}</span>
+                      </div>
+                    )}
+                    {entry.memory && (
+                      <div className="mb-1.5">
+                        <span className="text-xs font-semibold text-blue-400">🧠 Memory: </span>
+                        <span className="text-xs text-slate-300">{entry.memory}</span>
+                      </div>
+                    )}
+                    {entry.next_goal && (
+                      <div className="mb-1.5">
+                        <span className="text-xs font-semibold text-green-400">🎯 Next Goal: </span>
+                        <span className="text-xs text-slate-300">{entry.next_goal}</span>
+                      </div>
+                    )}
+                    {entry.action && (
+                      <div className="mb-1.5">
+                        <span className="text-xs font-semibold text-cyan-400">▶️ Action: </span>
+                        <span className="text-xs text-slate-300 font-mono">{entry.action}</span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-3 mt-2 pt-2 border-t border-slate-700">
+                      <span className="text-xs text-slate-400">Metric: {entry.metric_value}/10</span>
+                      {entry.issue_detected && (
+                        <span className="text-xs text-red-400">⚠ {entry.issue_detected}</span>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-3 border-t border-slate-700 flex justify-between items-center">
+              <span className="text-xs text-slate-500">{logModalEntries.length} steps recorded</span>
+              <button
+                onClick={() => setLogModalOpen(false)}
+                className="px-4 py-2 text-sm font-medium bg-slate-700 hover:bg-slate-600 rounded-md transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}    </div>
   );
 }
 
