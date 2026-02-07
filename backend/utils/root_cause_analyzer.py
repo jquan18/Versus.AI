@@ -11,7 +11,7 @@ Analyzes UX issues detected by personas and classifies them by:
 import json
 import logging
 from typing import List, Dict, Any
-from google import genai
+from openai import AsyncOpenAI
 
 from backend.config import get_settings
 from backend.models import RootCause
@@ -21,14 +21,17 @@ class RootCauseAnalyzer:
     """Analyzes UX issues and performs root cause classification."""
 
     def __init__(self):
-        """Initialize Gemini LLM for root cause analysis."""
+        """Initialize LLM client for root cause analysis via MaynorAPI."""
         settings = get_settings()
-        api_key = settings.get_google_api_key()
+        api_key = settings.get_maynor_api_key()
         if not api_key:
             raise ValueError(
-                "GOOGLE_API_KEY or GEMINI_API_KEY must be set for root cause analysis"
+                "MAYNOR_API_KEY must be set for root cause analysis"
             )
-        self.client = genai.Client(api_key=api_key)
+        self.client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=settings.MAYNOR_BASE_URL + "/v1"
+        )
         self.model_name = settings.ROOT_CAUSE_ANALYSIS_MODEL
         self.logger = logging.getLogger(__name__)
 
@@ -142,9 +145,17 @@ TEAM ASSIGNMENT RULES:
 Respond with ONLY the JSON object, no additional text.
 """
 
-        # Call Gemini
-        response = self.client.models.generate_content(model=self.model_name, contents=prompt)
-        response_text = response.text.strip()
+        # Call LLM via MaynorAPI (OpenAI-compatible)
+        response = await self.client.chat.completions.create(
+            model=self.model_name,
+            messages=[
+                {"role": "system", "content": "You are a UX issue analyzer. Respond with ONLY valid JSON."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.3,
+            max_tokens=1024
+        )
+        response_text = response.choices[0].message.content.strip()
 
         # Extract JSON from response
         # Try to find JSON block

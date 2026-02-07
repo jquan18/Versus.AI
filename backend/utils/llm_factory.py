@@ -36,12 +36,13 @@ class LLMFactory:
         Raises:
             ValueError: If provider not supported or configuration invalid
         """
-        # Use default config if none provided (always use own LLM - Gemini)
+        # Use default config if none provided (use MaynorAPI - OpenAI compatible)
         if llm_config is None:
             settings = get_settings()
             llm_config = LLMConfig(
-                provider=LLMProvider.GOOGLE,
-                model=settings.DEFAULT_LLM_MODEL
+                provider=LLMProvider.OPENAI,
+                model=settings.DEFAULT_LLM_MODEL,
+                base_url=settings.MAYNOR_BASE_URL + "/v1"
             )
 
         # Decrypt API key if provided
@@ -70,7 +71,6 @@ class LLMFactory:
                 api_key=api_key,
                 base_url=base_url,
                 temperature=llm_config.temperature,
-                max_tokens=llm_config.max_tokens,
                 **llm_config.custom_params
             )
 
@@ -80,7 +80,6 @@ class LLMFactory:
                 api_key=api_key,
                 base_url=base_url,
                 temperature=llm_config.temperature,
-                max_tokens=llm_config.max_tokens,
                 **llm_config.custom_params
             )
 
@@ -105,14 +104,15 @@ class LLMFactory:
 
     def create_default_llm(self):
         """
-        Create default LLM client (Gemini Flash Latest).
+        Create default LLM client (MaynorAPI - OpenAI compatible).
 
         Returns:
-            ChatGoogle: Default Gemini client
+            ChatOpenAI: Default LLM client via MaynorAPI
         """
-        return ChatGoogle(
+        return ChatOpenAI(
             model=self.settings.DEFAULT_LLM_MODEL,
-            api_key=self.settings.get_google_api_key(),
+            api_key=self.settings.get_maynor_api_key(),
+            base_url=self.settings.MAYNOR_BASE_URL + "/v1",
             temperature=0.7
         )
 
@@ -128,6 +128,9 @@ class LLMFactory:
         """
         if provider == LLMProvider.BROWSER_USE:
             return self.settings.BROWSER_USE_API_KEY
+        elif provider == LLMProvider.OPENAI:
+            # Use MaynorAPI key for OpenAI-compatible endpoint
+            return self.settings.get_maynor_api_key()
         elif provider == LLMProvider.GOOGLE:
             # Try GOOGLE_API_KEY first (new), then GEMINI_API_KEY (deprecated)
             return self.settings.get_google_api_key()

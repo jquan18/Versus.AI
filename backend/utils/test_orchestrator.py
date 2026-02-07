@@ -138,6 +138,14 @@ class TestOrchestrator:
             self.logger.info(f"Test {test_id}: Starting {len(tasks)} parallel agents")
             agent_results = await asyncio.gather(*tasks, return_exceptions=True)
 
+            # Log any agent-level exceptions
+            for i, result in enumerate(agent_results):
+                if isinstance(result, Exception):
+                    self.logger.error(
+                        f"Test {test_id}: Agent {i} failed with {type(result).__name__}: {result}",
+                        exc_info=result
+                    )
+
             # Aggregate results
             await self._finalize_test(test_id, agent_results)
 
@@ -186,9 +194,15 @@ class TestOrchestrator:
             Agent execution result
         """
         # Create LLM instance for this agent
-        llm = self.llm_factory.create_llm(
-            persona.llm_config if persona.llm_config else None
-        )
+        try:
+            llm = self.llm_factory.create_llm(
+                persona.llm_config if persona.llm_config else None
+            )
+        except Exception as e:
+            self.logger.error(f"Test {test_id}: LLM creation failed for {persona.name}: {e}", exc_info=True)
+            raise
+
+        self.logger.info(f"Test {test_id}: Agent {persona.name} starting on {site_url}")
 
         # Create websocket callback
         async def ws_callback(update: Dict[str, Any]):
@@ -205,6 +219,7 @@ class TestOrchestrator:
         )
 
         result = await agent.run()
+        self.logger.info(f"Test {test_id}: Agent {persona.name} finished on {site_url} (completed={result.get('completed')})")
 
         return result
 
@@ -223,16 +238,18 @@ class TestOrchestrator:
 
         # Calculate completion rates
         test_config = test_record["config"]
-        urls = [str(u) for u in test_config.urls]
+        urls = [str(test_config.deriv_url), str(test_config.competitor_url)]
 
-        # Group results by site URL dynamically instead of using plus500_url/deriv_url
+        # Group results by site URL
         results_by_site = {}
         for url in urls:
             results_by_site[url] = [r for r in valid_results if url in str(r.get("site", ""))]
 
-        deriv_completion_rate = sum(1 for r in results_by_site.get(test_config.deriv_url, []) if r.get("completed", False)) / len(results_by_site.get(test_config.deriv_url, [])) if results_by_site.get(test_config.deriv_url, []) else 0.0
-        competitor_completion_rate = sum(1 for r in results_by_site.get(test_config.competitor_url, []) if r.get("completed", False)) / len(results_by_site.get(test_config.competitor_url, [])) if results_by_site.get(test_config.competitor_url, []) else 0.0
-        plus500_completion_rate = sum(1 for r in results_by_site.get(test_config.plus500_url, []) if r.get("completed", False)) / len(results_by_site.get(test_config.plus500_url, [])) if results_by_site.get(test_config.plus500_url, []) else 0.0
+        deriv_results = results_by_site.get(str(test_config.deriv_url), [])
+        competitor_results = results_by_site.get(str(test_config.competitor_url), [])
+
+        deriv_completion_rate = sum(1 for r in deriv_results if r.get("completed", False)) / len(deriv_results) if deriv_results else 0.0
+        competitor_completion_rate = sum(1 for r in competitor_results if r.get("completed", False)) / len(competitor_results) if competitor_results else 0.0
 
         # Aggregate all issues
         all_issues = []
@@ -253,7 +270,6 @@ class TestOrchestrator:
         test_record["agent_results"] = valid_results
         test_record["deriv_completion_rate"] = deriv_completion_rate
         test_record["competitor_completion_rate"] = competitor_completion_rate
-        test_record["plus500_completion_rate"] = plus500_completion_rate
         test_record["root_causes"] = root_causes
 
         # Broadcast final results
@@ -262,7 +278,6 @@ class TestOrchestrator:
             "test_id": test_id,
             "deriv_completion_rate": deriv_completion_rate,
             "competitor_completion_rate": competitor_completion_rate,
-            "plus500_completion_rate": plus500_completion_rate,
             "root_causes": root_causes
         })
 
