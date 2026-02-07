@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
     # LLM Model Configuration (via MaynorAPI - OpenAI compatible)
-    DEFAULT_LLM_MODEL: str = "gpt-5.3-codex"
+    DEFAULT_LLM_MODEL: str = "gpt-5.2"
     ROOT_CAUSE_ANALYSIS_MODEL: str = "o3-pro"
 
     @field_validator('LOG_LEVEL')
