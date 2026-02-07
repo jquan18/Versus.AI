@@ -101,15 +101,50 @@ class AgentUpdate(BaseModel):
         }
 
 
-class RootCause(BaseModel):
-    """Root cause analysis result."""
+class RelatedIssue(BaseModel):
+    """Reference to a similar historical issue."""
+    
+    issue_id: str = Field(..., description="Historical issue ID (e.g., ISSUE-ABC12345)")
+    issue_text: str = Field(..., description="Original issue description")
+    similarity_score: float = Field(..., ge=0.0, le=1.0, description="Similarity score (0.0 to 1.0)")
+    team: str = Field(..., description="Team that was assigned")
+    severity: str = Field(..., description="Original severity")
+    created_at: str = Field(..., description="When the issue was first detected")
+    occurrence_count: int = Field(1, description="How many times this issue has occurred")
+    resolved: bool = Field(False, description="Whether the issue was resolved")
 
+
+class RootCause(BaseModel):
+    """Root cause analysis result with historical context."""
+
+    # Issue identification
+    issue_id: Optional[str] = Field(None, description="Unique issue ID (e.g., ISSUE-ABC12345)")
+    
+    # Core analysis
     team: str = Field(..., description="Team responsible (Frontend/Backend/UX/Infrastructure/Mobile)")
     severity: str = Field(..., description="Severity level (P0/P1/P2)")
     root_cause: str = Field(..., description="Short description of root cause")
     affected_component: str = Field(..., description="Specific component affected")
     reproduction_steps: List[str] = Field(..., description="Steps to reproduce the issue")
     suggested_fix: str = Field(..., description="Recommended fix")
+    
+    # Historical context (NEW)
+    related_issues: List[RelatedIssue] = Field(
+        default_factory=list, 
+        description="Similar issues from past test runs"
+    )
+    occurrence_count: int = Field(
+        1, 
+        description="How many times this issue has been detected"
+    )
+    is_recurring: bool = Field(
+        False, 
+        description="True if this issue has occurred 3+ times"
+    )
+    historical_context: Optional[str] = Field(
+        None,
+        description="AI-generated context about related issues"
+    )
 
 
 class TestResult(BaseModel):
