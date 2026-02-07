@@ -257,9 +257,20 @@ CRITICAL BROWSER INTERACTION RULES:
 
         # Update metric value based on triggers
         thought = thought if thought else ""
-        issue_detected = self._check_triggers(thought, current_url)
-        if issue_detected:
-            self.current_metric_value = min(10, self.current_metric_value + 1)
+        trigger_result = self._check_triggers(thought, current_url)
+
+        if trigger_result:
+            issue_detected, is_terminal = trigger_result if isinstance(trigger_result, tuple) else (trigger_result, False)
+
+            if is_terminal:
+                # Terminal expressions (giving up, quit) = agent reached breaking point
+                # Set metric to at least 8/10 to reflect severity
+                self.current_metric_value = max(self.current_metric_value, 8)
+                self.logger.info(f"Terminal expression detected: metric set to {self.current_metric_value}/10")
+            else:
+                # Regular trigger = increment by 1
+                self.current_metric_value = min(10, self.current_metric_value + 1)
+
             self.issues_detected.append(issue_detected)
 
         # Check quit threshold
@@ -376,11 +387,19 @@ CRITICAL BROWSER INTERACTION RULES:
 
             # Simple keyword matching
             if trigger_lower in thought_lower:
-                return f"Detected: {trigger}"
+                return (f"Detected: {trigger}", False)  # Not terminal
 
             # URL-based checks
             if "non-https" in trigger_lower and not current_url.startswith("https://"):
-                return "Non-HTTPS connection detected"
+                return ("Non-HTTPS connection detected", False)  # Not terminal
+
+        # Terminal expressions = agent reached breaking point (giving up, quitting)
+        # These should set metric to 8/10 minimum to reflect severity
+        terminal_phrases = ["giving up", "quit", "quitting"]
+        for phrase in terminal_phrases:
+            if phrase in thought_lower:
+                metric_name = self.persona.metric_name
+                return (f"Terminal {metric_name}: {phrase}", True)  # IS TERMINAL
 
         # NEW: Check for general expressions of the metric (impatience/frustration/alarm)
         # These catch when the agent expresses the metric feeling without specific triggers
@@ -388,33 +407,33 @@ CRITICAL BROWSER INTERACTION RULES:
 
         if metric_name == "impatience":
             impatience_phrases = [
-                "giving up", "too slow", "taking too long", "waste of time",
+                "too slow", "taking too long", "waste of time",
                 "impatient", "frustrated with speed", "painfully slow",
-                "unacceptably slow", "quit", "quitting"
+                "unacceptably slow"
             ]
             for phrase in impatience_phrases:
                 if phrase in thought_lower:
-                    return f"Expressing impatience: {phrase}"
+                    return (f"Expressing impatience: {phrase}", False)
 
         elif metric_name == "frustration":
             frustration_phrases = [
                 "frustrated", "confusing", "can't find", "unclear",
-                "difficult to", "hard to", "giving up", "too hard",
-                "doesn't make sense", "lost", "confused", "quit", "quitting"
+                "difficult to", "hard to", "too hard",
+                "doesn't make sense", "lost", "confused"
             ]
             for phrase in frustration_phrases:
                 if phrase in thought_lower:
-                    return f"Expressing frustration: {phrase}"
+                    return (f"Expressing frustration: {phrase}", False)
 
         elif metric_name == "alarm_level":
             alarm_phrases = [
                 "security concern", "unsafe", "suspicious", "worried",
                 "alarming", "red flag", "security issue", "privacy concern",
-                "not secure", "dangerous", "concerning", "quit", "quitting"
+                "not secure", "dangerous", "concerning"
             ]
             for phrase in alarm_phrases:
                 if phrase in thought_lower:
-                    return f"Expressing alarm: {phrase}"
+                    return (f"Expressing alarm: {phrase}", False)
 
         return None
 
