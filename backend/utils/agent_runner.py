@@ -7,17 +7,26 @@ Handles:
 - Metric tracking (frustration, impatience, alarm_level)
 - Screenshot capture and thought extraction
 - Quit threshold enforcement
+- Screen recording for bug reproduction
+- Actual browser action tracking for reproduction steps
 """
 import base64
 import io
 import logging
+import os
+import shutil
 from datetime import datetime
-from typing import Optional, Callable, Dict, Any
+from pathlib import Path
+from typing import Optional, Callable, Dict, Any, List
 from browser_use import Agent, Browser
 
 from backend.models import Persona, AgentUpdate, AgentThoughtEntry
 from backend.utils.persona_prompt_builder import PersonaPromptBuilder
 from backend.utils.network_profiles import NetworkProfile
+
+# Directory for storing recordings
+RECORDINGS_DIR = Path(__file__).parent.parent / "recordings"
+RECORDINGS_DIR.mkdir(exist_ok=True)
 
 
 class PersonaAgent:
@@ -34,7 +43,9 @@ class PersonaAgent:
         llm,  # LangChain LLM instance
         websocket_callback: Optional[Callable] = None,
         browser_session: Optional[Browser] = None,
-        network_profile: Optional[NetworkProfile] = None
+        network_profile: Optional[NetworkProfile] = None,
+        enable_recording: bool = True,
+        test_id: Optional[str] = None
     ):
         """
         Initialize PersonaAgent.
@@ -46,6 +57,8 @@ class PersonaAgent:
             websocket_callback: Async function to broadcast updates
             browser_session: Shared Browser instance (if None, agent creates its own)
             network_profile: Network throttling profile to apply
+            enable_recording: Whether to enable screen recording for bug reproduction
+            test_id: Test run identifier for organizing recordings
         """
         self.persona = persona
         self.site_url = site_url
@@ -53,6 +66,8 @@ class PersonaAgent:
         self.websocket_callback = websocket_callback
         self.browser_session = browser_session
         self.network_profile = network_profile
+        self.enable_recording = enable_recording
+        self.test_id = test_id or datetime.utcnow().strftime("%Y%m%d_%H%M%S")
 
         # Tracking state
         self.current_metric_value = 0  # Starts at 0, increases with frustration
@@ -61,6 +76,11 @@ class PersonaAgent:
         self.should_quit = False
         self._throttling_applied = False
         self.thought_history: list[AgentThoughtEntry] = []
+
+        # NEW: Track actual browser actions for reproduction steps
+        self.action_history: List[Dict[str, Any]] = []
+        self.video_path: Optional[str] = None
+        self._recording_dir: Optional[Path] = None
 
         # Build persona-specific system prompt
         prompt_builder = PersonaPromptBuilder()
@@ -165,8 +185,18 @@ CRITICAL BROWSER INTERACTION RULES:
                     except Exception:
                         action_text = ""
 
-        # Capture screenshot - try multiple methods for reliability
-        screenshot_b64 = ""
+        # NEW: Track this action for reproduction steps
+        if action_text:
+            self.action_history.append({
+                "step": self.step_count,
+                "action": action_text,
+                "url": current_url,
+                "timestamp": datetime.utcnow().isoformat() + "Z",
+                "thought": thought if thought else ""
+            })
+
+        # Take screenshot
+        screenshot_b64 = None
         try:
             # Method 1: Use screenshot from browser state summary (already captured above)
             if state and state.screenshot:
@@ -333,7 +363,8 @@ CRITICAL BROWSER INTERACTION RULES:
         Run the persona agent through the signup flow.
 
         Returns:
-            Dict with execution results (completion status, metrics, issues)
+            Dict with execution results (completion status, metrics, issues, 
+            reproduction_steps, and video_path if issues were found)
         """
         # Create browser-use Agent with persona prompt and its own browser
         agent = Agent(
@@ -359,6 +390,12 @@ CRITICAL BROWSER INTERACTION RULES:
             completed = not self.should_quit
             final_result = history.final_result() if history else "Unknown"
 
+            # Extract actual reproduction steps from browser history
+            reproduction_steps = self._extract_reproduction_steps()
+
+            # Handle video recording based on issues detected
+            video_path = await self._handle_video_recording(has_issues=len(self.issues_detected) > 0)
+
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
@@ -368,11 +405,19 @@ CRITICAL BROWSER INTERACTION RULES:
                 "final_metric_value": self.current_metric_value,
                 "issues_detected": self.issues_detected,
                 "final_result": final_result,
-                "thought_history": [e.model_dump() for e in self.thought_history]
+                "thought_history": [e.model_dump() for e in self.thought_history],
+                "reproduction_steps": reproduction_steps,  # NEW: Actual browser actions
+                "action_history": self.action_history,     # NEW: Full action log
+                "video_path": video_path                   # NEW: Video if issues found
             }
 
         except Exception as e:
             self.logger.error(f"Agent error for {self.persona.name} on {self.site_url}: {e}", exc_info=True)
+            
+            # For errors, always try to save video for debugging
+            video_path = await self._handle_video_recording(has_issues=True)
+            reproduction_steps = self._extract_reproduction_steps()
+            
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
@@ -381,7 +426,10 @@ CRITICAL BROWSER INTERACTION RULES:
                 "steps_taken": self.step_count,
                 "final_metric_value": self.current_metric_value,
                 "issues_detected": self.issues_detected,
-                "thought_history": [e.model_dump() for e in self.thought_history]
+                "thought_history": [e.model_dump() for e in self.thought_history],
+                "reproduction_steps": reproduction_steps,
+                "action_history": self.action_history,
+                "video_path": video_path
             }
 
         # NOTE: No finally block with browser cleanup
@@ -407,3 +455,199 @@ CRITICAL BROWSER INTERACTION RULES:
 
         if not success:
             self.logger.warning("Throttling failed - continuing at full speed")
+
+    def _extract_reproduction_steps(self) -> List[str]:
+        """
+        Extract human-readable reproduction steps from actual browser action history.
+        
+        Unlike AI-generated guesses, these are the REAL actions taken by the agent.
+        
+        Returns:
+            List of human-readable steps for bug reproduction
+        """
+        if not self.action_history:
+            return ["No actions recorded"]
+        
+        steps = []
+        prev_url = None
+        
+        for action_entry in self.action_history:
+            action = action_entry.get("action", "")
+            url = action_entry.get("url", "")
+            
+            # Handle URL navigation
+            if url != prev_url:
+                if prev_url is None:
+                    steps.append(f"Navigate to {url}")
+                else:
+                    steps.append(f"Page changed to {url}")
+                prev_url = url
+            
+            # Parse action text to human-readable format
+            step = self._parse_action_to_step(action)
+            if step:
+                steps.append(step)
+        
+        return steps if steps else ["Session recorded but no specific actions identified"]
+
+    def _parse_action_to_step(self, action_text: str) -> Optional[str]:
+        """
+        Parse browser-use action string into human-readable step.
+        
+        Args:
+            action_text: Raw action string from browser-use agent
+            
+        Returns:
+            Human-readable step description or None if not parseable
+        """
+        if not action_text:
+            return None
+        
+        action_lower = action_text.lower()
+        
+        # Parse common action patterns
+        if "click" in action_lower:
+            # Extract element info if available
+            if "element" in action_lower:
+                # Try to extract element description
+                return f"Click on {self._extract_element_info(action_text)}"
+            return "Click on element"
+        
+        if "type" in action_lower or "input" in action_lower or "fill" in action_lower:
+            return "Enter text in form field"
+        
+        if "scroll" in action_lower:
+            if "down" in action_lower:
+                return "Scroll down the page"
+            elif "up" in action_lower:
+                return "Scroll up the page"
+            return "Scroll on the page"
+        
+        if "navigate" in action_lower or "goto" in action_lower or "go_to" in action_lower:
+            return "Navigate to URL"
+        
+        if "wait" in action_lower:
+            return "Wait for page to load"
+        
+        if "select" in action_lower:
+            return "Select option from dropdown"
+        
+        if "hover" in action_lower:
+            return "Hover over element"
+        
+        if "submit" in action_lower:
+            return "Submit form"
+        
+        # Fallback: return truncated action text
+        return action_text[:100] if len(action_text) > 100 else action_text
+
+    def _extract_element_info(self, action_text: str) -> str:
+        """Extract element description from action text."""
+        # Simple extraction - look for common patterns
+        import re
+        
+        # Look for text content
+        text_match = re.search(r'text[=:]\s*["\']?([^"\']+)["\']?', action_text, re.IGNORECASE)
+        if text_match:
+            return f'"{text_match.group(1)}"'
+        
+        # Look for id or class
+        id_match = re.search(r'id[=:]\s*["\']?([^"\']+)["\']?', action_text, re.IGNORECASE)
+        if id_match:
+            return f'element with id "{id_match.group(1)}"'
+        
+        # Look for button, link, etc.
+        if "button" in action_text.lower():
+            return "button"
+        if "link" in action_text.lower():
+            return "link"
+        if "input" in action_text.lower():
+            return "input field"
+        
+        return "element"
+
+    async def _handle_video_recording(self, has_issues: bool) -> Optional[str]:
+        """
+        Handle video recording based on whether issues were detected.
+        
+        - If issues detected OR error occurred: SAVE the video
+        - If no issues: DELETE the video (save storage)
+        
+        Args:
+            has_issues: Whether any issues were detected during the run
+            
+        Returns:
+            Path to saved video if issues found, None otherwise
+        """
+        if not self.enable_recording:
+            return None
+        
+        # Check if we have a video to process
+        # Video is recorded at the browser context level through Playwright
+        video_source = await self._get_video_path_from_browser()
+        
+        if not video_source:
+            self.logger.debug("No video recording available")
+            return None
+        
+        if has_issues:
+            # SAVE: Move video to permanent storage
+            safe_persona_name = self.persona.name.replace(" ", "_").lower()
+            safe_site = self.site_url.replace("https://", "").replace("http://", "").replace("/", "_")[:30]
+            
+            video_filename = f"{self.test_id}_{safe_persona_name}_{safe_site}.webm"
+            permanent_path = RECORDINGS_DIR / video_filename
+            
+            try:
+                shutil.move(str(video_source), str(permanent_path))
+                self.video_path = str(permanent_path)
+                self.logger.info(f"Video saved for debugging: {permanent_path}")
+                return str(permanent_path)
+            except Exception as e:
+                self.logger.error(f"Failed to save video: {e}")
+                return None
+        else:
+            # DELETE: No issues, discard the video to save storage
+            try:
+                if os.path.exists(video_source):
+                    os.remove(video_source)
+                    self.logger.debug(f"Video discarded (no issues): {video_source}")
+            except Exception as e:
+                self.logger.warning(f"Failed to delete video: {e}")
+            return None
+
+    async def _get_video_path_from_browser(self) -> Optional[str]:
+        """
+        Get video recording path from browser session.
+        
+        Note: This requires the browser context to be configured with 
+        record_video_dir when created in test_orchestrator.
+        
+        Returns:
+            Path to the video file or None if not available
+        """
+        try:
+            if not self.browser_session:
+                return None
+            
+            # Access the Playwright browser context
+            context = getattr(self.browser_session, '_context', None)
+            if not context:
+                return None
+            
+            # Get pages from context
+            pages = context.pages
+            if not pages:
+                return None
+            
+            # Get video from the first page
+            page = pages[0]
+            video = page.video
+            if video:
+                video_path = await video.path()
+                return str(video_path)
+            
+            return None
+        except Exception as e:
+            self.logger.debug(f"Could not get video path: {e}")
+            return None
