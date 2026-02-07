@@ -258,6 +258,7 @@ CRITICAL BROWSER INTERACTION RULES:
         # Update metric value based on triggers
         thought = thought if thought else ""
         trigger_result = self._check_triggers(thought, current_url)
+        issue_detected = None
 
         if trigger_result:
             issue_detected, is_terminal = trigger_result if isinstance(trigger_result, tuple) else (trigger_result, False)
