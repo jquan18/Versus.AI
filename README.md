@@ -356,6 +356,15 @@ GAPS DETECTED:
 - `GET /api/tests/{id}/results` - Get final results
 - `POST /api/tests/{id}/stop` - Stop running test
 
+### Issues (Historical Issue Management)
+- `GET /api/issues` - List issues with filters (team, severity, resolved, days_back)
+- `GET /api/issues/trends` - Get issue statistics and trends
+- `GET /api/issues/recurring` - Get recurring issues (min_occurrences, days_back)
+- `GET /api/issues/{id}` - Get a specific issue by ID
+- `POST /api/issues/search` - Find similar issues by text
+- `PATCH /api/issues/{id}/resolve` - Mark an issue as resolved
+- `PATCH /api/issues/{id}/reopen` - Reopen a resolved issue
+
 ### WebSocket
 - `WS /ws` - Real-time agent updates
 

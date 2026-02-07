@@ -6,13 +6,19 @@ Coordinates:
 - Network profile configuration
 - Real-time WebSocket streaming
 - Result aggregation and root cause analysis
+- Screen recording for bug reproduction
 """
 import asyncio
 import logging
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 from browser_use import Browser
+
+# Directory for temporary video recordings
+TEMP_RECORDINGS_DIR = Path(__file__).parent.parent / "recordings" / "temp"
+TEMP_RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
 
 from backend.config import get_settings
 from backend.models import TestConfig, TestResult, TestStatus, Persona
@@ -233,7 +239,9 @@ class TestOrchestrator:
             websocket_callback=ws_callback,
             browser_session=browser_session,
             network_profile=network_profile,
-            ai_instruction=ai_instruction
+            ai_instruction=ai_instruction,
+            enable_recording=True,  # Enable screen recording for bug reproduction
+            test_id=test_id         # Pass test ID for organizing recordings
         )
 
         result = await agent.run()
@@ -269,18 +277,22 @@ class TestOrchestrator:
         deriv_completion_rate = sum(1 for r in deriv_results if r.get("completed", False)) / len(deriv_results) if deriv_results else 0.0
         competitor_completion_rate = sum(1 for r in competitor_results if r.get("completed", False)) / len(competitor_results) if competitor_results else 0.0
 
-        # Aggregate all issues
+        # Aggregate all issues with reproduction steps and video paths
         all_issues = []
         for result in valid_results:
             for issue in result.get("issues_detected", []):
                 all_issues.append({
                     "persona": result["persona"],
                     "site": result["site"],
-                    "issue": issue
+                    "issue": issue,
+                    # NEW: Include actual browser actions for reproduction
+                    "reproduction_steps": result.get("reproduction_steps", []),
+                    # NEW: Include video path for debugging
+                    "video_path": result.get("video_path")
                 })
 
-        # Run root cause analysis
-        root_causes = await self.root_cause_analyzer.analyze_issues(all_issues)
+        # Run root cause analysis with test_id for storage
+        root_causes = await self.root_cause_analyzer.analyze_issues(all_issues, test_id=test_id)
 
         # Update test record
         test_record["status"] = TestStatus.COMPLETED

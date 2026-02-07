@@ -42,20 +42,51 @@ async function handleResponse<T>(response: Response): Promise<T> {
  * Fetch all personas from the API
  */
 export async function fetchPersonas(): Promise<Persona[]> {
-  const response = await fetch(`${API_BASE_URL}/api/personas`);
-  return handleResponse<Persona[]>(response);
+  try {
+    const url = `${API_BASE_URL}/api/personas`;
+    console.log('[API] fetchPersonas - URL:', url);
+
+    const response = await fetch(url, { cache: 'no-store' });
+
+    console.log('[API] fetchPersonas - Response status:', response.status);
+    return handleResponse<Persona[]>(response);
+  } catch (error) {
+    console.error('[API] fetchPersonas - Fetch failed:', error);
+    console.error('[API] API_BASE_URL:', API_BASE_URL);
+    throw new APIError(
+      `Failed to connect to backend: ${error instanceof Error ? error.message : String(error)}. Check if backend is running on ${API_BASE_URL}`,
+      0,
+      { originalError: error }
+    );
+  }
 }
 
 /**
  * Toggle a persona's enabled status
  */
 export async function togglePersona(id: string, enabled: boolean): Promise<Persona> {
-  const response = await fetch(`${API_BASE_URL}/api/personas/${id}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled }),
-  });
-  return handleResponse<Persona>(response);
+  try {
+    const url = `${API_BASE_URL}/api/personas/${id}`;
+    console.log('[API] togglePersona - URL:', url, 'enabled:', enabled);
+
+    const response = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+      cache: 'no-store',
+    });
+
+    console.log('[API] togglePersona - Response status:', response.status);
+    return handleResponse<Persona>(response);
+  } catch (error) {
+    console.error('[API] togglePersona - Fetch failed:', error);
+    console.error('[API] API_BASE_URL:', API_BASE_URL);
+    throw new APIError(
+      `Failed to connect to backend: ${error instanceof Error ? error.message : String(error)}. Check if backend is running on ${API_BASE_URL}`,
+      0,
+      { originalError: error }
+    );
+  }
 }
 
 /**

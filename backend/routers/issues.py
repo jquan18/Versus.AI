@@ -7,7 +7,6 @@ Provides endpoints for:
 - Marking issues as resolved
 - Finding similar issues
 """
-from datetime import datetime, timedelta
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
@@ -219,7 +218,7 @@ async def reopen_issue(issue_id: str):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to reopen issue"
         )
-    
+
     # Return updated issue
     updated_issue = await repository.get_issue_by_id(issue_id)
     return updated_issue

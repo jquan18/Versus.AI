@@ -3,6 +3,7 @@ Utility modules for Versus.AI backend.
 """
 from .supabase_client import get_supabase_client
 from .persona_repository import PersonaRepository
+from .issue_repository import IssueRepository
 from .api_key_encryption import APIKeyEncryptor
 from .llm_factory import LLMFactory
 from .persona_prompt_builder import PersonaPromptBuilder
@@ -15,6 +16,7 @@ from .root_cause_analyzer import RootCauseAnalyzer
 __all__ = [
     "get_supabase_client",
     "PersonaRepository",
+    "IssueRepository",
     "APIKeyEncryptor",
     "LLMFactory",
     "PersonaPromptBuilder",
@@ -25,3 +27,4 @@ __all__ = [
     "TestOrchestrator",
     "RootCauseAnalyzer",
 ]
+
