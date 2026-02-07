@@ -54,6 +54,10 @@ videos/
 *.jpg
 *.mp4
 
+# Allow project icons stored in frontend/public/icons to be committed
+!/frontend/public/icons/
+!/frontend/public/icons/**
+
 # Logs
 *.log
 logs/
