@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from backend.config import get_settings
-from backend.routers import personas_router, tests_router
+from backend.routers import personas_router, tests_router, issues_router
 from backend.utils.connection_manager import ConnectionManager
 from backend.utils.persona_repository import PersonaRepository
 from backend.utils.test_orchestrator import TestOrchestrator
@@ -138,6 +138,7 @@ app.add_middleware(
 # Include routers
 app.include_router(personas_router)
 app.include_router(tests_router)
+app.include_router(issues_router)
 
 
 @app.get("/")

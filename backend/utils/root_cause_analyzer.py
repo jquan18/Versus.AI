@@ -7,6 +7,7 @@ Analyzes UX issues detected by personas and classifies them by:
 - Root cause description
 - Reproduction steps (now from actual browser actions)
 - Suggested fix
+- Historical context (similar past issues)
 - Video recording for debugging
 """
 import json
@@ -15,15 +16,15 @@ from typing import List, Dict, Any, Optional
 from openai import AsyncOpenAI
 
 from backend.config import get_settings
-from backend.models import RootCause
+from backend.models import RootCause, RelatedIssue
 from backend.utils.issue_repository import IssueRepository
 
 
 class RootCauseAnalyzer:
-    """Analyzes UX issues and performs root cause classification."""
+    """Analyzes UX issues and performs root cause classification with historical context."""
 
     def __init__(self):
-        """Initialize LLM client for root cause analysis via MaynorAPI."""
+        """Initialize LLM client and IssueRepository for root cause analysis via MaynorAPI."""
         settings = get_settings()
         api_key = settings.get_maynor_api_key()
         if not api_key:
@@ -37,7 +38,7 @@ class RootCauseAnalyzer:
         self.model_name = settings.ROOT_CAUSE_ANALYSIS_MODEL
         self.logger = logging.getLogger(__name__)
         
-        # Issue repository for storing historical issues
+        # Issue repository for storing and finding historical issues
         self.issue_repository = IssueRepository()
 
     async def analyze_issues(
@@ -46,7 +47,7 @@ class RootCauseAnalyzer:
         test_id: Optional[str] = None
     ) -> List[RootCause]:
         """
-        Analyze detected issues and generate root cause reports.
+        Analyze detected issues and generate root cause reports with historical context.
 
         Args:
             issues: List of issue dicts with persona, site, issue description,
@@ -54,7 +55,7 @@ class RootCauseAnalyzer:
             test_id: Test run ID for storing issues in repository
 
         Returns:
-            List of RootCause objects with team assignments and severity
+            List of RootCause objects with team assignments, severity, and related issues
         """
         if not issues:
             return []
@@ -98,20 +99,93 @@ class RootCauseAnalyzer:
 
         return list(grouped.values())
 
+    async def _find_similar_historical_issues(
+        self, 
+        issue_text: str,
+        test_id: Optional[str] = None
+    ) -> List[RelatedIssue]:
+        """
+        Find similar issues from past test runs.
+        
+        Args:
+            issue_text: The current issue text to match against
+            test_id: Current test ID to exclude from results
+            
+        Returns:
+            List of RelatedIssue objects with similarity scores
+        """
+        try:
+            similar = await self.issue_repository.find_similar_issues(
+                issue_text=issue_text,
+                similarity_threshold=0.7,
+                limit=5,
+                exclude_test_id=test_id,
+                days_back=30
+            )
+            
+            related_issues = []
+            for issue in similar:
+                related_issues.append(RelatedIssue(
+                    issue_id=issue.get("id", ""),
+                    issue_text=issue.get("issue_text", "")[:100],  # Truncate for display
+                    similarity_score=issue.get("similarity_score", 0.0),
+                    team=issue.get("team", "Unknown"),
+                    severity=issue.get("severity", "P2"),
+                    created_at=issue.get("created_at", ""),
+                    occurrence_count=issue.get("occurrence_count", 1),
+                    resolved=issue.get("resolved_at") is not None
+                ))
+            
+            return related_issues
+            
+        except Exception as e:
+            self.logger.error(f"Error finding similar issues: {e}", exc_info=True)
+            return []
+
+    def _format_historical_context(self, related_issues: List[RelatedIssue]) -> str:
+        """
+        Format related issues into a prompt section for the LLM.
+        
+        Args:
+            related_issues: List of RelatedIssue objects
+            
+        Returns:
+            Formatted string for inclusion in the analysis prompt
+        """
+        if not related_issues:
+            return ""
+        
+        lines = ["SIMILAR HISTORICAL ISSUES FOUND:"]
+        for issue in related_issues:
+            status = "✓ Resolved" if issue.resolved else "⚠ Unresolved"
+            lines.append(
+                f"- {issue.issue_id}: \"{issue.issue_text}\" "
+                f"(Team: {issue.team}, Severity: {issue.severity}, "
+                f"Occurrences: {issue.occurrence_count}, {status})"
+            )
+        
+        lines.append("")
+        lines.append(
+            "Consider if this issue is related to any of the above. "
+            "If so, mention the related issue ID in your analysis."
+        )
+        
+        return "\n".join(lines)
+
     async def _analyze_single_issue(
         self, 
         issue_group: List[Dict[str, Any]],
         test_id: Optional[str] = None
     ) -> RootCause:
         """
-        Analyze a single issue group and generate root cause.
+        Analyze a single issue group and generate root cause with historical context.
 
         Args:
             issue_group: List of similar issues (may include reproduction_steps and video_path)
             test_id: Test run ID for storing in repository
 
         Returns:
-            RootCause object
+            RootCause object with historical context
         """
         # Get representative issue
         representative = issue_group[0]
@@ -119,9 +193,28 @@ class RootCauseAnalyzer:
         affected_personas = [i.get("persona", "") for i in issue_group]
         affected_sites = list(set([i.get("site", "") for i in issue_group]))
         
-        # NEW: Get actual reproduction steps and video from agent results
+        # Get actual reproduction steps and video from agent results
         actual_reproduction_steps = representative.get("reproduction_steps", [])
         video_path = representative.get("video_path")
+
+        # Find similar historical issues
+        related_issues = await self._find_similar_historical_issues(issue_text, test_id)
+        historical_context = self._format_historical_context(related_issues)
+        
+        # Check if this is a recurring issue
+        is_recurring = False
+        total_occurrences = 1
+        if related_issues:
+            # If we found highly similar issues (>0.85), consider it recurring
+            high_similarity = [i for i in related_issues if i.similarity_score >= 0.85]
+            if high_similarity:
+                is_recurring = True
+                # Sum up occurrences from similar issues
+                total_occurrences = sum(i.occurrence_count for i in high_similarity) + 1
+                
+                # Increment occurrence count on the most similar issue
+                most_similar = high_similarity[0]
+                await self.issue_repository.increment_occurrence(most_similar.issue_id)
 
         # Build analysis prompt
         prompt = f"""
@@ -136,6 +229,8 @@ AFFECTED PERSONAS:
 AFFECTED SITES:
 {', '.join(affected_sites)}
 
+{historical_context}
+
 PROVIDE YOUR ANALYSIS IN THIS EXACT JSON FORMAT:
 {{
   "team": "Frontend|Backend|UX|Infrastructure|Mobile",
@@ -147,7 +242,8 @@ PROVIDE YOUR ANALYSIS IN THIS EXACT JSON FORMAT:
     "Step 2",
     "Step 3"
   ],
-  "suggested_fix": "Recommended fix (100 chars max)"
+  "suggested_fix": "Recommended fix (100 chars max)",
+  "historical_context": "If related to past issues, explain the connection (or null if no relation)"
 }}
 
 SEVERITY DEFINITIONS:
@@ -161,6 +257,8 @@ TEAM ASSIGNMENT RULES:
 - UX: Design inconsistency, unclear copy, confusing flows
 - Infrastructure: Performance, network issues, CDN problems
 - Mobile: Mobile-specific rendering, touch targets, viewport issues
+
+{"NOTE: This appears to be a RECURRING issue that has occurred " + str(total_occurrences) + " times. Consider escalating severity." if is_recurring else ""}
 
 Respond with ONLY the JSON object, no additional text.
 """
@@ -188,7 +286,7 @@ Respond with ONLY the JSON object, no additional text.
             json_end = response_text.find("```", json_start)
             response_text = response_text[json_start:json_end].strip()
 
-        # Parse JSON
+        # Parse JSON and create RootCause
         try:
             data = json.loads(response_text)
             
@@ -201,13 +299,17 @@ Respond with ONLY the JSON object, no additional text.
                 root_cause=data.get("root_cause", issue_text[:50]),
                 affected_component=data.get("affected_component", "Unknown"),
                 reproduction_steps=final_reproduction_steps,
-                suggested_fix=data.get("suggested_fix", "Manual investigation required")
+                suggested_fix=data.get("suggested_fix", "Manual investigation required"),
+                related_issues=related_issues,
+                occurrence_count=total_occurrences,
+                is_recurring=is_recurring,
+                historical_context=data.get("historical_context")
             )
             
-            # NEW: Store issue in repository with actual reproduction steps and video
+            # Store issue in repository with actual reproduction steps and video
             if test_id:
                 try:
-                    await self.issue_repository.store_issue(
+                    stored_issue = await self.issue_repository.store_issue(
                         test_id=test_id,
                         issue_text=issue_text,
                         persona=affected_personas[0] if affected_personas else "Unknown",
@@ -217,9 +319,11 @@ Respond with ONLY the JSON object, no additional text.
                         root_cause=root_cause.root_cause,
                         affected_component=root_cause.affected_component,
                         suggested_fix=root_cause.suggested_fix,
-                        reproduction_steps=final_reproduction_steps,  # Actual browser actions
-                        video_path=video_path                          # Video for debugging
+                        reproduction_steps=final_reproduction_steps,
+                        video_path=video_path
                     )
+                    # Set the issue ID from the stored record
+                    root_cause.issue_id = stored_issue.get("id")
                 except Exception as e:
                     self.logger.error(f"Failed to store issue: {e}", exc_info=True)
             
@@ -236,7 +340,10 @@ Respond with ONLY the JSON object, no additional text.
                 root_cause=issue_text[:50],
                 affected_component="Unknown",
                 reproduction_steps=actual_reproduction_steps or ["Issue detected during automated test"],
-                suggested_fix="Manual investigation required"
+                suggested_fix="Manual investigation required",
+                related_issues=related_issues,
+                occurrence_count=total_occurrences,
+                is_recurring=is_recurring
             )
 
     def classify_team(self, issue_text: str) -> str:

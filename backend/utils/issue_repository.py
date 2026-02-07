@@ -29,7 +29,7 @@ class IssueRepository:
     def _calculate_similarity(self, text1: str, text2: str) -> float:
         """
         Calculate text similarity between two strings.
-        
+
         Uses SequenceMatcher for fuzzy string matching.
         Returns a score between 0.0 and 1.0.
         """
@@ -53,7 +53,7 @@ class IssueRepository:
     ) -> Dict[str, Any]:
         """
         Store a new issue in the historical database.
-        
+
         Args:
             test_id: The test run ID that detected this issue
             issue_text: The issue description
@@ -66,12 +66,12 @@ class IssueRepository:
             suggested_fix: Suggested fix description
             reproduction_steps: List of actual browser actions to reproduce (NEW)
             video_path: Path to video recording if available (NEW)
-            
+
         Returns:
             The created issue record
         """
         issue_id = self._generate_issue_id()
-        
+
         issue_record = {
             "id": issue_id,
             "test_id": test_id,
@@ -91,7 +91,7 @@ class IssueRepository:
             "resolution_notes": None,
             "occurrence_count": 1
         }
-        
+
         try:
             response = self.table.insert(issue_record).execute()
             if response.data:
@@ -111,47 +111,47 @@ class IssueRepository:
     ) -> List[Dict[str, Any]]:
         """
         Find similar historical issues using text similarity.
-        
+
         Args:
             issue_text: The issue text to match against
             similarity_threshold: Minimum similarity score (0.0 to 1.0)
             limit: Maximum number of similar issues to return
             exclude_test_id: Exclude issues from this test run
             days_back: Only look at issues from the last N days
-            
+
         Returns:
             List of similar issues with similarity scores
         """
         try:
             # Get recent issues from database
             cutoff_date = (datetime.utcnow() - timedelta(days=days_back)).isoformat()
-            
+
             query = self.table.select("*").gte("created_at", cutoff_date)
-            
+
             if exclude_test_id:
                 query = query.neq("test_id", exclude_test_id)
-            
+
             response = query.order("created_at", desc=True).limit(500).execute()
-            
+
             if not response.data:
                 return []
-            
+
             # Calculate similarity for each issue
             similar_issues = []
             for issue in response.data:
                 similarity = self._calculate_similarity(
-                    issue_text, 
+                    issue_text,
                     issue.get("issue_text", "")
                 )
-                
+
                 if similarity >= similarity_threshold:
                     issue["similarity_score"] = round(similarity, 2)
                     similar_issues.append(issue)
-            
+
             # Sort by similarity score (descending) and limit
             similar_issues.sort(key=lambda x: x["similarity_score"], reverse=True)
             return similar_issues[:limit]
-            
+
         except Exception as e:
             print(f"Error finding similar issues: {e}")
             return []
@@ -170,7 +170,7 @@ class IssueRepository:
     async def increment_occurrence(self, issue_id: str) -> bool:
         """
         Increment the occurrence count for an issue.
-        
+
         Called when a similar issue is detected again.
         """
         try:
@@ -178,23 +178,23 @@ class IssueRepository:
             issue = await self.get_issue_by_id(issue_id)
             if not issue:
                 return False
-            
+
             current_count = issue.get("occurrence_count", 1)
-            
+
             # Update count
             self.table.update({
                 "occurrence_count": current_count + 1,
                 "last_occurrence": datetime.utcnow().isoformat()
             }).eq("id", issue_id).execute()
-            
+
             return True
         except Exception as e:
             print(f"Error incrementing occurrence for {issue_id}: {e}")
             return False
 
     async def mark_resolved(
-        self, 
-        issue_id: str, 
+        self,
+        issue_id: str,
         resolution_notes: str = None
     ) -> bool:
         """Mark an issue as resolved."""
@@ -221,25 +221,25 @@ class IssueRepository:
             return False
 
     async def get_recurring_issues(
-        self, 
+        self,
         min_occurrences: int = 3,
         days_back: int = 7
     ) -> List[Dict[str, Any]]:
         """
         Get issues that have occurred multiple times recently.
-        
+
         Useful for identifying persistent problems.
         """
         try:
             cutoff_date = (datetime.utcnow() - timedelta(days=days_back)).isoformat()
-            
+
             response = self.table.select("*")\
                 .gte("occurrence_count", min_occurrences)\
                 .gte("created_at", cutoff_date)\
                 .is_("resolved_at", "null")\
                 .order("occurrence_count", desc=True)\
                 .execute()
-            
+
             return response.data if response.data else []
         except Exception as e:
             print(f"Error getting recurring issues: {e}")
@@ -248,44 +248,44 @@ class IssueRepository:
     async def get_issue_trends(self, days_back: int = 7) -> Dict[str, Any]:
         """
         Get issue statistics and trends.
-        
+
         Returns:
             Dict with counts by team, severity, and daily breakdown
         """
         try:
             cutoff_date = (datetime.utcnow() - timedelta(days=days_back)).isoformat()
-            
+
             response = self.table.select("*")\
                 .gte("created_at", cutoff_date)\
                 .execute()
-            
+
             if not response.data:
                 return {"total": 0, "by_team": {}, "by_severity": {}}
-            
+
             issues = response.data
-            
+
             # Count by team
             by_team = {}
             for issue in issues:
                 team = issue.get("team", "Unknown")
                 by_team[team] = by_team.get(team, 0) + 1
-            
+
             # Count by severity
             by_severity = {}
             for issue in issues:
                 severity = issue.get("severity", "P2")
                 by_severity[severity] = by_severity.get(severity, 0) + 1
-            
+
             # Unresolved count
             unresolved = len([i for i in issues if not i.get("resolved_at")])
-            
+
             return {
                 "total": len(issues),
                 "unresolved": unresolved,
                 "by_team": by_team,
                 "by_severity": by_severity
             }
-            
+
         except Exception as e:
             print(f"Error getting issue trends: {e}")
             return {"total": 0, "by_team": {}, "by_severity": {}}
@@ -300,39 +300,38 @@ class IssueRepository:
     ) -> List[Dict[str, Any]]:
         """
         List issues with optional filters.
-        
+
         Args:
             team: Filter by team
             severity: Filter by severity (P0, P1, P2)
             resolved: Filter by resolution status
             days_back: Only include issues from last N days
             limit: Maximum number of issues to return
-            
+
         Returns:
             List of issue records
         """
         try:
             cutoff_date = (datetime.utcnow() - timedelta(days=days_back)).isoformat()
-            
+
             query = self.table.select("*").gte("created_at", cutoff_date)
-            
+
             if team:
                 query = query.eq("team", team)
-            
+
             if severity:
                 query = query.eq("severity", severity)
-            
+
             if resolved is not None:
                 if resolved:
                     query = query.not_.is_("resolved_at", "null")
                 else:
                     query = query.is_("resolved_at", "null")
-            
+
             response = query.order("created_at", desc=True).limit(limit).execute()
-            
+
             return response.data if response.data else []
-            
+
         except Exception as e:
             print(f"Error listing issues: {e}")
             return []
-
