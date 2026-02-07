@@ -2,9 +2,14 @@
 Application configuration using Pydantic Settings.
 """
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Get the directory where this config file is located
+CONFIG_DIR = Path(__file__).parent
+ENV_FILE = CONFIG_DIR / ".env"
 
 
 class Settings(BaseSettings):
@@ -80,7 +85,7 @@ class Settings(BaseSettings):
         return v_upper
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(ENV_FILE),
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore"
