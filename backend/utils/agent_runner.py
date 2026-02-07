@@ -612,10 +612,10 @@ CRITICAL BROWSER INTERACTION RULES:
             if not cdp_session:
                 return
 
-            # Generate 3-6 random waypoints to move through
+            # Generate 3-6 random waypoints within the mobile viewport (393x852)
             num_points = random.randint(3, 6)
             points = [
-                (random.randint(100, 1200), random.randint(100, 800))
+                (random.randint(20, 370), random.randint(50, 800))
                 for _ in range(num_points)
             ]
 

@@ -26,6 +26,7 @@ from backend.models import TestConfig, TestResult, TestStatus, Persona
 from backend.utils.agent_runner import PersonaAgent
 from backend.utils.llm_factory import LLMFactory
 from backend.utils.network_profiles import get_network_profile, NetworkProfile
+from backend.utils.device_profiles import get_device_profile
 from backend.utils.root_cause_analyzer import RootCauseAnalyzer
 from backend.utils.connection_manager import ConnectionManager
 
@@ -138,6 +139,9 @@ class TestOrchestrator:
                 if test_id in self.active_tests:
                     self.active_tests[test_id]["agent_instances"] = []
 
+            # Get device emulation profile (iPhone 14 Pro)
+            device_profile = get_device_profile()
+
             # Create tasks for parallel execution
             # Each agent gets its own Browser instance to avoid tab focus conflicts
             tasks = []
@@ -157,6 +161,7 @@ class TestOrchestrator:
                         args=[
                             '--disable-blink-features=AutomationControlled',
                         ],
+                        **device_profile,  # viewport, user_agent, device_scale_factor
                     )
                     browsers.append(agent_browser)
                     task = self._run_agent(
