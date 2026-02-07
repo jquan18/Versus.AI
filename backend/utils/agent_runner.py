@@ -278,16 +278,16 @@ CRITICAL BROWSER INTERACTION RULES:
         # Explicitly free the screenshot string now that it's been sent
         del screenshot_b64
 
-    def _resize_screenshot(self, screenshot_b64: str, max_width: int = 640) -> str:
+    def _resize_screenshot(self, screenshot_b64: str, max_width: int = 1280) -> str:
         """
-        Aggressively resize and compress a base64 screenshot to prevent OOM.
+        Resize and compress a base64 screenshot to balance quality and memory.
 
         Args:
             screenshot_b64: Base64-encoded screenshot with data URI prefix
-            max_width: Maximum width in pixels (reduced from 800 to 640)
+            max_width: Maximum width in pixels
 
         Returns:
-            Resized, JPEG-compressed base64-encoded screenshot
+            Resized, compressed base64-encoded screenshot
         """
         try:
             from PIL import Image
@@ -302,21 +302,21 @@ CRITICAL BROWSER INTERACTION RULES:
             raw_bytes = base64.b64decode(b64_data)
             img = Image.open(io.BytesIO(raw_bytes))
 
-            # Always resize if wider than max_width
+            # Resize if wider than max_width
             if img.width > max_width:
                 ratio = max_width / img.width
                 new_height = int(img.height * ratio)
                 img = img.resize((max_width, new_height), Image.LANCZOS)
 
-            # Re-encode as JPEG with lower quality for smaller payload
+            # Re-encode as PNG for crisp screenshots
             buffer = io.BytesIO()
-            img.save(buffer, format="JPEG", quality=50, optimize=True)
+            img.save(buffer, format="PNG", optimize=True)
             b64_str = base64.b64encode(buffer.getvalue()).decode('utf-8')
 
             # Free intermediates
             del raw_bytes, buffer
 
-            return f"data:image/jpeg;base64,{b64_str}"
+            return f"data:image/png;base64,{b64_str}"
         except ImportError:
             self.logger.warning("Pillow not installed — screenshots will be large and may cause OOM!")
             return screenshot_b64
