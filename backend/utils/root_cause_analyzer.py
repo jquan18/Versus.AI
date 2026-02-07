@@ -5,16 +5,18 @@ Analyzes UX issues detected by personas and classifies them by:
 - Team responsibility (Frontend/Backend/UX/Infrastructure/Mobile)
 - Severity level (P0/P1/P2)
 - Root cause description
-- Reproduction steps
+- Reproduction steps (now from actual browser actions)
 - Suggested fix
+- Video recording for debugging
 """
 import json
 import logging
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from openai import AsyncOpenAI
 
 from backend.config import get_settings
 from backend.models import RootCause
+from backend.utils.issue_repository import IssueRepository
 
 
 class RootCauseAnalyzer:
@@ -34,13 +36,22 @@ class RootCauseAnalyzer:
         )
         self.model_name = settings.ROOT_CAUSE_ANALYSIS_MODEL
         self.logger = logging.getLogger(__name__)
+        
+        # Issue repository for storing historical issues
+        self.issue_repository = IssueRepository()
 
-    async def analyze_issues(self, issues: List[Dict[str, Any]]) -> List[RootCause]:
+    async def analyze_issues(
+        self, 
+        issues: List[Dict[str, Any]],
+        test_id: Optional[str] = None
+    ) -> List[RootCause]:
         """
         Analyze detected issues and generate root cause reports.
 
         Args:
-            issues: List of issue dicts with persona, site, issue description
+            issues: List of issue dicts with persona, site, issue description,
+                   and optionally reproduction_steps and video_path
+            test_id: Test run ID for storing issues in repository
 
         Returns:
             List of RootCause objects with team assignments and severity
@@ -55,7 +66,7 @@ class RootCauseAnalyzer:
         root_causes = []
         for issue_group in grouped_issues:
             try:
-                root_cause = await self._analyze_single_issue(issue_group)
+                root_cause = await self._analyze_single_issue(issue_group, test_id)
                 if root_cause:
                     root_causes.append(root_cause)
             except Exception as e:
@@ -87,12 +98,17 @@ class RootCauseAnalyzer:
 
         return list(grouped.values())
 
-    async def _analyze_single_issue(self, issue_group: List[Dict[str, Any]]) -> RootCause:
+    async def _analyze_single_issue(
+        self, 
+        issue_group: List[Dict[str, Any]],
+        test_id: Optional[str] = None
+    ) -> RootCause:
         """
         Analyze a single issue group and generate root cause.
 
         Args:
-            issue_group: List of similar issues
+            issue_group: List of similar issues (may include reproduction_steps and video_path)
+            test_id: Test run ID for storing in repository
 
         Returns:
             RootCause object
@@ -102,6 +118,10 @@ class RootCauseAnalyzer:
         issue_text = representative.get("issue", "")
         affected_personas = [i.get("persona", "") for i in issue_group]
         affected_sites = list(set([i.get("site", "") for i in issue_group]))
+        
+        # NEW: Get actual reproduction steps and video from agent results
+        actual_reproduction_steps = representative.get("reproduction_steps", [])
+        video_path = representative.get("video_path")
 
         # Build analysis prompt
         prompt = f"""
@@ -171,9 +191,42 @@ Respond with ONLY the JSON object, no additional text.
         # Parse JSON
         try:
             data = json.loads(response_text)
-            return RootCause(**data)
+            
+            # Use actual browser actions if available, otherwise use AI-generated steps
+            final_reproduction_steps = actual_reproduction_steps if actual_reproduction_steps else data.get("reproduction_steps", [])
+            
+            root_cause = RootCause(
+                team=data.get("team", "UX"),
+                severity=data.get("severity", "P2"),
+                root_cause=data.get("root_cause", issue_text[:50]),
+                affected_component=data.get("affected_component", "Unknown"),
+                reproduction_steps=final_reproduction_steps,
+                suggested_fix=data.get("suggested_fix", "Manual investigation required")
+            )
+            
+            # NEW: Store issue in repository with actual reproduction steps and video
+            if test_id:
+                try:
+                    await self.issue_repository.store_issue(
+                        test_id=test_id,
+                        issue_text=issue_text,
+                        persona=affected_personas[0] if affected_personas else "Unknown",
+                        site=affected_sites[0] if affected_sites else "Unknown",
+                        team=root_cause.team,
+                        severity=root_cause.severity,
+                        root_cause=root_cause.root_cause,
+                        affected_component=root_cause.affected_component,
+                        suggested_fix=root_cause.suggested_fix,
+                        reproduction_steps=final_reproduction_steps,  # Actual browser actions
+                        video_path=video_path                          # Video for debugging
+                    )
+                except Exception as e:
+                    self.logger.error(f"Failed to store issue: {e}", exc_info=True)
+            
+            return root_cause
+            
         except json.JSONDecodeError as e:
-            self.logger.error(f"Failed to parse Gemini response: {e}", exc_info=True)
+            self.logger.error(f"Failed to parse LLM response: {e}", exc_info=True)
             self.logger.debug(f"Response text: {response_text}")
 
             # Fallback to basic root cause
@@ -182,7 +235,7 @@ Respond with ONLY the JSON object, no additional text.
                 severity="P2",
                 root_cause=issue_text[:50],
                 affected_component="Unknown",
-                reproduction_steps=["Issue detected during automated test"],
+                reproduction_steps=actual_reproduction_steps or ["Issue detected during automated test"],
                 suggested_fix="Manual investigation required"
             )
 
