@@ -136,6 +136,16 @@ export async function getTestStatus(testId: string): Promise<TestStatusData> {
 }
 
 /**
+ * Get test results
+ */
+export async function getTestResults(testId: string): Promise<any> {
+  const response = await fetch(`${API_BASE_URL}/api/tests/${testId}/results`, {
+    cache: 'no-store',
+  });
+  return handleResponse<any>(response);
+}
+
+/**
  * Stop a running test
  */
 export async function stopTest(testId: string): Promise<StopTestResponse> {
@@ -154,6 +164,8 @@ export const apiClient = {
   togglePersona,
   startTest,
   stopTest,
+  getTestStatus,
+  getTestResults,
 };
 
 // ============================================
