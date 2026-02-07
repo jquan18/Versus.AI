@@ -81,3 +81,6 @@ CLAUDE.md
 
 #Ignore slides
 slides/
+
+# Kilo Code AI memory
+.kilocode/
