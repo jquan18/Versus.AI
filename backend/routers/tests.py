@@ -172,7 +172,7 @@ async def stop_test(
     Raises:
         HTTPException: 404 if test not found, 400 if test not running
     """
-    success = orchestrator.stop_test(test_id)
+    success = await orchestrator.stop_test(test_id)
     if not success:
         test_record = orchestrator.get_test_status(test_id)
         if not test_record:

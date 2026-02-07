@@ -4,7 +4,7 @@ Test execution configuration and result models.
 from enum import Enum
 from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, HttpUrl
 
 
 class NetworkProfile(str, Enum):
@@ -26,8 +26,8 @@ class TestStatus(str, Enum):
 class TestConfig(BaseModel):
     """Configuration for a competitive test run."""
 
-    deriv_url: str = Field(..., description="Deriv signup URL to test")
-    competitor_url: str = Field(..., description="Competitor signup URL to test")
+    deriv_url: HttpUrl = Field(..., description="Deriv signup URL to test")
+    competitor_url: HttpUrl = Field(..., description="Competitor signup URL to test")
     network_profile: NetworkProfile = Field(NetworkProfile.FOUR_G, description="Network throttling profile")
     enabled_persona_ids: List[str] = Field(..., description="List of persona IDs to run")
 

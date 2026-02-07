@@ -39,6 +39,17 @@ class LLMConfigTestRequest(BaseModel):
     temperature: float = 0.7
 
 
+class LLMConfigUpdateRequest(BaseModel):
+    """Request model for updating LLM config (accepts PLAIN api_key, encrypts server-side)."""
+    provider: str
+    model: str
+    api_key: str  # Plain text (encrypted by server before storage)
+    base_url: str | None = None
+    temperature: float = 0.7
+    max_tokens: int | None = None
+    custom_params: dict = {}
+
+
 @router.get("", response_model=List[Persona])
 async def list_personas(enabled_only: bool = False):
     """
@@ -205,13 +216,15 @@ async def get_llm_providers():
 
 
 @router.post("/{persona_id}/llm-config", response_model=Persona)
-async def update_persona_llm_config(persona_id: str, llm_config: LLMConfig):
+async def update_persona_llm_config(persona_id: str, request: LLMConfigUpdateRequest):
     """
     Update LLM configuration for a persona.
 
+    Accepts plain text API key in request, encrypts it server-side before storage.
+
     Args:
         persona_id: Persona ID
-        llm_config: LLM configuration (API key will be encrypted)
+        request: LLM configuration with plain API key
 
     Returns:
         Persona: Updated persona
@@ -221,21 +234,29 @@ async def update_persona_llm_config(persona_id: str, llm_config: LLMConfig):
     """
     repository = PersonaRepository()
     factory = LLMFactory()
+    encryptor = APIKeyEncryptor()
 
-    # Validate configuration
+    # Encrypt API key before storage
+    encrypted_key = encryptor.encrypt(request.api_key)
+
+    # Create LLMConfig with encrypted key
+    llm_config = LLMConfig(
+        provider=request.provider,
+        model=request.model,
+        api_key_encrypted=encrypted_key,
+        base_url=request.base_url,
+        temperature=request.temperature,
+        max_tokens=request.max_tokens,
+        custom_params=request.custom_params
+    )
+
+    # Validate configuration (makes test API call)
     is_valid, message = factory.validate_llm_config(llm_config)
     if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=message
+            detail=f"LLM configuration validation failed: {message}"
         )
-
-    # Encrypt API key if provided
-    if llm_config.api_key_encrypted:
-        encryptor = APIKeyEncryptor()
-        # Assuming api_key_encrypted contains plain key, encrypt it
-        # In real implementation, handle this more carefully
-        pass
 
     # Update persona
     updated_persona = repository.update_llm_config(persona_id, llm_config)

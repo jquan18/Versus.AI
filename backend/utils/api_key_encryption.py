@@ -3,6 +3,9 @@ API key encryption utilities using Fernet symmetric encryption.
 """
 import base64
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.backends import default_backend
 from backend.config import get_settings
 
 
@@ -10,12 +13,38 @@ class APIKeyEncryptor:
     """Encrypts and decrypts API keys using Fernet symmetric encryption."""
 
     def __init__(self):
-        """Initialize encryptor with key from settings."""
+        """
+        Initialize encryptor with key derived from settings secret.
+
+        Uses PBKDF2 key derivation function to convert the user-provided
+        secret into a proper Fernet encryption key.
+        """
         settings = get_settings()
         secret = settings.API_KEY_ENCRYPTION_SECRET
 
-        # Ensure key is exactly 32 bytes
-        key = base64.urlsafe_b64encode(secret.encode().ljust(32)[:32])
+        # Validate secret strength (already validated in Settings, but double-check)
+        if len(secret) < 32:
+            raise ValueError(
+                f"API_KEY_ENCRYPTION_SECRET too short: {len(secret)} < 32 chars"
+            )
+
+        # Use PBKDF2 to derive proper 32-byte key from secret
+        # Salt is fixed (not secret) to ensure deterministic key derivation
+        # This allows the same secret to decrypt keys across restarts
+        salt = b"versus_ai_encryption_salt_v1_2026"
+
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=salt,
+            iterations=100000,  # OWASP recommendation
+            backend=default_backend()
+        )
+
+        # Derive key and encode for Fernet
+        key_bytes = kdf.derive(secret.encode())
+        key = base64.urlsafe_b64encode(key_bytes)
+
         self.cipher = Fernet(key)
 
     def encrypt(self, api_key: str) -> str:

@@ -9,6 +9,7 @@ Analyzes UX issues detected by personas and classifies them by:
 - Suggested fix
 """
 import json
+import logging
 from typing import List, Dict, Any
 import google.generativeai as genai
 
@@ -22,8 +23,14 @@ class RootCauseAnalyzer:
     def __init__(self):
         """Initialize Gemini LLM for root cause analysis."""
         settings = get_settings()
-        genai.configure(api_key=settings.GEMINI_API_KEY)
-        self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
+        api_key = settings.get_google_api_key()
+        if not api_key:
+            raise ValueError(
+                "GOOGLE_API_KEY or GEMINI_API_KEY must be set for root cause analysis"
+            )
+        genai.configure(api_key=api_key)
+        self.model = genai.GenerativeModel(settings.ROOT_CAUSE_ANALYSIS_MODEL)
+        self.logger = logging.getLogger(__name__)
 
     async def analyze_issues(self, issues: List[Dict[str, Any]]) -> List[RootCause]:
         """
@@ -49,7 +56,7 @@ class RootCauseAnalyzer:
                 if root_cause:
                     root_causes.append(root_cause)
             except Exception as e:
-                print(f"Error analyzing issue: {e}")
+                self.logger.error(f"Error analyzing issue: {e}", exc_info=True)
 
         return root_causes
 
@@ -155,8 +162,8 @@ Respond with ONLY the JSON object, no additional text.
             data = json.loads(response_text)
             return RootCause(**data)
         except json.JSONDecodeError as e:
-            print(f"Failed to parse Gemini response: {e}")
-            print(f"Response text: {response_text}")
+            self.logger.error(f"Failed to parse Gemini response: {e}", exc_info=True)
+            self.logger.debug(f"Response text: {response_text}")
 
             # Fallback to basic root cause
             return RootCause(

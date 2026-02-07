@@ -3,6 +3,7 @@ Application configuration using Pydantic Settings.
 """
 from functools import lru_cache
 from typing import Optional
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,12 +21,61 @@ class Settings(BaseSettings):
     SUPABASE_SECRET_KEY: str
     SUPABASE_PUBLISHABLE_KEY: str
 
-    # Security
-    API_KEY_ENCRYPTION_SECRET: str = "default-32-char-secret-change-me!"
+    # Security - MUST be set in .env, no default for security reasons
+    API_KEY_ENCRYPTION_SECRET: str
+
+    @field_validator('API_KEY_ENCRYPTION_SECRET')
+    @classmethod
+    def validate_encryption_secret(cls, v: str) -> str:
+        """Validate encryption secret is secure."""
+        if not v:
+            raise ValueError(
+                "API_KEY_ENCRYPTION_SECRET must be set in .env file. "
+                "Generate with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+            )
+        if len(v) < 32:
+            raise ValueError(
+                f"API_KEY_ENCRYPTION_SECRET too short ({len(v)} chars). "
+                f"Must be at least 32 characters for security."
+            )
+        # Prevent use of example/default secrets
+        insecure_patterns = [
+            "default",
+            "change-me",
+            "example",
+            "test-secret",
+            "your-secret-here"
+        ]
+        v_lower = v.lower()
+        for pattern in insecure_patterns:
+            if pattern in v_lower:
+                raise ValueError(
+                    f"API_KEY_ENCRYPTION_SECRET appears to be a placeholder/default value. "
+                    f"Use a cryptographically secure random key."
+                )
+        return v
 
     # Browser Configuration
     HEADLESS: bool = True
     DEBUG: bool = False
+
+    # Logging Configuration
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
+    # LLM Model Configuration
+    DEFAULT_LLM_MODEL: str = "gemini-3-flash"
+    ROOT_CAUSE_ANALYSIS_MODEL: str = "gemini-3-flash"
+
+    @field_validator('LOG_LEVEL')
+    @classmethod
+    def validate_log_level(cls, v: str) -> str:
+        """Validate log level is valid."""
+        valid_levels = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+        v_upper = v.upper()
+        if v_upper not in valid_levels:
+            raise ValueError(f"LOG_LEVEL must be one of {valid_levels}")
+        return v_upper
 
     model_config = SettingsConfigDict(
         env_file=".env",

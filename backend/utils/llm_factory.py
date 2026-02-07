@@ -38,9 +38,10 @@ class LLMFactory:
         """
         # Use default config if none provided (always use own LLM - Gemini)
         if llm_config is None:
+            settings = get_settings()
             llm_config = LLMConfig(
                 provider=LLMProvider.GOOGLE,
-                model="gemini-flash-latest"  # Default to gemini-flash-latest
+                model=settings.DEFAULT_LLM_MODEL
             )
 
         # Decrypt API key if provided
@@ -104,14 +105,14 @@ class LLMFactory:
 
     def create_default_llm(self):
         """
-        Create default LLM client (Gemini 2.0 Flash).
+        Create default LLM client (Gemini Flash Latest).
 
         Returns:
             ChatGoogle: Default Gemini client
         """
         return ChatGoogle(
-            model="gemini-2.0-flash",
-            api_key=self.settings.GEMINI_API_KEY,
+            model=self.settings.DEFAULT_LLM_MODEL,
+            api_key=self.settings.get_google_api_key(),
             temperature=0.7
         )
 
