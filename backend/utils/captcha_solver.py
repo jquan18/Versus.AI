@@ -36,10 +36,21 @@ class CaptchaSolver:
         self.provider = provider
 
         if provider == "openai":
-            api_key = api_key or os.getenv("OPENAI_API_KEY")
+            # Try MAYNOR_API_KEY first (OpenAI-compatible proxy), then OPENAI_API_KEY
+            api_key = api_key or os.getenv("MAYNOR_API_KEY") or os.getenv("OPENAI_API_KEY")
+            base_url = os.getenv("MAYNOR_BASE_URL")  # Use proxy if available
+
             if not api_key:
-                raise ValueError("OpenAI API key required. Set OPENAI_API_KEY env var.")
-            self.client = AsyncOpenAI(api_key=api_key)
+                raise ValueError("OpenAI API key required. Set MAYNOR_API_KEY or OPENAI_API_KEY env var.")
+
+            # Initialize with proxy URL if available, otherwise use default OpenAI
+            if base_url:
+                self.client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+                logger.info(f"CAPTCHA solver using MAYNOR proxy: {base_url}")
+            else:
+                self.client = AsyncOpenAI(api_key=api_key)
+                logger.info("CAPTCHA solver using direct OpenAI API")
+
             self.model = "gpt-4o"
         elif provider == "gemini":
             # TODO: Add Gemini support if needed
