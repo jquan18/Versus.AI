@@ -2,7 +2,11 @@
 Issue Repository - Store and retrieve historical issues for similarity matching.
 
 Provides:
+<<<<<<< HEAD
 - Store issues from test runs with reproduction steps and video paths
+=======
+- Store issues from test runs
+>>>>>>> 33854f7 (feat: Add historical issue linking to RCA)
 - Find similar historical issues using text similarity
 - Track issue trends and patterns
 """
@@ -47,9 +51,13 @@ class IssueRepository:
         severity: str,
         root_cause: str,
         affected_component: str,
+<<<<<<< HEAD
         suggested_fix: str,
         reproduction_steps: Optional[List[str]] = None,
         video_path: Optional[str] = None
+=======
+        suggested_fix: str
+>>>>>>> 33854f7 (feat: Add historical issue linking to RCA)
     ) -> Dict[str, Any]:
         """
         Store a new issue in the historical database.
@@ -64,8 +72,11 @@ class IssueRepository:
             root_cause: Root cause description
             affected_component: Affected component name
             suggested_fix: Suggested fix description
+<<<<<<< HEAD
             reproduction_steps: List of actual browser actions to reproduce (NEW)
             video_path: Path to video recording if available (NEW)
+=======
+>>>>>>> 33854f7 (feat: Add historical issue linking to RCA)
             
         Returns:
             The created issue record
@@ -84,8 +95,11 @@ class IssueRepository:
             "root_cause": root_cause,
             "affected_component": affected_component,
             "suggested_fix": suggested_fix,
+<<<<<<< HEAD
             "reproduction_steps": reproduction_steps or [],  # NEW: Actual browser actions
             "video_url": video_path,                          # NEW: Video for debugging
+=======
+>>>>>>> 33854f7 (feat: Add historical issue linking to RCA)
             "created_at": datetime.utcnow().isoformat(),
             "resolved_at": None,
             "resolution_notes": None,
@@ -208,6 +222,7 @@ class IssueRepository:
             print(f"Error marking issue {issue_id} as resolved: {e}")
             return False
 
+<<<<<<< HEAD
     async def reopen_issue(self, issue_id: str) -> bool:
         """Reopen a resolved issue."""
         try:
@@ -220,6 +235,8 @@ class IssueRepository:
             print(f"Error reopening issue {issue_id}: {e}")
             return False
 
+=======
+>>>>>>> 33854f7 (feat: Add historical issue linking to RCA)
     async def get_recurring_issues(
         self, 
         min_occurrences: int = 3,

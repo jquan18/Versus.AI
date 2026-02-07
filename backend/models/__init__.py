@@ -10,8 +10,10 @@ from .test_config import (
     TestResult,
     TestStatus,
     NetworkProfile,
-    RootCause
+    RootCause,
+    RelatedIssue
 )
+
 
 __all__ = [
     "LLMConfig",
@@ -25,4 +27,6 @@ __all__ = [
     "TestStatus",
     "NetworkProfile",
     "RootCause",
+    "RelatedIssue",
 ]
+
