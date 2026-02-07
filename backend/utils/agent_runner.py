@@ -121,7 +121,10 @@ Think out loud about your experience and report any issues you encounter.
         try:
             screenshots = agent.history.screenshots()
             if screenshots:
-                screenshot_b64 = screenshots[-1]
+                raw_b64 = screenshots[-1]
+                if raw_b64:
+                    # Add data URL prefix so frontend <img> can render it
+                    screenshot_b64 = f"data:image/png;base64,{raw_b64}"
         except Exception as e:
             self.logger.error(f"Screenshot error: {e}", exc_info=True)
 
