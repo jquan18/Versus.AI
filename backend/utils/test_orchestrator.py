@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from browser_use import Browser
+from openai import AsyncOpenAI
 
 # Directory for temporary video recordings
 TEMP_RECORDINGS_DIR = Path(__file__).parent.parent / "recordings" / "temp"
@@ -49,6 +50,15 @@ class TestOrchestrator:
         self.connection_manager = connection_manager
         self.llm_factory = LLMFactory()
         self.root_cause_analyzer = RootCauseAnalyzer()
+
+        # LLM client for generating summaries (same as root_cause_analyzer)
+        settings = get_settings()
+        api_key = settings.get_maynor_api_key()
+        self._summary_llm = AsyncOpenAI(
+            api_key=api_key,
+            base_url=settings.MAYNOR_BASE_URL + "/v1"
+        ) if api_key else None
+        self._summary_model = settings.ROOT_CAUSE_ANALYSIS_MODEL
 
         # Active test tracking
         self.active_tests: Dict[str, Dict[str, Any]] = {}
@@ -123,6 +133,11 @@ class TestOrchestrator:
             # Get network profile
             network_profile = NetworkProfile(test_config.network_profile)
 
+            # Initialize agent instances list for graceful stop
+            async with self._test_lock:
+                if test_id in self.active_tests:
+                    self.active_tests[test_id]["agent_instances"] = []
+
             # Create tasks for parallel execution
             # Each agent gets its own Browser instance to avoid tab focus conflicts
             tasks = []
@@ -170,13 +185,15 @@ class TestOrchestrator:
             await self._finalize_test(test_id, agent_results)
 
         except asyncio.CancelledError:
-            # Test was cancelled via stop_test()
-            self.logger.info(f"Test {test_id} cancelled")
+            # Test was cancelled via stop_test() — generate summaries from collected data
+            self.logger.info(f"Test {test_id} cancelled — generating summaries from collected data")
             async with self._test_lock:
                 if test_id in self.active_tests:
                     self.active_tests[test_id]["status"] = TestStatus.STOPPED
                     self.active_tests[test_id]["stopped_at"] = datetime.utcnow()
-            raise  # Re-raise to properly cancel the task
+
+            # Collect partial results from stored agent instances
+            await self._generate_stop_summaries(test_id)
         except Exception as e:
             self.logger.error(f"Test {test_id} failed: {e}", exc_info=True)
             async with self._test_lock:
@@ -244,18 +261,216 @@ class TestOrchestrator:
             test_id=test_id         # Pass test ID for organizing recordings
         )
 
+        # Store agent instance for graceful stop summary generation
+        async with self._test_lock:
+            if test_id in self.active_tests:
+                self.active_tests[test_id].setdefault("agent_instances", []).append(agent)
+
         result = await agent.run()
         self.logger.info(f"Test {test_id}: Agent {persona.name} finished on {site_url} (completed={result.get('completed')})")
 
         return result
 
-    async def _finalize_test(self, test_id: str, agent_results: List[Dict[str, Any]]):
+    async def _generate_stop_summaries(self, test_id: str):
+        """
+        Generate summaries from partial data when a test is stopped early.
+        Uses LLM to create meaningful summaries from thought/action history.
+        Broadcasts per-agent summaries via WebSocket, then runs finalization.
+
+        Args:
+            test_id: Test identifier
+        """
+        agent_instances: List[PersonaAgent] = self.active_tests.get(test_id, {}).get("agent_instances", [])
+        partial_results = []
+
+        for agent_inst in agent_instances:
+            try:
+                # Check if this agent already has a summary (completed before stop)
+                already_summarized = (
+                    agent_inst.thought_history
+                    and agent_inst.thought_history[-1].is_summary
+                )
+
+                if not already_summarized:
+                    # Generate a proper LLM summary from collected observations
+                    summary_text = await self._generate_llm_stop_summary(agent_inst)
+
+                    # Broadcast summary for this agent via WebSocket
+                    await agent_inst._broadcast_summary(
+                        final_result=summary_text,
+                        completed=False,
+                        quit_reason="Test stopped by user",
+                        error=None
+                    )
+
+                # Build partial result dict
+                partial_results.append({
+                    "persona": agent_inst.persona.name,
+                    "site": agent_inst.site_url,
+                    "completed": already_summarized and not agent_inst.should_quit,
+                    "quit_reason": "Test stopped by user" if not already_summarized else (
+                        "Exceeded quit threshold" if agent_inst.should_quit else None
+                    ),
+                    "steps_taken": agent_inst.step_count,
+                    "final_metric_value": agent_inst.current_metric_value,
+                    "issues_detected": agent_inst.issues_detected,
+                    "final_result": agent_inst.thought_history[-1].thought if agent_inst.thought_history else "No data collected",
+                    "thought_history": [e.model_dump() for e in agent_inst.thought_history],
+                    "reproduction_steps": agent_inst._extract_reproduction_steps(),
+                    "action_history": agent_inst.action_history,
+                    "video_path": None
+                })
+
+            except Exception as e:
+                self.logger.error(
+                    f"Test {test_id}: Failed to generate stop summary for "
+                    f"{agent_inst.persona.name} on {agent_inst.site_url}: {e}",
+                    exc_info=True
+                )
+
+        # Run finalization with partial results (root cause analysis, completion rates)
+        if partial_results:
+            self.logger.info(f"Test {test_id}: Finalizing with {len(partial_results)} partial results")
+            await self._finalize_test(test_id, partial_results, stopped=True)
+        else:
+            # No results at all — still broadcast test_complete so frontend knows
+            self.logger.info(f"Test {test_id}: No agent data to summarize")
+            await self.connection_manager.broadcast({
+                "type": "test_complete",
+                "test_id": test_id,
+                "stopped": True,
+                "deriv_completion_rate": 0.0,
+                "competitor_completion_rate": 0.0,
+                "root_causes": []
+            })
+
+    async def _generate_llm_stop_summary(self, agent_inst: 'PersonaAgent') -> str:
+        """
+        Use LLM to generate a meaningful summary from an agent's partial observations.
+
+        Falls back to a basic description if the LLM is unavailable or fails.
+
+        Args:
+            agent_inst: The PersonaAgent instance with partial data
+
+        Returns:
+            Summary text describing what was observed
+        """
+        steps = agent_inst.step_count
+        issues = agent_inst.issues_detected
+
+        # If agent never ran, no data to summarize
+        if steps == 0:
+            return "Test stopped before this agent could collect any data."
+
+        # Build context from thought history
+        observations = []
+        for entry in agent_inst.thought_history:
+            parts = []
+            if entry.evaluation:
+                parts.append(f"Eval: {entry.evaluation}")
+            if entry.memory:
+                parts.append(f"Memory: {entry.memory}")
+            if entry.thought:
+                parts.append(f"Thought: {entry.thought}")
+            if entry.action:
+                parts.append(f"Action: {entry.action}")
+            if parts:
+                observations.append(f"Step {entry.step_number} ({entry.current_url}): {' | '.join(parts)}")
+
+        # Build context from action history
+        actions_summary = []
+        for action_entry in agent_inst.action_history:
+            actions_summary.append(
+                f"Step {action_entry.get('step', '?')}: {action_entry.get('action', 'unknown')} on {action_entry.get('url', '')}"
+            )
+
+        issues_text = "; ".join(issues) if issues else "None detected"
+
+        # If no LLM client, fall back to a structured summary from raw data
+        if not self._summary_llm:
+            return self._build_fallback_stop_summary(agent_inst, observations)
+
+        # Build LLM prompt
+        prompt = f"""You are summarizing a UX testing session that was stopped early by the user.
+
+AGENT: {agent_inst.persona.name} (age {agent_inst.persona.age})
+SITE: {agent_inst.site_url}
+STEPS COMPLETED: {steps}
+ISSUES DETECTED: {len(issues)} — {issues_text}
+
+AGENT OBSERVATIONS:
+{chr(10).join(observations) if observations else "No observations recorded."}
+
+ACTIONS TAKEN:
+{chr(10).join(actions_summary) if actions_summary else "No actions recorded."}
+
+Write a concise summary (2-4 sentences) of what this agent observed and accomplished before the test was stopped. Focus on:
+1. What pages/elements were evaluated
+2. Key findings or observations about the UX
+3. Any issues or blockers encountered
+
+Do NOT mention that the test was stopped early. Just summarize the findings as-is.
+Respond with ONLY the summary text, no formatting or labels."""
+
+        try:
+            response = await self._summary_llm.chat.completions.create(
+                model=self._summary_model,
+                messages=[
+                    {"role": "system", "content": "You are a UX test results summarizer. Write concise, actionable summaries."},
+                    {"role": "user", "content": prompt}
+                ],
+                temperature=0.3,
+                max_tokens=256
+            )
+            summary = response.choices[0].message.content.strip()
+            if summary:
+                return summary
+        except Exception as e:
+            self.logger.warning(f"LLM summary generation failed, using fallback: {e}")
+
+        return self._build_fallback_stop_summary(agent_inst, observations)
+
+    def _build_fallback_stop_summary(self, agent_inst: 'PersonaAgent', observations: List[str]) -> str:
+        """
+        Build a structured fallback summary when LLM is unavailable.
+
+        Args:
+            agent_inst: The PersonaAgent instance
+            observations: Pre-formatted observation strings
+
+        Returns:
+            Descriptive summary text
+        """
+        parts = []
+
+        # Last known evaluation or memory from thought history
+        for entry in reversed(agent_inst.thought_history):
+            if entry.evaluation and entry.evaluation != "Processing...":
+                parts.append(entry.evaluation)
+                break
+
+        for entry in reversed(agent_inst.thought_history):
+            if entry.memory:
+                parts.append(entry.memory)
+                break
+
+        if agent_inst.issues_detected:
+            parts.append(f"Issues found: {'; '.join(agent_inst.issues_detected)}")
+
+        if parts:
+            return f"Partial evaluation of {agent_inst.site_url} ({agent_inst.step_count} steps completed). {' '.join(parts)}"
+
+        return f"Partial evaluation of {agent_inst.site_url} — completed {agent_inst.step_count} step(s) before test was stopped."
+
+    async def _finalize_test(self, test_id: str, agent_results: List[Dict[str, Any]], stopped: bool = False):
         """
         Finalize test execution with aggregation and root cause analysis.
 
         Args:
             test_id: Test identifier
             agent_results: List of agent execution results
+            stopped: Whether the test was stopped early by user
         """
         test_record = self.active_tests[test_id]
 
@@ -294,8 +509,9 @@ class TestOrchestrator:
         # Run root cause analysis with test_id for storage
         root_causes = await self.root_cause_analyzer.analyze_issues(all_issues, test_id=test_id)
 
-        # Update test record
-        test_record["status"] = TestStatus.COMPLETED
+        # Update test record — preserve STOPPED status if test was stopped early
+        if not stopped:
+            test_record["status"] = TestStatus.COMPLETED
         test_record["completed_at"] = datetime.utcnow()
         test_record["agent_results"] = valid_results
         test_record["deriv_completion_rate"] = deriv_completion_rate
@@ -306,6 +522,7 @@ class TestOrchestrator:
         await self.connection_manager.broadcast({
             "type": "test_complete",
             "test_id": test_id,
+            "stopped": stopped,
             "deriv_completion_rate": deriv_completion_rate,
             "competitor_completion_rate": competitor_completion_rate,
             "root_causes": root_causes
@@ -325,9 +542,10 @@ class TestOrchestrator:
         if not test_record:
             return None
 
-        # Don't expose task_handle in API response
+        # Don't expose internal objects in API response
         status_dict = test_record.copy()
         status_dict.pop("task_handle", None)
+        status_dict.pop("agent_instances", None)
         return status_dict
 
     async def stop_test(self, test_id: str) -> bool:
