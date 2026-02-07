@@ -933,6 +933,9 @@ function HowItWorksSection() {
           <p className="text-white/40 text-center max-w-lg mb-10 text-base">
             Three AI personas with distinct personalities, frustrations, and expectations — deployed simultaneously.
           </p>
+          <div className="mb-10 flex flex-wrap items-center justify-center gap-2 text-xs text-white/40">
+            <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">Outcome: parallel coverage in minutes</span>
+          </div>
           <SwarmDeployVisual progress={constellationProgress} />
         </motion.div>
 
@@ -948,6 +951,9 @@ function HowItWorksSection() {
           <p className="text-white/40 text-center max-w-lg mb-10 text-base">
             Each persona navigates your signup flow in real-time, voicing their frustrations as they go.
           </p>
+          <div className="mb-10 flex flex-wrap items-center justify-center gap-2 text-xs text-white/40">
+            <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">Outcome: live friction signals and quit points</span>
+          </div>
 
           {/* Mock browser */}
           <div className="w-full max-w-lg mx-auto">
@@ -986,6 +992,9 @@ function HowItWorksSection() {
           <p className="text-white/40 text-center max-w-lg mb-10 text-base">
             Detailed scorecards, severity rankings, and instant Slack notifications when critical issues surface.
           </p>
+          <div className="mb-10 flex flex-wrap items-center justify-center gap-2 text-xs text-white/40">
+            <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">Outcome: prioritized fixes your team can ship</span>
+          </div>
 
           <div className="w-full max-w-lg mx-auto space-y-4">
             {/* Scorecard */}
