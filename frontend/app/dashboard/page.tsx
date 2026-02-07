@@ -47,6 +47,8 @@ export default function Dashboard() {
   const [testRunning, setTestRunning] = useState(false);
   const [testStopping, setTestStopping] = useState(false);
   const [testId, setTestId] = useState<string | null>(null);
+  const [testCompleted, setTestCompleted] = useState(false);
+  const [testResults, setTestResults] = useState<any>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
 
@@ -94,6 +96,12 @@ export default function Dashboard() {
         } else if (message.type === 'test_complete') {
           setTestRunning(false);
           setTestStopping(false);
+          setTestCompleted(true);
+          // Fetch final test results using test_id from the message
+          const completeMessage = message as any;
+          if (completeMessage.test_id) {
+            fetchTestResults(completeMessage.test_id);
+          }
         }
       } catch (e) {
         console.error('Failed to parse WebSocket message:', e);
@@ -150,6 +158,8 @@ export default function Dashboard() {
       const result = await apiClient.startTest(config);
       setTestId(result.test_id);
       setTestRunning(true);
+      setTestCompleted(false);
+      setTestResults(null);
       setAgentUpdates({});
       screenshotMapRef.current = {};
     } catch (error) {
