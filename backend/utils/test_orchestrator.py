@@ -28,8 +28,8 @@ class TestOrchestrator:
     Orchestrates parallel execution of persona agents across multiple sites.
 
     Architecture:
-    - 1 Chromium browser process
-    - 6 isolated browser contexts (3 personas × 2 sites)
+    - 1 Chromium browser process per agent (isolated)
+    - Each persona × site combination gets its own browser
     - 1 WebSocket connection manager for streaming
     """
 
@@ -101,40 +101,40 @@ class TestOrchestrator:
         personas: List[Persona]
     ):
         """
-        Execute test run with parallel agents using shared browser.
+        Execute test run with parallel agents, each with its own browser.
 
         Args:
             test_id: Test identifier
             test_config: Test configuration
             personas: List of personas to run
         """
-        browser = None
+        browsers: List[Browser] = []
         try:
-            self.logger.info(f"Test {test_id}: Creating shared browser")
+            self.logger.info(f"Test {test_id}: Creating browsers for agents")
 
-            # Create shared browser instance
             settings = get_settings()
-            browser = Browser(keep_alive=True, headless=settings.HEADLESS)
-            await browser.start()
 
             # Get network profile
             network_profile = NetworkProfile(test_config.network_profile)
 
-            # Create tasks for parallel execution (6 agents sharing 1 browser)
+            # Create tasks for parallel execution
+            # Each agent gets its own Browser instance to avoid tab focus conflicts
             tasks = []
             for persona in personas:
                 # Create 2 tasks per persona (Deriv + Competitor)
                 for site_url in [test_config.deriv_url, test_config.competitor_url]:
+                    agent_browser = Browser(headless=settings.HEADLESS)
+                    browsers.append(agent_browser)
                     task = self._run_agent(
                         test_id=test_id,
                         persona=persona,
                         site_url=str(site_url),  # Convert HttpUrl to str
                         network_profile=network_profile,
-                        browser_session=browser
+                        browser_session=agent_browser
                     )
                     tasks.append(task)
 
-            # Run all 6 agents in parallel
+            # Run all agents in parallel (each with its own browser)
             self.logger.info(f"Test {test_id}: Starting {len(tasks)} parallel agents")
             agent_results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -164,13 +164,14 @@ class TestOrchestrator:
                     self.active_tests[test_id]["status"] = TestStatus.FAILED
                     self.active_tests[test_id]["error"] = str(e)
         finally:
-            # Clean up browser
-            if browser:
+            # Clean up all agent browsers
+            for i, b in enumerate(browsers):
                 try:
-                    self.logger.info(f"Test {test_id}: Closing browser")
-                    await browser.kill()
+                    await b.kill()
                 except Exception as e:
-                    self.logger.error(f"Test {test_id}: Browser cleanup error: {e}", exc_info=True)
+                    self.logger.error(f"Test {test_id}: Browser {i} cleanup error: {e}", exc_info=True)
+            if browsers:
+                self.logger.info(f"Test {test_id}: Closed {len(browsers)} browsers")
 
     async def _run_agent(
         self,
@@ -181,14 +182,14 @@ class TestOrchestrator:
         browser_session: Browser
     ) -> Dict[str, Any]:
         """
-        Run a single persona agent on a specific site using shared browser.
+        Run a single persona agent on a specific site with its own browser.
 
         Args:
             test_id: Test identifier
             persona: Persona configuration
             site_url: Target site URL
             network_profile: Network throttling profile
-            browser_session: Shared Browser instance
+            browser_session: Dedicated Browser instance for this agent
 
         Returns:
             Agent execution result

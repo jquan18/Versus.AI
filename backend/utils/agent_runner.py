@@ -58,6 +58,7 @@ class PersonaAgent:
         self.step_count = 0
         self.issues_detected = []
         self.should_quit = False
+        self._throttling_applied = False
 
         # Build persona-specific system prompt
         prompt_builder = PersonaPromptBuilder()
@@ -96,6 +97,11 @@ Think out loud about your experience and report any issues you encounter.
         Captures state, takes screenshot, extracts thought, and streams update.
         """
         self.step_count += 1
+
+        # Apply network throttling on first step (browser is now started)
+        if not self._throttling_applied and self.network_profile and self.browser_session:
+            self._throttling_applied = True
+            await self._apply_network_throttling(agent)
 
         # Get browser state
         try:
@@ -192,18 +198,18 @@ Think out loud about your experience and report any issues you encounter.
         Returns:
             Dict with execution results (completion status, metrics, issues)
         """
-        # Create browser-use Agent with persona prompt and shared browser
+        # Create browser-use Agent with persona prompt and its own browser
         agent = Agent(
             task=self.task,
             llm=self.llm,
             extend_system_message=self.system_prompt,
             use_vision=True,  # Enable vision for screenshot analysis
-            browser_session=self.browser_session  # Use shared browser if provided
+            browser_session=self.browser_session  # Each agent has its own browser
         )
 
-        # Apply network throttling before navigation (if shared browser provided)
-        if self.network_profile and self.browser_session:
-            await self._apply_network_throttling(agent)
+        # Run agent with lifecycle hook
+        # Network throttling is applied inside _on_step_end on first step
+        # (after browser is started and CDP session is available)
 
         # Run agent with lifecycle hook
         try:
