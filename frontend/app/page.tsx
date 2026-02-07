@@ -42,6 +42,12 @@ interface BattleCell {
   meter: number;
 }
 
+interface BattleComparison {
+  persona: Persona;
+  deriv: { thought: string; meter: number };
+  competitor: { thought: string; meter: number };
+}
+
 // ─────────────────────────────────────────────
 // CONSTANTS
 // ─────────────────────────────────────────────
@@ -131,6 +137,24 @@ const BATTLE_GRID: BattleCell[] = [
   { persona: "Alex", icon: "📈", site: "Competitor", thought: "Loaded in 1.2s. Acceptable.", meter: 0.35 },
   { persona: "David", icon: "🔒", site: "Deriv", thought: "Where is the privacy policy link?", meter: 0.75 },
   { persona: "David", icon: "🔒", site: "Competitor", thought: "HTTPS, privacy policy, GDPR badge. Good.", meter: 0.18 },
+];
+
+const BATTLE_COMPARISONS: BattleComparison[] = [
+  {
+    persona: PERSONAS[0], // Margaret
+    deriv: { thought: "The font is only 12px... I can barely read this.", meter: 0.82 },
+    competitor: { thought: "Nice! Large text and clear buttons.", meter: 0.25 },
+  },
+  {
+    persona: PERSONAS[1], // Alex
+    deriv: { thought: "4.9 second load time? I'm already gone.", meter: 0.91 },
+    competitor: { thought: "Loaded in 1.2s. Acceptable.", meter: 0.35 },
+  },
+  {
+    persona: PERSONAS[2], // David
+    deriv: { thought: "Where is the privacy policy link?", meter: 0.75 },
+    competitor: { thought: "HTTPS, privacy policy, GDPR badge. Good.", meter: 0.18 },
+  },
 ];
 
 const EASE_SMOOTH: [number, number, number, number] = [0.25, 0.4, 0.25, 1];
@@ -1059,76 +1083,262 @@ function PersonaShowcaseSection() {
 }
 
 // ─────────────────────────────────────────────
-// SECTION 5: LIVE BATTLE PREVIEW
+// SECTION 5: LIVE BATTLE PREVIEW (REDESIGNED)
 // ─────────────────────────────────────────────
 
-function BattleViewportCard({ cell, index }: { cell: BattleCell; index: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const inView = useInView(ref, { once: true });
-  const typed = useTypewriter(cell.thought, 30, inView);
-  const isCompetitor = cell.site !== "Deriv";
-
+function MockBrowserFrame({ 
+  url, 
+  isFailing, 
+  accentColor 
+}: { 
+  url: string; 
+  isFailing: boolean; 
+  accentColor: string;
+}) {
   return (
-    <motion.div
-      ref={ref}
-      className="scanlines rounded-xl border border-white/[0.06] bg-white/[0.02] overflow-hidden"
-      initial={{ opacity: 0, y: 40 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      transition={{ delay: Math.floor(index / 2) * 0.2, duration: 0.6, ease: EASE_SMOOTH }}
-    >
-      {/* Header */}
-      <div className="px-4 py-2.5 border-b border-white/[0.06] flex items-center justify-between">
-        <span className="text-xs font-medium text-white/50">
-          {cell.icon} {cell.persona} @ {cell.site}
-        </span>
-        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-          isCompetitor ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400"
-        }`}>
-          {isCompetitor ? "Passing" : "Failing"}
-        </span>
+    <div className="rounded-lg border border-white/[0.08] bg-white/[0.02] overflow-hidden">
+      {/* Browser chrome */}
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-white/[0.06] bg-white/[0.02]">
+        <div className="flex gap-1.5">
+          <div className="w-2 h-2 rounded-full bg-red-500/60" />
+          <div className="w-2 h-2 rounded-full bg-yellow-500/60" />
+          <div className="w-2 h-2 rounded-full bg-green-500/60" />
+        </div>
+        <div className="flex-1 mx-2 h-5 rounded bg-white/[0.04] flex items-center px-2">
+          <span className="text-[9px] text-white/30 font-mono truncate">{url}</span>
+        </div>
       </div>
-
-      {/* Mock screenshot */}
-      <div className="h-20 mx-3 mt-3 rounded-lg overflow-hidden relative">
+      
+      {/* Mock screenshot with UI elements */}
+      <div className="h-28 md:h-32 relative overflow-hidden">
+        {/* Background gradient */}
         <div
           className="absolute inset-0"
           style={{
-            background: isCompetitor
-              ? "linear-gradient(135deg, #0a2a1a 0%, #1a1a2e 100%)"
-              : "linear-gradient(135deg, #2a0a0a 0%, #1a1a2e 100%)",
+            background: isFailing
+              ? "linear-gradient(145deg, #1a0a0a 0%, #0d0d1a 50%, #1a0a0a 100%)"
+              : "linear-gradient(145deg, #0a1a0a 0%, #0d0d1a 50%, #0a1a0a 100%)",
           }}
         />
-        <div className="absolute inset-0 opacity-20"
+        
+        {/* Fake UI elements */}
+        <div className="absolute inset-0 p-3 flex flex-col gap-2">
+          {/* Fake header */}
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded bg-white/[0.08]" />
+            <div className="h-2 w-16 rounded bg-white/[0.06]" />
+            <div className="ml-auto flex gap-1">
+              <div className="h-2 w-8 rounded bg-white/[0.05]" />
+              <div className="h-2 w-8 rounded bg-white/[0.05]" />
+            </div>
+          </div>
+          
+          {/* Fake form */}
+          <div className="flex-1 flex flex-col gap-1.5 mt-1">
+            <div className="h-1.5 w-12 rounded bg-white/[0.08]" />
+            <div 
+              className="h-6 rounded border"
+              style={{ 
+                borderColor: isFailing ? "rgba(239, 68, 68, 0.3)" : "rgba(255,255,255,0.1)",
+                background: "rgba(255,255,255,0.02)"
+              }}
+            />
+            <div className="h-1.5 w-10 rounded bg-white/[0.08] mt-1" />
+            <div 
+              className="h-6 rounded border"
+              style={{ 
+                borderColor: isFailing ? "rgba(239, 68, 68, 0.3)" : "rgba(255,255,255,0.1)",
+                background: "rgba(255,255,255,0.02)"
+              }}
+            />
+          </div>
+          
+          {/* Fake button */}
+          <div 
+            className="h-6 rounded flex items-center justify-center"
+            style={{ 
+              background: isFailing 
+                ? "linear-gradient(90deg, rgba(239,68,68,0.3), rgba(249,115,22,0.3))"
+                : `linear-gradient(90deg, ${accentColor}40, ${accentColor}20)`
+            }}
+          >
+            <div className="h-1.5 w-12 rounded bg-white/20" />
+          </div>
+        </div>
+        
+        {/* Scan lines effect */}
+        <div 
+          className="absolute inset-0 pointer-events-none opacity-30"
           style={{
-            backgroundImage: "linear-gradient(0deg, transparent 45%, rgba(255,255,255,0.03) 50%, transparent 55%)",
-            backgroundSize: "100% 8px",
+            backgroundImage: "linear-gradient(0deg, transparent 48%, rgba(255,255,255,0.02) 50%, transparent 52%)",
+            backgroundSize: "100% 4px",
           }}
         />
+        
+        {/* Pulsing glow for failing */}
+        {isFailing && (
+          <motion.div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: "radial-gradient(circle at center, rgba(239,68,68,0.1) 0%, transparent 70%)",
+            }}
+            animate={{ opacity: [0.3, 0.6, 0.3] }}
+            transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+          />
+        )}
       </div>
+    </div>
+  );
+}
 
-      {/* Thought bubble */}
-      <div className="px-3 py-2.5">
-        <div className="flex items-start gap-2 text-xs text-white/50">
-          <span className="shrink-0">💭</span>
-          <span className="min-h-[2rem] leading-relaxed">{typed}<span className="animate-pulse text-white/30">|</span></span>
+function BattleThoughtBubble({ 
+  thought, 
+  isActive,
+  isFailing 
+}: { 
+  thought: string; 
+  isActive: boolean;
+  isFailing: boolean;
+}) {
+  const typed = useTypewriter(thought, 25, isActive);
+  
+  return (
+    <div className="relative mt-3">
+      {/* Speech bubble tail */}
+      <div 
+        className="absolute -top-2 left-6 w-3 h-3 rotate-45 border-l border-t border-white/[0.08]"
+        style={{ background: "rgba(255,255,255,0.03)" }}
+      />
+      
+      <div 
+        className={`relative rounded-xl p-3 md:p-4 border ${
+          isFailing 
+            ? "bg-red-500/[0.03] border-red-500/20" 
+            : "bg-green-500/[0.03] border-green-500/20"
+        }`}
+      >
+        <div className="flex items-start gap-2">
+          <span className="text-lg shrink-0">💭</span>
+          <p className="text-sm md:text-base text-white/70 leading-relaxed min-h-[2.5rem]">
+            {typed}
+            <span className="animate-pulse text-white/40">|</span>
+          </p>
         </div>
       </div>
+    </div>
+  );
+}
 
-      {/* Meter bar */}
-      <div className="px-3 pb-3">
-        <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
-          <motion.div
-            className="h-full rounded-full"
-            style={{
-              background: cell.meter > 0.6
-                ? "linear-gradient(90deg, #ef4444, #f97316)"
-                : "linear-gradient(90deg, #22c55e, #4ade80)",
-            }}
-            initial={{ width: 0 }}
-            animate={inView ? { width: `${cell.meter * 100}%` } : {}}
-            transition={{ delay: 0.5, duration: 1.2, ease: EASE_SMOOTH }}
-          />
+function BattleFrustrationBar({ 
+  meter, 
+  isActive,
+  accentColor 
+}: { 
+  meter: number; 
+  isActive: boolean;
+  accentColor: string;
+}) {
+  const percentage = Math.round(meter * 100);
+  const severity = meter > 0.7 ? "HIGH" : meter > 0.4 ? "MEDIUM" : "LOW";
+  const severityColor = meter > 0.7 ? "text-red-400" : meter > 0.4 ? "text-yellow-400" : "text-green-400";
+  
+  return (
+    <div className="mt-4 space-y-2">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-white/40 font-medium">Frustration</span>
+        <div className="flex items-center gap-2">
+          <span className={`font-bold ${severityColor}`}>{severity}</span>
+          <span className="text-white/50">{percentage}%</span>
+        </div>
+      </div>
+      <div className="h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
+        <motion.div
+          className="h-full rounded-full"
+          style={{
+            background: meter > 0.6
+              ? "linear-gradient(90deg, #ef4444, #f97316)"
+              : `linear-gradient(90deg, #22c55e, ${accentColor})`,
+          }}
+          initial={{ width: 0 }}
+          animate={isActive ? { width: `${percentage}%` } : { width: 0 }}
+          transition={{ delay: 0.3, duration: 1.2, ease: EASE_SMOOTH }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function BattleCard({ 
+  data, 
+  site, 
+  persona, 
+  index 
+}: { 
+  data: { thought: string; meter: number }; 
+  site: "deriv" | "competitor";
+  persona: Persona;
+  index: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const inView = useInView(ref, { once: true, margin: "-50px" });
+  const isFailing = site === "deriv";
+  const url = site === "deriv" ? "https://signup.deriv.com" : "https://competitor.com/signup";
+  
+  return (
+    <motion.div
+      ref={ref}
+      className="group relative rounded-2xl p-4 md:p-5 bg-white/[0.02] border border-white/[0.06] overflow-hidden transition-all duration-300 hover:border-white/15"
+      initial={{ opacity: 0, y: 30 }}
+      animate={inView ? { opacity: 1, y: 0 } : {}}
+      transition={{ delay: index * 0.1 + (site === "competitor" ? 0.15 : 0), duration: 0.6, ease: EASE_SMOOTH }}
+      whileHover={{ y: -4, scale: 1.01 }}
+    >
+      {/* Status badge */}
+      <div className="absolute top-3 right-3">
+        <span className={`text-[10px] px-2.5 py-1 rounded-full font-bold ${
+          isFailing 
+            ? "bg-red-500/15 text-red-400 border border-red-500/20" 
+            : "bg-green-500/15 text-green-400 border border-green-500/20"
+        }`}>
+          {isFailing ? "✗ FAILING" : "✓ PASSING"}
+        </span>
+      </div>
+      
+      {/* Glow effect on hover */}
+      <div
+        className="absolute -top-20 -right-20 w-40 h-40 rounded-full blur-3xl opacity-0 group-hover:opacity-20 transition-opacity duration-500"
+        style={{ background: isFailing ? "#ef4444" : persona.accentHex }}
+      />
+      
+      <MockBrowserFrame url={url} isFailing={isFailing} accentColor={persona.accentHex} />
+      <BattleThoughtBubble thought={data.thought} isActive={inView} isFailing={isFailing} />
+      <BattleFrustrationBar meter={data.meter} isActive={inView} accentColor={persona.accentHex} />
+    </motion.div>
+  );
+}
+
+function PersonaRowHeader({ persona, index }: { persona: Persona; index: number }) {
+  return (
+    <motion.div
+      className="relative mb-5 md:mb-6"
+      initial={{ opacity: 0, x: -30 }}
+      whileInView={{ opacity: 1, x: 0 }}
+      viewport={{ once: true }}
+      transition={{ delay: index * 0.15, duration: 0.6, ease: EASE_SMOOTH }}
+    >
+      {/* Accent line */}
+      <div 
+        className="absolute left-0 top-0 bottom-0 w-1 rounded-full"
+        style={{ background: persona.accentHex }}
+      />
+      
+      <div className="pl-4 md:pl-5 flex items-center gap-3">
+        <span className="text-2xl md:text-3xl">{persona.icon}</span>
+        <div>
+          <h3 className="text-lg md:text-xl font-bold text-white">{persona.name}</h3>
+          <p className="text-xs md:text-sm font-medium" style={{ color: persona.accentHex }}>
+            {persona.archetype}
+          </p>
         </div>
       </div>
     </motion.div>
@@ -1139,8 +1349,9 @@ function LiveBattleSection() {
   return (
     <section className="py-32 md:py-44 px-6">
       <div className="max-w-6xl mx-auto">
+        {/* Section header */}
         <motion.div
-          className="text-center mb-16 md:mb-20"
+          className="text-center mb-12 md:mb-16"
           initial={{ opacity: 0, y: 40 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
@@ -1157,11 +1368,60 @@ function LiveBattleSection() {
           </p>
         </motion.div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-2 gap-4 md:gap-5">
-          {BATTLE_GRID.map((cell, i) => (
-            <BattleViewportCard key={`${cell.persona}-${cell.site}`} cell={cell} index={i} />
-          ))}
-        </div>
+        {/* Battle container */}
+        <motion.div
+          className="rounded-2xl border border-white/[0.06] bg-white/[0.01] overflow-hidden"
+          initial={{ opacity: 0, y: 30 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.8, ease: EASE_SMOOTH }}
+        >
+          {/* Column headers */}
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center px-4 md:px-8 py-4 md:py-5 border-b border-white/[0.06] bg-white/[0.02]">
+            <div className="text-center">
+              <h3 className="text-lg md:text-xl font-bold text-red-400">DERIV</h3>
+              <p className="text-[10px] md:text-xs text-white/30 mt-0.5">Target Product</p>
+            </div>
+            
+            {/* VS Badge */}
+            <div className="mx-4 md:mx-8 flex flex-col items-center">
+              <div className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-gradient-to-br from-cyan/20 to-magenta/20 border border-white/10 flex items-center justify-center">
+                <span className="text-lg md:text-xl">⚔️</span>
+              </div>
+              <span className="text-[10px] font-bold text-white/40 mt-1 tracking-wider">VS</span>
+            </div>
+            
+            <div className="text-center">
+              <h3 className="text-lg md:text-xl font-bold text-green-400">COMPETITOR</h3>
+              <p className="text-[10px] md:text-xs text-white/30 mt-0.5">Benchmark</p>
+            </div>
+          </div>
+
+          {/* Persona rows */}
+          <div className="divide-y divide-white/[0.04]">
+            {BATTLE_COMPARISONS.map((comparison, i) => (
+              <div key={comparison.persona.name} className="p-4 md:p-8">
+                <PersonaRowHeader persona={comparison.persona} index={i} />
+                
+                {/* Comparison grid */}
+                <div className="grid md:grid-cols-2 gap-4 md:gap-6">
+                  <BattleCard 
+                    data={comparison.deriv} 
+                    site="deriv" 
+                    persona={comparison.persona}
+                    index={i}
+                  />
+                  <BattleCard 
+                    data={comparison.competitor} 
+                    site="competitor" 
+                    persona={comparison.persona}
+                    index={i}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </motion.div>
       </div>
     </section>
   );
