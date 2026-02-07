@@ -58,6 +58,7 @@ class PersonaAgent:
         self.step_count = 0
         self.issues_detected = []
         self.should_quit = False
+        self._throttling_applied = False
 
         # Build persona-specific system prompt
         prompt_builder = PersonaPromptBuilder()
@@ -97,6 +98,11 @@ Think out loud about your experience and report any issues you encounter.
         """
         self.step_count += 1
 
+        # Apply network throttling on first step (browser is now started)
+        if not self._throttling_applied and self.network_profile and self.browser_session:
+            self._throttling_applied = True
+            await self._apply_network_throttling(agent)
+
         # Get browser state
         try:
             state = await agent.browser_session.get_browser_state_summary()
@@ -121,11 +127,15 @@ Think out loud about your experience and report any issues you encounter.
         try:
             screenshots = agent.history.screenshots()
             if screenshots:
-                screenshot_b64 = screenshots[-1]
+                raw_b64 = screenshots[-1]
+                if raw_b64:
+                    # Add data URL prefix so frontend <img> can render it
+                    screenshot_b64 = f"data:image/png;base64,{raw_b64}"
         except Exception as e:
             self.logger.error(f"Screenshot error: {e}", exc_info=True)
 
         # Update metric value based on triggers
+        thought = thought if thought else ""
         issue_detected = self._check_triggers(thought, current_url)
         if issue_detected:
             self.current_metric_value = min(10, self.current_metric_value + 1)
@@ -144,7 +154,7 @@ Think out loud about your experience and report any issues you encounter.
                 timestamp=datetime.utcnow().isoformat() + "Z",
                 current_url=current_url,
                 screenshot=screenshot_b64 or "",
-                thought=thought,
+                thought=thought or "",
                 metric_value=self.current_metric_value,
                 metric_name=self.persona.metric_name,
                 issue_detected=issue_detected,
@@ -152,7 +162,7 @@ Think out loud about your experience and report any issues you encounter.
             )
             await self.websocket_callback(update.model_dump())
 
-    def _check_triggers(self, thought: str, current_url: str) -> Optional[str]:
+    def _check_triggers(self, thought, current_url):
         """
         Check if any persona triggers are present in current state.
 
@@ -163,6 +173,9 @@ Think out loud about your experience and report any issues you encounter.
         Returns:
             Issue description if trigger detected, None otherwise
         """
+        # Guard against None thought (LLM error / no response)
+        if not thought:
+            return None
         thought_lower = thought.lower()
 
         for trigger in self.persona.triggers:
@@ -185,18 +198,18 @@ Think out loud about your experience and report any issues you encounter.
         Returns:
             Dict with execution results (completion status, metrics, issues)
         """
-        # Create browser-use Agent with persona prompt and shared browser
+        # Create browser-use Agent with persona prompt and its own browser
         agent = Agent(
             task=self.task,
             llm=self.llm,
             extend_system_message=self.system_prompt,
             use_vision=True,  # Enable vision for screenshot analysis
-            browser_session=self.browser_session  # Use shared browser if provided
+            browser_session=self.browser_session  # Each agent has its own browser
         )
 
-        # Apply network throttling before navigation (if shared browser provided)
-        if self.network_profile and self.browser_session:
-            await self._apply_network_throttling(agent)
+        # Run agent with lifecycle hook
+        # Network throttling is applied inside _on_step_end on first step
+        # (after browser is started and CDP session is available)
 
         # Run agent with lifecycle hook
         try:

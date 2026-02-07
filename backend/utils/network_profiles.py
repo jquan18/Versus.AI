@@ -91,14 +91,17 @@ async def apply_network_throttling_cdp(
         cdp_session = await browser_session.get_or_create_cdp_session()
 
         # Apply network conditions via CDP
-        await cdp_session.send(
+        # In browser-use 0.11.x, CDPSession is a Pydantic model with:
+        #   cdp_client (CDPClient with send_raw) and session_id
+        await cdp_session.cdp_client.send_raw(
             "Network.emulateNetworkConditions",
             {
                 "offline": False,
                 "downloadThroughput": int(config["download_throughput"]),
                 "uploadThroughput": int(config["upload_throughput"]),
                 "latency": int(config["latency"])
-            }
+            },
+            session_id=cdp_session.session_id
         )
 
         logger.info(

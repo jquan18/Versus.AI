@@ -1,10 +1,9 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { apiClient } from '@/lib/api';
-import type { Persona, AgentUpdate, TestConfig } from '@/lib/types';
-
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000/ws';
+import { apiClient } from '@/app/lib/api';
+import { WS_URL } from '@/app/lib/constants';
+import type { Persona, AgentUpdate, TestConfig } from '@/app/lib/types';
 
 export default function Dashboard() {
   const [personas, setPersonas] = useState<Persona[]>([]);
@@ -33,10 +32,13 @@ export default function Dashboard() {
 
     ws.onmessage = (event) => {
       try {
-        const update: AgentUpdate = JSON.parse(event.data);
-        if (update.type === 'agent_update') {
+        const message = JSON.parse(event.data);
+        if (message.type === 'agent_update') {
+          const update = message as AgentUpdate;
           const key = `${update.persona}-${update.site}`;
           setAgentUpdates(prev => ({ ...prev, [key]: update }));
+        } else if (message.type === 'test_complete') {
+          setTestRunning(false);
         }
       } catch (e) {
         console.error('Failed to parse WebSocket message:', e);
@@ -195,9 +197,7 @@ export default function Dashboard() {
         {/* Agent Views */}
         {testRunning && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {enabledPersonas.map(persona => (
-              <>
-                {/* Deriv */}
+            {enabledPersonas.flatMap(persona => [
                 <div key={`${persona.id}-deriv`} className="bg-slate-800 rounded-lg p-4">
                   <h3 className="text-xl font-semibold mb-2">
                     {persona.icon} {persona.name} - Deriv
@@ -207,9 +207,8 @@ export default function Dashboard() {
                   ) : (
                     <div className="text-slate-400 text-center py-8">Waiting for updates...</div>
                   )}
-                </div>
+                </div>,
 
-                {/* Competitor */}
                 <div key={`${persona.id}-competitor`} className="bg-slate-800 rounded-lg p-4">
                   <h3 className="text-xl font-semibold mb-2">
                     {persona.icon} {persona.name} - Competitor
@@ -220,8 +219,7 @@ export default function Dashboard() {
                     <div className="text-slate-400 text-center py-8">Waiting for updates...</div>
                   )}
                 </div>
-              </>
-            ))}
+            ])}
           </div>
         )}
 
