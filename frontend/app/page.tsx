@@ -594,6 +594,19 @@ function HeroSection() {
           exactly why users quit.
         </motion.p>
 
+        <motion.div
+          className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs md:text-sm text-white/40"
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 1.6, duration: 0.7, ease: EASE_SMOOTH }}
+        >
+          <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">Built for product teams shipping signup flows</span>
+          <span className="hidden sm:inline text-white/15">•</span>
+          <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">See where real users quit in minutes</span>
+          <span className="hidden sm:inline text-white/15">•</span>
+          <span className="px-3 py-1 rounded-full border border-white/10 bg-white/[0.03]">Benchmark against your closest competitor</span>
+        </motion.div>
+
         {/* CTA */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
