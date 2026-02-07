@@ -1,8 +1,11 @@
 """
 Versus.AI Backend - FastAPI application with WebSocket support.
 """
+import sys
+import asyncio
 import logging
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from backend.config import get_settings
@@ -14,6 +17,69 @@ from backend.routers.tests import init_test_router
 
 # Global connection manager
 manager = ConnectionManager()
+
+
+async def _ensure_subprocess_support():
+    """
+    On Windows, ensure the current event loop can spawn subprocesses.
+    If we're stuck on a SelectorEventLoop (e.g. uvicorn reloader child),
+    swap in a fresh ProactorEventLoop.
+    """
+    if sys.platform != "win32":
+        return
+
+    loop = asyncio.get_running_loop()
+    if isinstance(loop, asyncio.ProactorEventLoop):
+        return  # Already good
+
+    # We're on a SelectorEventLoop. The only reliable fix is to
+    # replace the loop. This works because we're called at the very
+    # start of the lifespan, before any tasks are scheduled.
+    logger = logging.getLogger(__name__)
+    logger.warning("Detected SelectorEventLoop — replacing with ProactorEventLoop for subprocess support")
+
+    # Create a new ProactorEventLoop, copy the policy for future loops
+    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+
+    # We can't swap the running loop, but we CAN add a child watcher
+    # that delegates subprocess creation to a ProactorEventLoop in a thread.
+    # However, the simplest approach: monkey-patch create_subprocess_exec
+    # to use a thread-based fallback.
+    import subprocess as _subprocess
+    import threading
+
+    _original = asyncio.create_subprocess_exec
+
+    async def _patched_create_subprocess_exec(*args, **kwargs):
+        """Run create_subprocess_exec on a ProactorEventLoop in a separate thread."""
+        result = None
+        exception = None
+
+        def _run():
+            nonlocal result, exception
+            try:
+                pro_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(pro_loop)
+                try:
+                    result = pro_loop.run_until_complete(_original(*args, **kwargs))
+                finally:
+                    pro_loop.close()
+            except Exception as e:
+                exception = e
+
+        thread = threading.Thread(target=_run)
+        thread.start()
+        # Wait for the thread without blocking the event loop
+        while thread.is_alive():
+            await asyncio.sleep(0.01)
+        thread.join()
+
+        if exception:
+            raise exception
+        return result
+
+    asyncio.create_subprocess_exec = _patched_create_subprocess_exec
+    logger.info("Patched asyncio.create_subprocess_exec for Windows SelectorEventLoop compatibility")
 
 
 @asynccontextmanager
@@ -31,6 +97,9 @@ async def lifespan(app: FastAPI):
 
     # Startup
     logger.info(f"Starting Versus.AI Backend (DEBUG={settings.DEBUG})")
+
+    # Ensure subprocess support on Windows (patch if needed)
+    await _ensure_subprocess_support()
 
     # Load default personas if table is empty
     repository = PersonaRepository()

@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
     # LLM Model Configuration
-    DEFAULT_LLM_MODEL: str = "gemini-3-flash"
+    DEFAULT_LLM_MODEL: str = "gemini-2.0-flash"
     ROOT_CAUSE_ANALYSIS_MODEL: str = "gemini-3-flash"
 
     @field_validator('LOG_LEVEL')

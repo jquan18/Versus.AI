@@ -222,14 +222,17 @@ class TestOrchestrator:
         valid_results = [r for r in agent_results if isinstance(r, dict)]
 
         # Calculate completion rates
-        deriv_url = test_record["config"].deriv_url
-        competitor_url = test_record["config"].competitor_url
+        test_config = test_record["config"]
+        urls = [str(u) for u in test_config.urls]
 
-        deriv_results = [r for r in valid_results if deriv_url in r["site"]]
-        competitor_results = [r for r in valid_results if competitor_url in r["site"]]
+        # Group results by site URL dynamically instead of using plus500_url/deriv_url
+        results_by_site = {}
+        for url in urls:
+            results_by_site[url] = [r for r in valid_results if url in str(r.get("site", ""))]
 
-        deriv_completion_rate = sum(1 for r in deriv_results if r.get("completed", False)) / len(deriv_results) if deriv_results else 0.0
-        competitor_completion_rate = sum(1 for r in competitor_results if r.get("completed", False)) / len(competitor_results) if competitor_results else 0.0
+        deriv_completion_rate = sum(1 for r in results_by_site.get(test_config.deriv_url, []) if r.get("completed", False)) / len(results_by_site.get(test_config.deriv_url, [])) if results_by_site.get(test_config.deriv_url, []) else 0.0
+        competitor_completion_rate = sum(1 for r in results_by_site.get(test_config.competitor_url, []) if r.get("completed", False)) / len(results_by_site.get(test_config.competitor_url, [])) if results_by_site.get(test_config.competitor_url, []) else 0.0
+        plus500_completion_rate = sum(1 for r in results_by_site.get(test_config.plus500_url, []) if r.get("completed", False)) / len(results_by_site.get(test_config.plus500_url, [])) if results_by_site.get(test_config.plus500_url, []) else 0.0
 
         # Aggregate all issues
         all_issues = []
@@ -250,6 +253,7 @@ class TestOrchestrator:
         test_record["agent_results"] = valid_results
         test_record["deriv_completion_rate"] = deriv_completion_rate
         test_record["competitor_completion_rate"] = competitor_completion_rate
+        test_record["plus500_completion_rate"] = plus500_completion_rate
         test_record["root_causes"] = root_causes
 
         # Broadcast final results
@@ -258,6 +262,7 @@ class TestOrchestrator:
             "test_id": test_id,
             "deriv_completion_rate": deriv_completion_rate,
             "competitor_completion_rate": competitor_completion_rate,
+            "plus500_completion_rate": plus500_completion_rate,
             "root_causes": root_causes
         })
 

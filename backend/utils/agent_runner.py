@@ -126,6 +126,7 @@ Think out loud about your experience and report any issues you encounter.
             self.logger.error(f"Screenshot error: {e}", exc_info=True)
 
         # Update metric value based on triggers
+        thought = thought if thought else ""
         issue_detected = self._check_triggers(thought, current_url)
         if issue_detected:
             self.current_metric_value = min(10, self.current_metric_value + 1)
@@ -144,7 +145,7 @@ Think out loud about your experience and report any issues you encounter.
                 timestamp=datetime.utcnow().isoformat() + "Z",
                 current_url=current_url,
                 screenshot=screenshot_b64 or "",
-                thought=thought,
+                thought=thought or "",
                 metric_value=self.current_metric_value,
                 metric_name=self.persona.metric_name,
                 issue_detected=issue_detected,
@@ -152,7 +153,7 @@ Think out loud about your experience and report any issues you encounter.
             )
             await self.websocket_callback(update.model_dump())
 
-    def _check_triggers(self, thought: str, current_url: str) -> Optional[str]:
+    def _check_triggers(self, thought, current_url):
         """
         Check if any persona triggers are present in current state.
 
@@ -163,6 +164,9 @@ Think out loud about your experience and report any issues you encounter.
         Returns:
             Issue description if trigger detected, None otherwise
         """
+        # Guard against None thought (LLM error / no response)
+        if not thought:
+            return None
         thought_lower = thought.lower()
 
         for trigger in self.persona.triggers:

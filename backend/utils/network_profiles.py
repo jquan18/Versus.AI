@@ -91,7 +91,7 @@ async def apply_network_throttling_cdp(
         cdp_session = await browser_session.get_or_create_cdp_session()
 
         # Apply network conditions via CDP
-        await cdp_session.send(
+        await cdp_session.execute(
             "Network.emulateNetworkConditions",
             {
                 "offline": False,

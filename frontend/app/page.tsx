@@ -16,6 +16,7 @@ import {
   useSpring,
   useInView,
 } from "framer-motion";
+import { useRouter } from "next/navigation";
 
 // ─────────────────────────────────────────────
 // TYPES
@@ -317,9 +318,11 @@ function CursorGlow() {
 function MagneticButton({
   children,
   className = "",
+  onClick,
 }: {
   children: ReactNode;
   className?: string;
+  onClick?: () => void;
 }) {
   const { ref, x, y } = useMagnetic(0.35);
 
@@ -334,6 +337,7 @@ function MagneticButton({
         whileHover={{ scale: 1.06 }}
         whileTap={{ scale: 0.96 }}
         transition={{ type: "spring", stiffness: 400, damping: 20 }}
+        onClick={onClick}
       >
         {children}
       </motion.button>
@@ -507,6 +511,7 @@ function PersonaCard3D({ persona }: { persona: Persona }) {
 // ─────────────────────────────────────────────
 
 function HeroSection() {
+  const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({
     target: containerRef,
@@ -596,7 +601,7 @@ function HeroSection() {
           transition={{ delay: 1.8, duration: 0.6, ease: EASE_SMOOTH }}
           className="mt-12 flex flex-col sm:flex-row items-center justify-center gap-4"
         >
-          <MagneticButton className="px-8 py-4 bg-gradient-to-r from-cyan to-magenta rounded-full text-black font-bold text-base tracking-wide">
+          <MagneticButton className="px-8 py-4 bg-gradient-to-r from-cyan to-magenta rounded-full text-black font-bold text-base tracking-wide" onClick={() => router.push('/dashboard')}>
             Launch the Battle →
           </MagneticButton>
           <motion.a
@@ -1576,6 +1581,7 @@ function MetricsSection() {
 // ─────────────────────────────────────────────
 
 function CTAFooterSection() {
+  const router = useRouter();
   return (
     <section className="relative py-32 md:py-44 px-6 overflow-hidden">
       {/* Aurora background */}
@@ -1603,7 +1609,7 @@ function CTAFooterSection() {
           </p>
 
           <div className="mt-12 flex flex-col sm:flex-row items-center justify-center gap-4">
-            <MagneticButton className="px-10 py-5 bg-gradient-to-r from-cyan to-magenta rounded-full text-black font-bold text-lg tracking-wide">
+            <MagneticButton className="px-10 py-5 bg-gradient-to-r from-cyan to-magenta rounded-full text-black font-bold text-lg tracking-wide" onClick={() => router.push('/dashboard')}>
               Start Testing Now →
             </MagneticButton>
           </div>
