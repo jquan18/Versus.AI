@@ -163,16 +163,20 @@ export default function Dashboard() {
       ai_instruction: aiInstruction.trim(),
     };
 
+    console.log('[startTest] Starting test with config:', config);
     try {
       const result = await apiClient.startTest(config);
+      console.log('[startTest] Got result:', result);
       setTestId(result.test_id);
+      console.log('[startTest] Setting testRunning to true');
       setTestRunning(true);
       setTestCompleted(false);
       setTestResults(null);
       setAgentUpdates({});
       screenshotMapRef.current = {};
+      console.log('[startTest] Test started successfully, ID:', result.test_id);
     } catch (error) {
-      console.error('Failed to start test:', error);
+      console.error('[startTest] Failed to start test:', error);
       alert('Failed to start test');
     }
   };
