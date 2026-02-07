@@ -115,6 +115,13 @@ export default function Dashboard() {
     return () => { ws.close(); };
   }, []);
 
+  // Debug: Track testRunning state changes
+  useEffect(() => {
+    console.log('[DEBUG] testRunning changed to:', testRunning);
+    console.log('[DEBUG] testId:', testId);
+    console.log('[DEBUG] testCompleted:', testCompleted);
+  }, [testRunning, testId, testCompleted]);
+
   const loadPersonas = async () => {
     try {
       const data = await apiClient.getPersonas();
