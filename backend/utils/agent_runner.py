@@ -270,9 +270,16 @@ CRITICAL BROWSER INTERACTION RULES:
                 # Extract base64 data (remove data:image/png;base64, prefix if present)
                 screenshot_data = screenshot_b64.split(',')[1] if ',' in screenshot_b64 else screenshot_b64
 
+                # Get current page for CAPTCHA solving
+                page = None
+                if agent.browser_session and hasattr(agent.browser_session, '_context'):
+                    pages = agent.browser_session._context.pages
+                    if pages:
+                        page = pages[0]
+
                 # Check if CAPTCHA exists and solve it
                 captcha_found, captcha_type = await self.captcha_solver.check_captcha_and_solve(
-                    agent.browser_session._current_page if agent.browser_session else None,
+                    page,
                     screenshot_data
                 )
 
