@@ -678,49 +678,88 @@ function ProblemSection() {
 // SECTION 3: HOW IT WORKS (Sticky Scroll)
 // ─────────────────────────────────────────────
 
-function ConstellationVisual({ progress }: { progress: number }) {
-  const nodes = [
-    { emoji: "👵", x: 50, y: 30 },
-    { emoji: "📈", x: 25, y: 70 },
-    { emoji: "🔒", x: 75, y: 70 },
+function SwarmDeployVisual({ progress }: { progress: number }) {
+  const agents = [
+    { ...PERSONAS[0], delay: 0 },
+    { ...PERSONAS[1], delay: 0.15 },
+    { ...PERSONAS[2], delay: 0.3 },
   ];
 
   return (
-    <div className="relative w-full max-w-md mx-auto aspect-square">
-      <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100">
-        {/* Connecting lines */}
-        <motion.line x1="50" y1="30" x2="25" y2="70" stroke="#00F0FF" strokeWidth="0.3" strokeOpacity={progress} />
-        <motion.line x1="25" y1="70" x2="75" y2="70" stroke="#FF00E5" strokeWidth="0.3" strokeOpacity={progress} />
-        <motion.line x1="75" y1="70" x2="50" y2="30" stroke="#00F0FF" strokeWidth="0.3" strokeOpacity={progress} />
-        {/* Orbit dots */}
-        {[...Array(12)].map((_, i) => {
-          const angle = (i / 12) * Math.PI * 2;
-          const r = 35;
-          const cx = Math.round((50 + Math.cos(angle + progress * 2) * r) * 100) / 100;
-          const cy = Math.round((50 + Math.sin(angle + progress * 2) * r) * 100) / 100;
-          return (
-            <circle key={i} cx={cx} cy={cy} r="0.5" fill="#00F0FF" opacity={Math.round((0.2 + progress * 0.3) * 100) / 100} />
-          );
-        })}
-      </svg>
-      {nodes.map((node, i) => (
-        <motion.div
-          key={i}
-          className="absolute text-3xl md:text-4xl"
-          style={{
-            left: `${node.x}%`,
-            top: `${node.y}%`,
-            transform: "translate(-50%, -50%)",
-          }}
-          animate={{
-            scale: [1, 1.1, 1],
-            opacity: progress > 0.2 ? 1 : 0.3,
-          }}
-          transition={{ duration: 2, repeat: Infinity, delay: i * 0.4 }}
-        >
-          {node.emoji}
-        </motion.div>
-      ))}
+    <div className="w-full max-w-2xl mx-auto">
+      <div className="flex items-center justify-center gap-3 md:gap-5">
+        {agents.map((agent, i) => (
+          <motion.div
+            key={agent.name}
+            className="flex-1 max-w-[200px] rounded-xl p-4 bg-white/[0.04] border border-white/[0.08] relative overflow-hidden"
+            initial={{ opacity: 0, y: 30, scale: 0.9 }}
+            animate={progress > 0.1 ? { opacity: 1, y: 0, scale: 1 } : {}}
+            transition={{ delay: agent.delay, duration: 0.6, ease: EASE_SMOOTH }}
+          >
+            {/* Top accent */}
+            <div
+              className="absolute top-0 left-0 right-0 h-[2px]"
+              style={{
+                background: `linear-gradient(90deg, transparent, ${agent.accentHex}, transparent)`,
+                opacity: progress > 0.3 ? 0.6 : 0,
+                transition: "opacity 0.5s",
+              }}
+            />
+
+            <div className="text-center">
+              <motion.span
+                className="text-2xl md:text-3xl block"
+                animate={progress > 0.2 ? { scale: [1, 1.15, 1] } : {}}
+                transition={{ duration: 1.5, repeat: Infinity, delay: i * 0.3 }}
+              >
+                {agent.icon}
+              </motion.span>
+              <p className="text-sm font-semibold text-white/90 mt-2">{agent.name}</p>
+              <p className="text-[10px] text-white/30 mt-0.5 truncate">{agent.archetype}</p>
+
+              {/* Mini frustration bar */}
+              <div className="mt-3 h-1 rounded-full bg-white/[0.08] overflow-hidden">
+                <motion.div
+                  className="h-full rounded-full"
+                  style={{ background: agent.accentHex }}
+                  initial={{ width: 0 }}
+                  animate={progress > 0.4 ? { width: `${agent.frustration * 10}%` } : {}}
+                  transition={{ delay: agent.delay + 0.5, duration: 1, ease: EASE_SMOOTH }}
+                />
+              </div>
+            </div>
+          </motion.div>
+        ))}
+      </div>
+
+      {/* Connection lines between cards */}
+      <div className="flex items-center justify-center mt-4 gap-0">
+        {[0, 1].map((i) => (
+          <motion.div
+            key={i}
+            className="flex-1 max-w-[120px] h-[1px]"
+            style={{
+              background: "linear-gradient(90deg, transparent, rgba(0,240,255,0.3), transparent)",
+            }}
+            initial={{ scaleX: 0, opacity: 0 }}
+            animate={progress > 0.5 ? { scaleX: 1, opacity: 1 } : {}}
+            transition={{ delay: 0.6 + i * 0.2, duration: 0.8 }}
+          />
+        ))}
+      </div>
+
+      {/* Deploy status */}
+      <motion.div
+        className="text-center mt-4"
+        initial={{ opacity: 0 }}
+        animate={progress > 0.6 ? { opacity: 1 } : {}}
+        transition={{ duration: 0.5 }}
+      >
+        <span className="inline-flex items-center gap-2 text-xs text-cyan/60 font-mono">
+          <span className="w-1.5 h-1.5 rounded-full bg-cyan animate-pulse" />
+          Deploying 3 agents simultaneously...
+        </span>
+      </motion.div>
     </div>
   );
 }
@@ -852,7 +891,7 @@ function HowItWorksSection() {
           <p className="text-white/40 text-center max-w-lg mb-10 text-base">
             Three AI personas with distinct personalities, frustrations, and expectations — deployed simultaneously.
           </p>
-          <ConstellationVisual progress={constellationProgress} />
+          <SwarmDeployVisual progress={constellationProgress} />
         </motion.div>
 
         {/* Step 2: Watch Them Experience Your Product */}
@@ -1212,37 +1251,41 @@ function MetricsSection() {
           </h2>
         </motion.div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-20">
-          {METRICS.map((metric, i) => (
-            <motion.div
-              key={metric.label}
-              className="relative text-center rounded-2xl p-6 md:p-8 bg-white/[0.03] border border-white/[0.06] overflow-hidden group hover:border-white/12 transition-all duration-300"
-              initial={{ opacity: 0, y: 40 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: i * 0.1, duration: 0.7, ease: EASE_SMOOTH }}
-              whileHover={{ y: -4 }}
-            >
-              {/* Subtle glow behind number */}
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="w-20 h-20 rounded-full bg-cyan/[0.06] blur-2xl group-hover:bg-cyan/[0.12] transition-all duration-500" />
-              </div>
-
-              <div className="relative z-10">
+        {/* Metrics strip — clean horizontal layout with dividers */}
+        <motion.div
+          className="rounded-2xl border border-white/[0.06] bg-white/[0.02] overflow-hidden mb-20"
+          initial={{ opacity: 0, y: 30 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.8, ease: EASE_SMOOTH }}
+        >
+          <div className="grid grid-cols-2 lg:grid-cols-4">
+            {METRICS.map((metric, i) => (
+              <motion.div
+                key={metric.label}
+                className={`relative text-center py-10 md:py-14 px-4 ${
+                  i < METRICS.length - 1 ? "border-b lg:border-b-0 lg:border-r border-white/[0.06]" : ""
+                } ${i === 1 ? "border-r border-white/[0.06] lg:border-r" : ""} ${
+                  i === 0 ? "border-r border-white/[0.06]" : ""
+                } ${i === 2 ? "lg:border-r border-white/[0.06]" : ""}`}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: i * 0.12, duration: 0.6, ease: EASE_SMOOTH }}
+              >
                 <MetricCounter
                   value={metric.value}
                   prefix={metric.prefix}
                   suffix={metric.suffix}
                   displayText={metric.displayText}
                 />
-                <p className="text-white/40 mt-4 text-sm font-medium tracking-wide">{metric.label}</p>
-              </div>
-
-              {/* Bottom accent */}
-              <div className="absolute bottom-0 left-1/4 right-1/4 h-[1px] bg-gradient-to-r from-transparent via-cyan/20 to-transparent" />
-            </motion.div>
-          ))}
-        </div>
+                <p className="text-white/35 mt-3 text-xs md:text-sm font-medium tracking-wide uppercase">
+                  {metric.label}
+                </p>
+              </motion.div>
+            ))}
+          </div>
+        </motion.div>
 
         {/* Quote */}
         <motion.blockquote
