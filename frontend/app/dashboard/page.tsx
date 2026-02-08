@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
 import { WS_URL, NETWORK_PROFILES, DEVICE_PROFILES } from '@/app/lib/constants';
 import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry } from '@/app/lib/types';
@@ -111,7 +111,29 @@ export default function Dashboard() {
   const loadPersonas = async () => {
     try {
       const data = await apiClient.getPersonas();
-      setPersonas(data);
+
+      const resolvePersonaIcon = (p: Persona) => {
+        if (!p) return p;
+        // If already an image path, preserve it
+        if (typeof p.icon === 'string' && (/\.(png|jpe?g|svg|webp)$/i.test(p.icon) || p.icon.startsWith('/icons/'))) {
+          return p.icon.startsWith('/') ? p.icon : `/icons/${p.icon}`;
+        }
+
+        // Map known persona names to provided PNGs (case-insensitive)
+        const nameKey = (p.name || '').toLowerCase();
+        const ICON_MAP: Record<string, string> = {
+          'margaret': '/icons/grandma.png',
+          'alex': '/icons/teenage.png',
+          'david': '/icons/tech.png',
+        };
+        if (ICON_MAP[nameKey]) return ICON_MAP[nameKey];
+
+        // Fallback to original icon (emoji or text)
+        return p.icon;
+      };
+
+      const mapped = data.map((p: Persona) => ({ ...p, icon: resolvePersonaIcon(p) }));
+      setPersonas(mapped);
     } catch (error) {
       console.error('Failed to load personas:', error);
     }
@@ -422,7 +444,7 @@ export default function Dashboard() {
                         }`} />
 
                       <div className="flex items-center gap-3 mb-2">
-                        <span className="text-2xl">{persona.icon}</span>
+                        <PersonaIcon icon={persona.icon} className="w-8 h-8" alt={persona.name} />
                         <div>
                           <div className="font-medium text-sm">{persona.name}</div>
                           <div className="text-[11px] text-white/40">{persona.age}yo · {persona.archetype.replace('_', ' ')}</div>
@@ -771,6 +793,32 @@ function MetricPill({ value }: { value: number }) {
   );
 }
 
+function PersonaIcon({ icon, className = 'w-8 h-8', alt = '' }: { icon: any; className?: string; alt?: string }) {
+  if (React.isValidElement(icon)) {
+    try {
+      return React.cloneElement(icon as React.ReactElement, {
+        className: `${(icon as any).props?.className ?? ''} ${className}`.trim(),
+      });
+    } catch (e) {
+      return icon;
+    }
+  }
+
+  if (typeof icon === 'string') {
+    const isImage = /\.(png|jpe?g|svg|webp)$/i.test(icon) || icon.startsWith('/icons/');
+    if (isImage) {
+      const src = icon.startsWith('/') ? icon : `/icons/${icon}`;
+      return <img src={src} alt={alt || 'persona'} className={`${className} rounded-full object-cover`} />;
+    }
+
+    // Treat plain strings (emoji / initials) as text icons — ensure visible font size and centering
+    const textClass = `${className} text-2xl flex items-center justify-center`;
+    return <span className={textClass}>{icon}</span>;
+  }
+
+  return <span className={className}>?</span>;
+}
+
 function AgentCard({
   persona,
   siteLabel,
@@ -794,7 +842,7 @@ function AgentCard({
       {/* Card header */}
       <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className="text-lg">{persona.icon}</span>
+          <PersonaIcon icon={persona.icon} className="w-8 h-8" alt={persona.name} />
           <div>
             <span className="text-sm font-medium">{persona.name}</span>
             <span className={`ml-2 text-xs font-medium ${accentColor}`}>{siteLabel}</span>
