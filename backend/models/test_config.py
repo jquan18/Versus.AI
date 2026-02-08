@@ -30,6 +30,7 @@ class TestConfig(BaseModel):
     deriv_url: HttpUrl = Field(..., description="Deriv signup URL to test")
     competitor_url: HttpUrl = Field(..., description="Competitor signup URL to test")
     network_profile: NetworkProfile = Field(NetworkProfile.FOUR_G, description="Network throttling profile")
+    device_profile: str = Field("Mobile", description="Device emulation profile: 'Mobile' or 'Desktop'")
     enabled_persona_ids: List[str] = Field(..., description="List of persona IDs to run")
     ai_instruction: Optional[str] = Field(
         None,
@@ -43,6 +44,7 @@ class TestConfig(BaseModel):
                 "deriv_url": "https://deriv.com/signup",
                 "competitor_url": "https://my.exness.com/accounts/sign-up",
                 "network_profile": "4G",
+                "device_profile": "Mobile",
                 "enabled_persona_ids": ["margaret_67_retiree", "alex_32_trader", "david_45_compliance"],
                 "ai_instruction": "Complete the signup process on the website"
             }

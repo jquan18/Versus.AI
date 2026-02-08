@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
-import { WS_URL, NETWORK_PROFILES } from '@/app/lib/constants';
+import { WS_URL, NETWORK_PROFILES, DEVICE_PROFILES } from '@/app/lib/constants';
 import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry } from '@/app/lib/types';
 
 /** Strip trailing slashes so keys match regardless of Pydantic HttpUrl normalization */
@@ -57,6 +57,7 @@ export default function Dashboard() {
   const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
   const [competitorUrl, setCompetitorUrl] = useState('https://my.exness.com/accounts/sign-up');
   const [networkProfile, setNetworkProfile] = useState<'4G' | '3G' | 'Slow3G' | 'NoThrottle'>('4G');
+  const [deviceProfile, setDeviceProfile] = useState<'Mobile' | 'Desktop'>('Mobile');
 
   // AI Instruction
   const [selectedPreset, setSelectedPreset] = useState(0); // index into presets
@@ -142,6 +143,7 @@ export default function Dashboard() {
       deriv_url: derivUrl,
       competitor_url: competitorUrl,
       network_profile: networkProfile,
+      device_profile: deviceProfile,
       enabled_persona_ids: enabledPersonaIds,
       ai_instruction: aiInstruction.trim(),
     };
@@ -294,6 +296,27 @@ export default function Dashboard() {
                     onClick={() => setNetworkProfile(profile.value)}
                     disabled={testRunning}
                     className={`px-4 py-2 rounded-xl text-sm font-medium transition-all border ${networkProfile === profile.value
+                        ? 'bg-cyan-400/10 border-cyan-400/40 text-cyan-300 shadow-[0_0_12px_rgba(0,240,255,0.1)]'
+                        : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
+                      } disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    <span className="block">{profile.label}</span>
+                    <span className="block text-[10px] mt-0.5 opacity-60">{profile.description}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Device View */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-white/60 uppercase tracking-wider">Device View</label>
+              <div className="flex flex-wrap gap-2">
+                {DEVICE_PROFILES.map((profile) => (
+                  <button
+                    key={profile.value}
+                    onClick={() => setDeviceProfile(profile.value)}
+                    disabled={testRunning}
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-all border ${deviceProfile === profile.value
                         ? 'bg-cyan-400/10 border-cyan-400/40 text-cyan-300 shadow-[0_0_12px_rgba(0,240,255,0.1)]'
                         : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
                       } disabled:opacity-40 disabled:cursor-not-allowed`}

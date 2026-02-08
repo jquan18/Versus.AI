@@ -17,6 +17,7 @@ import io
 import logging
 import os
 import random
+import re
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -49,7 +50,8 @@ class PersonaAgent:
         network_profile: Optional[NetworkProfile] = None,
         ai_instruction: Optional[str] = None,
         enable_recording: bool = True,
-        test_id: Optional[str] = None
+        test_id: Optional[str] = None,
+        viewport: Optional[Dict[str, Any]] = None,
     ):
         """
         Initialize PersonaAgent.
@@ -74,6 +76,7 @@ class PersonaAgent:
         self.ai_instruction = ai_instruction
         self.enable_recording = enable_recording
         self.test_id = test_id or datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        self.viewport = viewport or {"width": 393, "height": 852}
 
         # Tracking state
         self.current_metric_value = 0  # Starts at 0, increases with frustration
@@ -125,6 +128,11 @@ Your triggers (things that frustrate you):
 
 Start by navigating to {self.site_url} and attempt to {goal_text.lower()}.
 Think out loud about your experience and report any issues you encounter.
+
+IMPORTANT: At EVERY step, you MUST rate your current {self.persona.metric_name} level by including
+[{self.persona.metric_name}: X/10] in your thinking, where X is an integer from 0 to 10.
+0 means no {self.persona.metric_name} at all, 10 means maximum {self.persona.metric_name}.
+This rating must appear in every single response without exception.
 
 CRITICAL BROWSER INTERACTION RULES:
 1. NEVER use the 'dropdown_options' action. Most modern websites use custom dropdown components
@@ -255,22 +263,30 @@ CRITICAL BROWSER INTERACTION RULES:
             except Exception as e:
                 self.logger.error(f"Step {self.step_count}: Screenshot fallback error: {e}")
 
-        # Update metric value based on triggers
+        # Update metric value from agent's self-reported rating + trigger detection
         thought = thought if thought else ""
-        trigger_result = self._check_triggers(thought, current_url)
         issue_detected = None
 
+        # 1) Parse the agent's self-reported metric (e.g. [impatience: 5/10])
+        parsed_metric = self._parse_metric_from_thought(thought)
+        if parsed_metric is not None:
+            self.current_metric_value = parsed_metric
+            self.logger.info(f"Step {self.step_count}: Parsed {self.persona.metric_name} = {parsed_metric}/10 from thought")
+
+        # 2) Check keyword triggers — acts as a floor/boost on top of parsed metric
+        trigger_result = self._check_triggers(thought, current_url)
         if trigger_result:
             issue_detected, is_terminal = trigger_result if isinstance(trigger_result, tuple) else (trigger_result, False)
 
             if is_terminal:
                 # Terminal expressions (giving up, quit) = agent reached breaking point
-                # Set metric to at least 8/10 to reflect severity
                 self.current_metric_value = max(self.current_metric_value, 8)
                 self.logger.info(f"Terminal expression detected: metric set to {self.current_metric_value}/10")
             else:
-                # Regular trigger = increment by 1
-                self.current_metric_value = min(10, self.current_metric_value + 1)
+                # Regular trigger = ensure metric is at least +1 above current
+                trigger_value = min(10, self.current_metric_value + 1)
+                if trigger_value > self.current_metric_value:
+                    self.current_metric_value = trigger_value
 
             self.issues_detected.append(issue_detected)
 
@@ -365,6 +381,35 @@ CRITICAL BROWSER INTERACTION RULES:
         except Exception as e:
             self.logger.warning(f"Screenshot resize failed: {e}")
             return screenshot_b64
+
+    def _parse_metric_from_thought(self, thought: str) -> Optional[int]:
+        """
+        Parse the agent's self-reported metric rating from its thought text.
+
+        Looks for patterns like [impatience: 5/10], [frustration: 7/10],
+        frustration: 3/10, etc.
+
+        Returns:
+            Parsed integer (clamped 0-10) or None if not found.
+        """
+        if not thought:
+            return None
+
+        metric_name = self.persona.metric_name.lower()
+
+        # Match patterns: [metric_name: X/10], [metric_name: X], metric_name: X/10
+        patterns = [
+            rf'\[?\s*{re.escape(metric_name)}\s*:\s*(\d+)\s*/\s*10\s*\]?',
+            rf'\[?\s*{re.escape(metric_name)}\s*:\s*(\d+)\s*\]',
+        ]
+
+        for pattern in patterns:
+            match = re.search(pattern, thought.lower())
+            if match:
+                value = int(match.group(1))
+                return max(0, min(10, value))
+
+        return None
 
     def _check_triggers(self, thought, current_url):
         """
@@ -613,10 +658,12 @@ CRITICAL BROWSER INTERACTION RULES:
             if not cdp_session:
                 return
 
-            # Generate 3-6 random waypoints within the mobile viewport (393x852)
+            # Generate 3-6 random waypoints within the viewport
+            vw = self.viewport.get("width", 393)
+            vh = self.viewport.get("height", 852)
             num_points = random.randint(3, 6)
             points = [
-                (random.randint(20, 370), random.randint(50, 800))
+                (random.randint(20, vw - 23), random.randint(50, vh - 52))
                 for _ in range(num_points)
             ]
 
