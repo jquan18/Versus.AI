@@ -50,7 +50,8 @@ class PersonaAgent:
         network_profile: Optional[NetworkProfile] = None,
         ai_instruction: Optional[str] = None,
         enable_recording: bool = True,
-        test_id: Optional[str] = None
+        test_id: Optional[str] = None,
+        viewport: Optional[Dict[str, Any]] = None,
     ):
         """
         Initialize PersonaAgent.
@@ -75,6 +76,7 @@ class PersonaAgent:
         self.ai_instruction = ai_instruction
         self.enable_recording = enable_recording
         self.test_id = test_id or datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        self.viewport = viewport or {"width": 393, "height": 852}
 
         # Tracking state
         self.current_metric_value = 0  # Starts at 0, increases with frustration
@@ -656,10 +658,12 @@ CRITICAL BROWSER INTERACTION RULES:
             if not cdp_session:
                 return
 
-            # Generate 3-6 random waypoints within the mobile viewport (393x852)
+            # Generate 3-6 random waypoints within the viewport
+            vw = self.viewport.get("width", 393)
+            vh = self.viewport.get("height", 852)
             num_points = random.randint(3, 6)
             points = [
-                (random.randint(20, 370), random.randint(50, 800))
+                (random.randint(20, vw - 23), random.randint(50, vh - 52))
                 for _ in range(num_points)
             ]
 

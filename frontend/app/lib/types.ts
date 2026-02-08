@@ -40,6 +40,7 @@ export interface Persona {
 // ============================================
 
 export type NetworkProfile = '4G' | '3G' | 'Slow3G' | 'NoThrottle';
+export type DeviceProfile = 'Mobile' | 'Desktop';
 export type TestStatus = 'pending' | 'running' | 'completed' | 'failed' | 'stopped';
 export type Site = 'deriv' | 'competitor';
 
@@ -47,6 +48,7 @@ export interface TestConfig {
   deriv_url: string;
   competitor_url: string;
   network_profile: NetworkProfile;
+  device_profile?: DeviceProfile;
   enabled_persona_ids: string[];
   ai_instruction?: string;
 }
