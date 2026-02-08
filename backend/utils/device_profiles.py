@@ -1,5 +1,5 @@
 """
-Device emulation profiles for mobile browser testing.
+Device emulation profiles for browser testing.
 
 Follows the same pattern as network_profiles.py — a profiles dict + getter function.
 """
@@ -7,7 +7,7 @@ from typing import Dict, Any
 
 
 DEVICE_PROFILES: Dict[str, Dict[str, Any]] = {
-    "iPhone14Pro": {
+    "Mobile": {
         "viewport": {"width": 393, "height": 852},
         "device_scale_factor": 3.0,
         "user_agent": (
@@ -16,9 +16,18 @@ DEVICE_PROFILES: Dict[str, Dict[str, Any]] = {
             "Version/17.0 Mobile/15E148 Safari/604.1"
         ),
     },
+    "Desktop": {
+        "viewport": {"width": 1920, "height": 1080},
+        "device_scale_factor": 1.0,
+        "user_agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Safari/537.36"
+        ),
+    },
 }
 
-DEFAULT_DEVICE_PROFILE = "iPhone14Pro"
+DEFAULT_DEVICE_PROFILE = "Mobile"
 
 
 def get_device_profile(name: str = DEFAULT_DEVICE_PROFILE) -> Dict[str, Any]:

@@ -23,6 +23,21 @@ export const NETWORK_PROFILES: NetworkProfileOption[] = [
 ] as const;
 
 // ============================================
+// Device Profiles
+// ============================================
+
+export interface DeviceProfileOption {
+  value: 'Mobile' | 'Desktop';
+  label: string;
+  description: string;
+}
+
+export const DEVICE_PROFILES: DeviceProfileOption[] = [
+  { value: 'Mobile', label: 'Mobile', description: 'iPhone 14 Pro (393×852)' },
+  { value: 'Desktop', label: 'Desktop / PC', description: '1920×1080, Chrome' },
+] as const;
+
+// ============================================
 // Archetype Styling
 // ============================================
 

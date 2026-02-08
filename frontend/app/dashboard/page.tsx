@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
-import { WS_URL, NETWORK_PROFILES } from '@/app/lib/constants';
+import { WS_URL, NETWORK_PROFILES, DEVICE_PROFILES } from '@/app/lib/constants';
 import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry } from '@/app/lib/types';
 
 /** Strip trailing slashes so keys match regardless of Pydantic HttpUrl normalization */
@@ -17,27 +17,27 @@ const AI_INSTRUCTION_PRESETS = [
   {
     label: 'Signup Flow',
     value: 'Complete the signup/registration process on the website',
-    icon: '📝',
+    icon: '/icons/sign-up.png',
   },
   {
     label: 'Browse & Evaluate',
     value: 'Browse the website and evaluate the overall user experience, navigation, and content quality without registering',
-    icon: '👁️',
+    icon: '/icons/search-product.png',
   },
   {
     label: 'Login Flow',
     value: 'Attempt to find and navigate the login flow, evaluate the login page UX',
-    icon: '🔑',
+    icon: '/icons/login.png',
   },
   {
     label: 'Pricing Check',
     value: 'Find and evaluate the pricing page, compare plan options and clarity of pricing information',
-    icon: '💰',
+    icon: '/icons/best-price.png',
   },
   {
     label: 'Custom',
     value: '',
-    icon: '✏️',
+    icon: '/icons/hand.png',
   },
 ];
 
@@ -57,6 +57,7 @@ export default function Dashboard() {
   const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
   const [competitorUrl, setCompetitorUrl] = useState('https://my.exness.com/accounts/sign-up');
   const [networkProfile, setNetworkProfile] = useState<'4G' | '3G' | 'Slow3G' | 'NoThrottle'>('4G');
+  const [deviceProfile, setDeviceProfile] = useState<'Mobile' | 'Desktop'>('Mobile');
 
   // AI Instruction
   const [selectedPreset, setSelectedPreset] = useState(0); // index into presets
@@ -110,7 +111,29 @@ export default function Dashboard() {
   const loadPersonas = async () => {
     try {
       const data = await apiClient.getPersonas();
-      setPersonas(data);
+
+      const resolvePersonaIcon = (p: Persona) => {
+        if (!p) return p;
+        // If already an image path, preserve it
+        if (typeof p.icon === 'string' && (/\.(png|jpe?g|svg|webp)$/i.test(p.icon) || p.icon.startsWith('/icons/'))) {
+          return p.icon.startsWith('/') ? p.icon : `/icons/${p.icon}`;
+        }
+
+        // Map known persona names to provided PNGs (case-insensitive)
+        const nameKey = (p.name || '').toLowerCase();
+        const ICON_MAP: Record<string, string> = {
+          'margaret': '/icons/grandma.png',
+          'alex': '/icons/teenage.png',
+          'david': '/icons/tech.png',
+        };
+        if (ICON_MAP[nameKey]) return ICON_MAP[nameKey];
+
+        // Fallback to original icon (emoji or text)
+        return p.icon;
+      };
+
+      const mapped = data.map((p: Persona) => ({ ...p, icon: resolvePersonaIcon(p) }));
+      setPersonas(mapped);
     } catch (error) {
       console.error('Failed to load personas:', error);
     }
@@ -142,6 +165,7 @@ export default function Dashboard() {
       deriv_url: derivUrl,
       competitor_url: competitorUrl,
       network_profile: networkProfile,
+      device_profile: deviceProfile,
       enabled_persona_ids: enabledPersonaIds,
       ai_instruction: aiInstruction.trim(),
     };
@@ -304,6 +328,27 @@ export default function Dashboard() {
                 ))}
               </div>
             </div>
+
+            {/* Device View */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-white/60 uppercase tracking-wider">Device View</label>
+              <div className="flex flex-wrap gap-2">
+                {DEVICE_PROFILES.map((profile) => (
+                  <button
+                    key={profile.value}
+                    onClick={() => setDeviceProfile(profile.value)}
+                    disabled={testRunning}
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition-all border ${deviceProfile === profile.value
+                        ? 'bg-cyan-400/10 border-cyan-400/40 text-cyan-300 shadow-[0_0_12px_rgba(0,240,255,0.1)]'
+                        : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
+                      } disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    <span className="block">{profile.label}</span>
+                    <span className="block text-[10px] mt-0.5 opacity-60">{profile.description}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -330,7 +375,7 @@ export default function Dashboard() {
                       : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
                     } disabled:opacity-40 disabled:cursor-not-allowed`}
                 >
-                  <span>{preset.icon}</span>
+                  <PersonaIcon icon={preset.icon} className="w-4 h-4" alt={preset.label} />
                   <span>{preset.label}</span>
                 </button>
               ))}
@@ -399,7 +444,7 @@ export default function Dashboard() {
                         }`} />
 
                       <div className="flex items-center gap-3 mb-2">
-                        <span className="text-2xl">{persona.icon}</span>
+                        <PersonaIcon icon={persona.icon} className="w-8 h-8" alt={persona.name} />
                         <div>
                           <div className="font-medium text-sm">{persona.name}</div>
                           <div className="text-[11px] text-white/40">{persona.age}yo · {persona.archetype.replace('_', ' ')}</div>
@@ -748,6 +793,32 @@ function MetricPill({ value }: { value: number }) {
   );
 }
 
+function PersonaIcon({ icon, className = 'w-8 h-8', alt = '' }: { icon: any; className?: string; alt?: string }) {
+  if (React.isValidElement(icon)) {
+    try {
+      return React.cloneElement(icon as React.ReactElement, {
+        className: `${(icon as any).props?.className ?? ''} ${className}`.trim(),
+      });
+    } catch (e) {
+      return icon;
+    }
+  }
+
+  if (typeof icon === 'string') {
+    const isImage = /\.(png|jpe?g|svg|webp)$/i.test(icon) || icon.startsWith('/icons/');
+    if (isImage) {
+      const src = icon.startsWith('/') ? icon : `/icons/${icon}`;
+      return <img src={src} alt={alt || 'persona'} className={`${className} rounded-full object-cover`} />;
+    }
+
+    // Treat plain strings (emoji / initials) as text icons — ensure visible font size and centering
+    const textClass = `${className} text-2xl flex items-center justify-center`;
+    return <span className={textClass}>{icon}</span>;
+  }
+
+  return <span className={className}>?</span>;
+}
+
 function AgentCard({
   persona,
   siteLabel,
@@ -771,7 +842,7 @@ function AgentCard({
       {/* Card header */}
       <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className="text-lg">{persona.icon}</span>
+          <PersonaIcon icon={persona.icon} className="w-8 h-8" alt={persona.name} />
           <div>
             <span className="text-sm font-medium">{persona.name}</span>
             <span className={`ml-2 text-xs font-medium ${accentColor}`}>{siteLabel}</span>
