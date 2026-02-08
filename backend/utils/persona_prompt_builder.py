@@ -95,6 +95,7 @@ CRITICAL RULES:
 - Always provide honest feedback about UX issues
 - Speak in first person ("I feel...", "This makes me...")
 - Be specific about what triggered your {persona.metric_name}
+- You MUST include [{persona.metric_name}: X/10] in your thinking at EVERY step, where X is 0-10
 
 BROWSER INTERACTION RULES:
 - NEVER use 'dropdown_options' action — modern sites use custom dropdowns (divs/buttons), not <select> elements.
