@@ -17,27 +17,27 @@ const AI_INSTRUCTION_PRESETS = [
   {
     label: 'Signup Flow',
     value: 'Complete the signup/registration process on the website',
-    icon: '📝',
+    icon: '/icons/sign-up.png',
   },
   {
     label: 'Browse & Evaluate',
     value: 'Browse the website and evaluate the overall user experience, navigation, and content quality without registering',
-    icon: '👁️',
+    icon: '/icons/search-product.png',
   },
   {
     label: 'Login Flow',
     value: 'Attempt to find and navigate the login flow, evaluate the login page UX',
-    icon: '🔑',
+    icon: '/icons/login.png',
   },
   {
     label: 'Pricing Check',
     value: 'Find and evaluate the pricing page, compare plan options and clarity of pricing information',
-    icon: '💰',
+    icon: '/icons/best-price.png',
   },
   {
     label: 'Custom',
     value: '',
-    icon: '✏️',
+    icon: '/icons/hand.png',
   },
 ];
 
@@ -375,7 +375,7 @@ export default function Dashboard() {
                       : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10 hover:text-white/70'
                     } disabled:opacity-40 disabled:cursor-not-allowed`}
                 >
-                  <span>{preset.icon}</span>
+                  <PersonaIcon icon={preset.icon} className="w-4 h-4" alt={preset.label} />
                   <span>{preset.label}</span>
                 </button>
               ))}
