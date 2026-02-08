@@ -58,6 +58,10 @@ videos/
 !/frontend/public/icons/
 !/frontend/public/icons/**
 
+# Allow project logos stored in frontend/public/logo to be committed
+!/frontend/public/logo/
+!/frontend/public/logo/**
+
 # Logs
 *.log
 logs/
