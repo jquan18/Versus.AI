@@ -171,7 +171,31 @@ export default function Dashboard() {
   const togglePersona = async (id: string, enabled: boolean) => {
     try {
       const updated = await apiClient.togglePersona(id, enabled);
-      setPersonas((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      setPersonas((prev) => prev.map((p) => {
+        if (p.id !== id) return p;
+        
+        // Explicit mapping for known personas
+        const ICON_MAP: Record<string, string> = {
+          margaret: '/icons/grandma.png',
+          alex: '/icons/teenage.png',
+          david: '/icons/tech.png',
+        };
+
+        // Always use name-based mapping first
+        const nameKey = (p.name || '').toLowerCase();
+        const finalIcon = ICON_MAP[nameKey] || 
+          (nameKey.includes('margaret') ? '/icons/grandma.png' :
+           nameKey.includes('alex') ? '/icons/teenage.png' :
+           nameKey.includes('david') ? '/icons/tech.png' :
+           `/icons/${nameKey}.png`);
+
+        return { 
+          ...updated, 
+          enabled, // Explicitly set enabled status
+          icon: finalIcon, 
+          name: p.name // Preserve name
+        };
+      }));
     } catch (error) {
       console.error('Failed to toggle persona:', error);
     }
