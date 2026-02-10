@@ -254,15 +254,14 @@ export default function Dashboard() {
   };
 
   const openLogModal = (agentKey: string) => {
-    // Extract persona name & site label from key
     const update = agentUpdates[agentKey];
     if (!update?.thought_history?.length) return;
 
-    const persona = personas.find((p) => p.id === update.persona) || null;
-    const personaName = persona?.name ?? update.persona;
-    let siteLabel = update.site;
-    if (agentKey.endsWith('_deriv')) siteLabel = 'Deriv';
-    else if (agentKey.endsWith('_competitor')) siteLabel = 'Competitor';
+    // update.persona is the persona name (from WebSocket)
+    const personaName = update.persona;
+    // Determine site label from the key (key = "Name-url")
+    const normalizedDeriv = normalizeUrl(derivUrl);
+    const siteLabel = agentKey.endsWith(normalizedDeriv) ? 'Deriv' : 'Competitor';
 
     const screenshots = screenshotMapRef.current[agentKey] || {};
     const enrichedHistory = update.thought_history.map((entry) => ({
@@ -326,6 +325,8 @@ export default function Dashboard() {
             <AgentGrid
               personas={personas}
               agentUpdates={agentUpdates}
+              derivUrl={derivUrl}
+              competitorUrl={competitorUrl}
               onViewLogs={openLogModal}
             />
 
