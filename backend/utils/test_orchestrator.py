@@ -142,6 +142,9 @@ class TestOrchestrator:
             # Get device emulation profile (Mobile or Desktop)
             device_profile = get_device_profile(test_config.device_profile)
 
+            # Phase 3: Shared reflection semaphore (limits concurrent LLM reflections)
+            reflection_semaphore = asyncio.Semaphore(2)
+
             # Create tasks for parallel execution
             # Each agent gets its own Browser instance to avoid tab focus conflicts
             tasks = []
@@ -172,6 +175,7 @@ class TestOrchestrator:
                         browser_session=agent_browser,
                         ai_instruction=test_config.ai_instruction,
                         viewport=device_profile.get("viewport"),
+                        reflection_semaphore=reflection_semaphore,
                     )
                     tasks.append(task)
 
@@ -225,6 +229,7 @@ class TestOrchestrator:
         browser_session: Browser,
         ai_instruction: str = None,
         viewport: dict = None,
+        reflection_semaphore: asyncio.Semaphore = None,
     ) -> Dict[str, Any]:
         """
         Run a single persona agent on a specific site with its own browser.
@@ -267,6 +272,7 @@ class TestOrchestrator:
             enable_recording=True,  # Enable screen recording for bug reproduction
             test_id=test_id,        # Pass test ID for organizing recordings
             viewport=viewport,
+            reflection_semaphore=reflection_semaphore,
         )
 
         # Store agent instance for graceful stop summary generation

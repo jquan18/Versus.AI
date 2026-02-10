@@ -85,6 +85,11 @@ class AgentUpdate(BaseModel):
     thought_history: List[Dict[str, Any]] = Field(default_factory=list, description="Full thought history up to this step")
     is_done: bool = Field(False, description="Whether the agent has finished its task")
 
+    # Phase 2: Persona Engine fields (additive, won't break existing frontend)
+    emotional_state: Optional[str] = Field(None, description="Emotional state (calm/uneasy/frustrated/distressed/breaking)")
+    compressed_progress: Optional[str] = Field(None, description="<500 token progress summary")
+    objective_metric: Optional[float] = Field(None, description="Objective metric from DOM signals (0-10)")
+
     class Config:
         json_schema_extra = {
             "example": {

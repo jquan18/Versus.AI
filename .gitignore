@@ -94,3 +94,6 @@ slides/
 
 .mcp.json
 docs/
+.agents/
+.agent/
+.cursor/

@@ -24,9 +24,14 @@ from pathlib import Path
 from typing import Optional, Callable, Dict, Any, List
 from browser_use import Agent, Browser
 
+from backend.config import get_settings
 from backend.models import Persona, AgentUpdate, AgentThoughtEntry
 from backend.utils.persona_prompt_builder import PersonaPromptBuilder
 from backend.utils.network_profiles import NetworkProfile
+from backend.utils.hybrid_page_context import HybridPageContextExtractor
+from backend.utils.persona_state_manager import EmotionalState, PersonaStateManager
+from backend.utils.metric_strategies import get_strategy
+from backend.utils.reflection_loop import ReflectionLoop, ReflectionVerdict
 
 # Directory for storing recordings
 RECORDINGS_DIR = Path(__file__).parent.parent / "recordings"
@@ -52,6 +57,7 @@ class PersonaAgent:
         enable_recording: bool = True,
         test_id: Optional[str] = None,
         viewport: Optional[Dict[str, Any]] = None,
+        reflection_semaphore: Optional[asyncio.Semaphore] = None,
     ):
         """
         Initialize PersonaAgent.
@@ -94,12 +100,40 @@ class PersonaAgent:
         self.video_path: Optional[str] = None
         self._recording_dir: Optional[Path] = None
 
+        # Phase 1: Page context extractor for objective DOM signals
+        self.page_context_extractor = HybridPageContextExtractor()
+        self._last_page_context = None  # Most recent PageContext (per-step, not accumulated)
+
+        # Phase 2: Persona state manager with injected metric strategy
+        strategy = get_strategy(persona.archetype)
+        self.state_manager = PersonaStateManager(
+            persona_name=persona.name,
+            persona_age=persona.age,
+            archetype=persona.archetype,
+            metric_name=persona.metric_name,
+            quit_threshold=persona.quit_threshold,
+            traits=persona.traits,
+            triggers=persona.triggers,
+            strategy=strategy,
+            alpha=0.4,
+        )
+
+        # Phase 3: Reflection loop for self-correction
+        self.reflection_loop = ReflectionLoop(
+            llm=llm,
+            reflection_interval=3,
+            llm_reflection_interval=6,
+            semaphore=reflection_semaphore or asyncio.Semaphore(2),
+        )
+        self._previous_url: Optional[str] = None
+
         # Build persona-specific system prompt
         prompt_builder = PersonaPromptBuilder()
         self.system_prompt = prompt_builder.build_prompt(persona)
 
-        # Task description for the agent
-        self.task = self._build_task_description()
+        # Task description for the agent (base task, extended per-step with persona context)
+        self._base_task = self._build_task_description()
+        self.task = self._base_task
 
         # Logger
         self.logger = logging.getLogger(f"{__name__}.{persona.name}")
@@ -150,6 +184,27 @@ CRITICAL BROWSER INTERACTION RULES:
    try 'evaluate' with JavaScript to click it directly.
 """
 
+    async def _on_step_start(self, agent: Agent):
+        """Hook called before each step's LLM call.
+
+        Injects dynamic persona context (emotional state, progress, metric
+        instruction) into the agent's task so the LLM sees updated framing.
+        Updates agent.message_manager.task which is read at create_state_messages().
+        """
+        try:
+            settings = get_settings()
+            if settings.ENABLE_STATE_MANAGER and self.step_count > 0:
+                persona_ctx = self.state_manager.generate_persona_context()
+                agent.message_manager.task = (
+                    f"{self._base_task}\n\n"
+                    f"--- Current Persona State (Step {self.step_count}) ---\n"
+                    f"{persona_ctx}"
+                )
+            else:
+                agent.message_manager.task = self._base_task
+        except Exception as e:
+            self.logger.warning(f"Step start persona context injection failed: {e}")
+
     async def _on_step_end(self, agent: Agent):
         """
         Hook called after each browser action.
@@ -165,23 +220,14 @@ CRITICAL BROWSER INTERACTION RULES:
         except Exception as e:
             self.logger.error(f"Step {self.step_count} callback error: {e}", exc_info=True)
 
-    async def _on_step_end_impl(self, agent: Agent):
-        """Inner implementation of step-end hook (separated for safe error handling)."""
-        self.step_count += 1
+    # ── Pipeline Stage: Capture browser state ──
 
-        # ── Human-like random delay between actions (anti-bot) ──
-        delay = random.uniform(0.8, 2.5)
-        self.logger.debug(f"Step {self.step_count}: Anti-bot delay {delay:.1f}s")
-        await asyncio.sleep(delay)
+    async def _capture_browser_state(self, agent: Agent) -> dict:
+        """Stage 1: Capture URL, thought, action, and screenshot from browser.
 
-        # ── Simulate human-like mouse movement via CDP ──
-        await self._simulate_mouse_movement(agent)
-
-        # Apply network throttling on first step (browser is now started)
-        if not self._throttling_applied and self.network_profile and self.browser_session:
-            self._throttling_applied = True
-            await self._apply_network_throttling(agent)
-
+        Returns dict with keys: state, current_url, thought, evaluation,
+        memory, next_goal, action_text, screenshot_b64.
+        """
         # Get browser state (includes screenshot)
         state = None
         current_url = self.site_url
@@ -236,15 +282,13 @@ CRITICAL BROWSER INTERACTION RULES:
                 "thought": thought if thought else ""
             })
 
-        # ── Capture & resize screenshot ──
-        # Resize immediately to prevent large base64 strings from living in memory.
+        # Capture & resize screenshot (resize immediately to keep memory low)
         screenshot_b64 = ""
         try:
             if state and state.screenshot:
                 ss = state.screenshot
                 if not ss.startswith("data:image"):
                     ss = f"data:image/png;base64,{ss}"
-                # Resize right away to keep memory low
                 screenshot_b64 = self._resize_screenshot(ss)
                 self.logger.info(f"Step {self.step_count}: Screenshot captured ({len(screenshot_b64)} chars after resize)")
         except Exception as e:
@@ -258,46 +302,136 @@ CRITICAL BROWSER INTERACTION RULES:
                         b64_str = base64.b64encode(raw_bytes).decode('utf-8')
                         raw_data_uri = f"data:image/png;base64,{b64_str}"
                         screenshot_b64 = self._resize_screenshot(raw_data_uri)
-                        # Immediately free the large raw string
                         del raw_bytes, b64_str, raw_data_uri
             except Exception as e:
                 self.logger.error(f"Step {self.step_count}: Screenshot fallback error: {e}")
 
-        # Update metric value from agent's self-reported rating + trigger detection
-        thought = thought if thought else ""
+        return {
+            "state": state,
+            "current_url": current_url,
+            "thought": thought if thought else "",
+            "evaluation": evaluation,
+            "memory": memory,
+            "next_goal": next_goal,
+            "action_text": action_text,
+            "screenshot_b64": screenshot_b64,
+        }
+
+    # ── Pipeline Stage: Extract page context ──
+
+    async def _extract_page_context(self, agent: Agent, screenshot_b64: str, settings) -> None:
+        """Stage 2 (Phase 1): Extract DOM + performance + security signals."""
+        self._last_page_context = None
+        if not settings.ENABLE_PAGE_CONTEXT:
+            return
+        try:
+            if agent.browser_session:
+                page = await agent.browser_session.get_current_page()
+                if page:
+                    self._last_page_context = await self.page_context_extractor.extract(
+                        page, screenshot_b64
+                    )
+                    self.logger.debug(
+                        f"Step {self.step_count}: PageContext extracted "
+                        f"({len(self._last_page_context.form_fields)} fields, "
+                        f"{len(self._last_page_context.buttons)} buttons)"
+                    )
+        except Exception as e:
+            self.logger.warning(f"Step {self.step_count}: PageContext extraction failed: {e}")
+
+    # ── Pipeline Stage: Update metrics ──
+
+    def _update_metrics(
+        self, thought: str, action_text: str, current_url: str, settings
+    ) -> tuple[Optional[str], Optional[EmotionalState], Optional[int]]:
+        """Stage 3 (Phase 2): Blend objective + subjective metrics, detect issues.
+
+        Returns (issue_detected, emotional_state, parsed_metric).
+        """
         issue_detected = None
-
-        # 1) Parse the agent's self-reported metric (e.g. [impatience: 5/10])
+        emotional_state = None
         parsed_metric = self._parse_metric_from_thought(thought)
-        if parsed_metric is not None:
-            self.current_metric_value = parsed_metric
-            self.logger.info(f"Step {self.step_count}: Parsed {self.persona.metric_name} = {parsed_metric}/10 from thought")
 
-        # 2) Check keyword triggers — acts as a floor/boost on top of parsed metric
-        trigger_result = self._check_triggers(thought, current_url)
-        if trigger_result:
-            issue_detected, is_terminal = trigger_result if isinstance(trigger_result, tuple) else (trigger_result, False)
+        if settings.ENABLE_STATE_MANAGER and self._last_page_context:
+            metric_int, emotional_state, state_issue = self.state_manager.update_state(
+                step=self.step_count,
+                page_context=self._last_page_context,
+                agent_thought=thought,
+                subjective_metric=parsed_metric,
+                action_taken=action_text,
+            )
+            self.current_metric_value = metric_int
+            if state_issue:
+                issue_detected = state_issue
+                self.issues_detected.append(state_issue)
+            self.logger.info(
+                f"Step {self.step_count}: Blended metric={metric_int}/10, "
+                f"state={emotional_state.value}, "
+                f"obj={self.state_manager.last_objective_metric:.1f}"
+            )
+        else:
+            # Fallback to old behavior when PageContext unavailable
+            if parsed_metric is not None:
+                self.current_metric_value = parsed_metric
+                self.logger.info(
+                    f"Step {self.step_count}: Parsed {self.persona.metric_name} = "
+                    f"{parsed_metric}/10 from thought (fallback)"
+                )
 
-            if is_terminal:
-                # Terminal expressions (giving up, quit) = agent reached breaking point
-                self.current_metric_value = max(self.current_metric_value, 8)
-                self.logger.info(f"Terminal expression detected: metric set to {self.current_metric_value}/10")
-            else:
-                # Regular trigger = ensure metric is at least +1 above current
-                trigger_value = min(10, self.current_metric_value + 1)
-                if trigger_value > self.current_metric_value:
-                    self.current_metric_value = trigger_value
+            trigger_result = self._check_triggers(thought, current_url)
+            if trigger_result:
+                issue_detected, is_terminal = trigger_result if isinstance(trigger_result, tuple) else (trigger_result, False)
 
-            self.issues_detected.append(issue_detected)
+                if is_terminal:
+                    self.current_metric_value = max(self.current_metric_value, 8)
+                    self.logger.info(f"Terminal expression detected: metric set to {self.current_metric_value}/10")
+                else:
+                    trigger_value = min(10, self.current_metric_value + 1)
+                    if trigger_value > self.current_metric_value:
+                        self.current_metric_value = trigger_value
 
+                self.issues_detected.append(issue_detected)
+
+        return issue_detected, emotional_state, parsed_metric
+
+    # ── Pipeline Stage: Run reflection ──
+
+    async def _run_reflection(
+        self, agent: Agent, current_url: str, thought: str, parsed_metric: Optional[int], settings
+    ) -> None:
+        """Stage 4 (Phase 3): Self-correction via rule-based + LLM reflection."""
+        if not settings.ENABLE_REFLECTION:
+            return
+        try:
+            action_succeeded = self._infer_action_success(agent, current_url)
+            obj_metric = self.state_manager.last_objective_metric if self._last_page_context else 0.0
+            subj_metric = float(parsed_metric) if parsed_metric is not None else float(self.current_metric_value)
+
+            if self.reflection_loop.should_reflect(
+                self.step_count, current_url, action_succeeded, obj_metric, subj_metric
+            ):
+                reflection_result = await self.reflection_loop.reflect(
+                    self.step_count, self.state_manager, self._last_page_context,
+                    self.action_history[-5:], thought, obj_metric, subj_metric
+                )
+                self._handle_reflection_verdict(reflection_result)
+        except Exception as e:
+            self.logger.warning(f"Step {self.step_count}: Reflection failed: {e}")
+
+    # ── Pipeline Stage: Broadcast update ──
+
+    async def _broadcast_update(
+        self, agent: Agent, current_url: str, thought: str, evaluation: str,
+        memory: str, next_goal: str, action_text: str, screenshot_b64: str,
+        issue_detected: Optional[str], emotional_state, parsed_metric: Optional[int],
+    ) -> None:
+        """Stage 5: Record thought history + stream WebSocket update."""
         # Check quit threshold
         if self.current_metric_value >= self.persona.quit_threshold:
             self.should_quit = True
             agent.pause()
 
-        # Accumulate thought history entry WITHOUT screenshot (prevents OOM).
-        # The current step's screenshot is sent via WebSocket and accumulated
-        # on the frontend side.
+        # Accumulate thought history entry WITHOUT screenshot (prevents OOM)
         thought_entry = AgentThoughtEntry(
             step_number=self.step_count,
             timestamp=datetime.utcnow().isoformat() + "Z",
@@ -327,7 +461,10 @@ CRITICAL BROWSER INTERACTION RULES:
                     metric_name=self.persona.metric_name,
                     issue_detected=issue_detected,
                     step_number=self.step_count,
-                    thought_history=[e.model_dump() for e in self.thought_history]
+                    thought_history=[e.model_dump() for e in self.thought_history],
+                    emotional_state=emotional_state.value if emotional_state else None,
+                    compressed_progress=self.state_manager.get_compressed_progress() if self._last_page_context else None,
+                    objective_metric=self.state_manager.last_objective_metric if self._last_page_context else None,
                 )
                 await self.websocket_callback(update.model_dump())
             except Exception as e:
@@ -335,6 +472,56 @@ CRITICAL BROWSER INTERACTION RULES:
 
         # Explicitly free the screenshot string now that it's been sent
         del screenshot_b64
+
+    # ── Main pipeline orchestrator ──
+
+    async def _on_step_end_impl(self, agent: Agent):
+        """Step-end pipeline: capture -> extract -> metrics -> reflect -> broadcast."""
+        self.step_count += 1
+
+        # Human-like random delay between actions (anti-bot)
+        delay = random.uniform(0.8, 2.5)
+        self.logger.debug(f"Step {self.step_count}: Anti-bot delay {delay:.1f}s")
+        await asyncio.sleep(delay)
+
+        # Simulate human-like mouse movement via CDP
+        await self._simulate_mouse_movement(agent)
+
+        # Apply network throttling on first step (browser is now started)
+        if not self._throttling_applied and self.network_profile and self.browser_session:
+            self._throttling_applied = True
+            await self._apply_network_throttling(agent)
+
+        settings = get_settings()
+
+        # Stage 1: Capture browser state
+        ctx = await self._capture_browser_state(agent)
+
+        # Stage 2: Extract page context (Phase 1)
+        await self._extract_page_context(agent, ctx["screenshot_b64"], settings)
+
+        # Stage 3: Update metrics (Phase 2)
+        issue_detected, emotional_state, parsed_metric = self._update_metrics(
+            ctx["thought"], ctx["action_text"], ctx["current_url"], settings
+        )
+
+        # Stage 4: Reflection (Phase 3)
+        await self._run_reflection(
+            agent, ctx["current_url"], ctx["thought"], parsed_metric, settings
+        )
+
+        # Update _previous_url AFTER reflection uses it (reflection compares
+        # _previous_url vs current to detect navigation failures). On step 1,
+        # _previous_url is None so the URL check is skipped — first step
+        # always reports action_succeeded=True, which is correct.
+        self._previous_url = ctx["current_url"]
+
+        # Stage 5: Broadcast update
+        await self._broadcast_update(
+            agent, ctx["current_url"], ctx["thought"], ctx["evaluation"],
+            ctx["memory"], ctx["next_goal"], ctx["action_text"],
+            ctx["screenshot_b64"], issue_detected, emotional_state, parsed_metric,
+        )
 
     def _resize_screenshot(self, screenshot_b64: str, max_width: int = 1280) -> str:
         """
@@ -483,6 +670,62 @@ CRITICAL BROWSER INTERACTION RULES:
 
         return None
 
+    def _infer_action_success(self, agent: Agent, current_url: str) -> bool:
+        """Infer whether the last action succeeded.
+
+        Checks agent's evaluation for failure keywords and compares URLs.
+        Defaults to True (optimistic) if neither signal available.
+        """
+        try:
+            if agent.history and agent.history.model_thoughts():
+                thoughts = agent.history.model_thoughts()
+                if thoughts:
+                    last = thoughts[-1]
+                    eval_text = ""
+                    if hasattr(last, 'evaluation'):
+                        eval_text = (last.evaluation or "").lower()
+                    elif hasattr(last, 'eval'):
+                        eval_text = (last.eval or "").lower()
+                    if eval_text:
+                        failure_words = ["failed", "error", "couldn't", "unable", "not found", "blocked"]
+                        if any(w in eval_text for w in failure_words):
+                            return False
+
+            # URL comparison: if a navigation action was taken but URL didn't change
+            # Note: "click" is excluded — many valid clicks (form fields, modals,
+            # dropdowns, accordions) don't change the URL.
+            if self._previous_url and self._previous_url == current_url:
+                if self.action_history:
+                    last_action = self.action_history[-1].get("action", "").lower()
+                    if any(w in last_action for w in ["navigate", "goto", "go_to", "go_back"]):
+                        return False
+        except Exception:
+            pass
+
+        return True
+
+    def _handle_reflection_verdict(self, result) -> None:
+        """Apply a ReflectionResult verdict to the agent state."""
+        if result.verdict == ReflectionVerdict.CONTINUE:
+            return
+
+        self.logger.info(f"Reflection verdict: {result.verdict.value} — {result.reason}")
+
+        if result.verdict == ReflectionVerdict.RETRY_ACTION:
+            pass  # Guidance will be injected via persona context
+
+        elif result.verdict == ReflectionVerdict.CHANGE_STRATEGY:
+            # Reset repeated actions to break the loop
+            self.state_manager.memory.repeated_actions.clear()
+
+        elif result.verdict == ReflectionVerdict.ADJUST_METRIC:
+            if result.suggested_metric is not None:
+                self.current_metric_value = result.suggested_metric
+
+        elif result.verdict == ReflectionVerdict.QUIT_GRACEFULLY:
+            self.should_quit = True
+            self.logger.info(f"Reflection triggered quit: {result.reason}")
+
     async def run(self) -> Dict[str, Any]:
         """
         Run the persona agent through the target flow.
@@ -502,6 +745,7 @@ CRITICAL BROWSER INTERACTION RULES:
 
         try:
             history = await agent.run(
+                on_step_start=self._on_step_start,
                 on_step_end=self._on_step_end,
                 max_steps=self.persona.browser_config.max_steps
             )
@@ -641,20 +885,15 @@ CRITICAL BROWSER INTERACTION RULES:
 
         Moves the mouse through several random waypoints with slight pauses,
         mimicking natural cursor drift that bot detectors look for.
+
+        Uses browser-use's public get_or_create_cdp_session() API.
         """
         try:
             if not agent.browser_session:
                 return
 
-            # Get a CDP session from the browser
-            cdp_session = None
-            # browser-use exposes CDP through internal state
-            if hasattr(agent.browser_session, '_context') and agent.browser_session._context:
-                pages = agent.browser_session._context.pages
-                if pages:
-                    cdp = await pages[0].context.new_cdp_session(pages[0])
-                    cdp_session = cdp
-
+            # Get CDP session via public API
+            cdp_session = await agent.browser_session.get_or_create_cdp_session()
             if not cdp_session:
                 return
 
@@ -674,8 +913,6 @@ CRITICAL BROWSER INTERACTION RULES:
                     "y": y,
                 })
                 await asyncio.sleep(random.uniform(0.02, 0.08))
-
-            await cdp_session.detach()
 
         except Exception as e:
             # Non-critical — don't let mouse simulation errors break the test
@@ -863,37 +1100,18 @@ CRITICAL BROWSER INTERACTION RULES:
             return None
 
     async def _get_video_path_from_browser(self) -> Optional[str]:
-        """
-        Get video recording path from browser session.
-        
-        Note: This requires the browser context to be configured with 
-        record_video_dir when created in test_orchestrator.
-        
+        """Get video recording path from browser session.
+
+        NOTE: Video recording is not currently available. browser-use's
+        get_current_page() returns a CDP-based Page wrapper (not Playwright
+        Page), which does not support the .video property. The previous
+        implementation used private Playwright APIs (_context.pages[0]) that
+        were silently failing in try/except.
+
+        TODO: Re-enable when browser-use exposes Playwright context or
+        adds a video recording API. See: https://github.com/browser-use/browser-use
+
         Returns:
-            Path to the video file or None if not available
+            None (video recording not available via CDP Page)
         """
-        try:
-            if not self.browser_session:
-                return None
-            
-            # Access the Playwright browser context
-            context = getattr(self.browser_session, '_context', None)
-            if not context:
-                return None
-            
-            # Get pages from context
-            pages = context.pages
-            if not pages:
-                return None
-            
-            # Get video from the first page
-            page = pages[0]
-            video = page.video
-            if video:
-                video_path = await video.path()
-                return str(video_path)
-            
-            return None
-        except Exception as e:
-            self.logger.debug(f"Could not get video path: {e}")
-            return None
+        return None
