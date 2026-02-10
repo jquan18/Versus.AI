@@ -1,8 +1,9 @@
 import React from 'react';
+import Image from 'next/image';
 import type { Persona, AgentUpdate } from '../../lib/types';
 import PersonaIcon from './PersonaIcon';
-import { FormattedText } from './FormattedText';
-import MetricBar, { MetricPill } from './MetricBar';
+import FormattedText from './FormattedText';
+import MetricBar from './MetricBar';
 
 interface AgentCardProps {
   persona: Persona;
@@ -19,7 +20,7 @@ export default function AgentCard({
   siteColor,
   update,
   onViewLogs,
-}: AgentCardProps) {
+}: Readonly<AgentCardProps>) {
   const border =
     siteColor === 'teal' ? 'border-l-teal' : 'border-l-purple';
   const accent =
@@ -91,10 +92,13 @@ export default function AgentCard({
 
             {/* Screenshot */}
             {update.screenshot && (
-              <img
+              <Image
                 src={update.screenshot}
                 alt="Agent screenshot"
+                width={600}
+                height={400}
                 className="w-full rounded-lg border border-border"
+                unoptimized
               />
             )}
 

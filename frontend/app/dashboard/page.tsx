@@ -15,7 +15,6 @@ import {
   TestStatusBar,
   AgentGrid,
   LogModal,
-  EmptyState,
 } from './components';
 import type { StepDef, AIPreset } from './components';
 
@@ -99,7 +98,32 @@ export default function Dashboard() {
 
   // Load personas on mount
   useEffect(() => {
-    loadPersonas();
+    let cancelled = false;
+    apiClient.getPersonas().then((data) => {
+      if (cancelled) return;
+
+      const resolveIcon = (p: Persona) => {
+        if (!p) return p;
+        if (
+          typeof p.icon === 'string' &&
+          (/\.(png|jpe?g|svg|webp)$/i.test(p.icon) || p.icon.startsWith('/icons/'))
+        ) {
+          return p.icon.startsWith('/') ? p.icon : `/icons/${p.icon}`;
+        }
+        const nameKey = (p.name || '').toLowerCase();
+        const ICON_MAP: Record<string, string> = {
+          margaret: '/icons/grandma.png',
+          alex: '/icons/teenage.png',
+          david: '/icons/tech.png',
+        };
+        return ICON_MAP[nameKey] ?? p.icon;
+      };
+
+      setPersonas(data.map((p: Persona) => ({ ...p, icon: resolveIcon(p) })));
+    }).catch((error) => {
+      if (!cancelled) console.error('Failed to load personas:', error);
+    });
+    return () => { cancelled = true; };
   }, []);
 
   // WebSocket connection
@@ -143,39 +167,6 @@ export default function Dashboard() {
       ws.close();
     };
   }, []);
-
-  // ============================================
-  // Handlers
-  // ============================================
-
-  const loadPersonas = async () => {
-    try {
-      const data = await apiClient.getPersonas();
-
-      const resolvePersonaIcon = (p: Persona) => {
-        if (!p) return p;
-        if (
-          typeof p.icon === 'string' &&
-          (/\.(png|jpe?g|svg|webp)$/i.test(p.icon) || p.icon.startsWith('/icons/'))
-        ) {
-          return p.icon.startsWith('/') ? p.icon : `/icons/${p.icon}`;
-        }
-        const nameKey = (p.name || '').toLowerCase();
-        const ICON_MAP: Record<string, string> = {
-          margaret: '/icons/grandma.png',
-          alex: '/icons/teenage.png',
-          david: '/icons/tech.png',
-        };
-        if (ICON_MAP[nameKey]) return ICON_MAP[nameKey];
-        return p.icon;
-      };
-
-      const mapped = data.map((p: Persona) => ({ ...p, icon: resolvePersonaIcon(p) }));
-      setPersonas(mapped);
-    } catch (error) {
-      console.error('Failed to load personas:', error);
-    }
-  };
 
   const togglePersona = async (id: string, enabled: boolean) => {
     try {
@@ -241,15 +232,13 @@ export default function Dashboard() {
   const openLogModal = (agentKey: string) => {
     // Extract persona name & site label from key
     const update = agentUpdates[agentKey];
-    if (!update || !update.thought_history || update.thought_history.length === 0) return;
+    if (!update?.thought_history?.length) return;
 
     const persona = personas.find((p) => p.id === update.persona) || null;
     const personaName = persona?.name ?? update.persona;
-    const siteLabel = agentKey.endsWith('_deriv')
-      ? 'Deriv'
-      : agentKey.endsWith('_competitor')
-        ? 'Competitor'
-        : update.site;
+    let siteLabel = update.site;
+    if (agentKey.endsWith('_deriv')) siteLabel = 'Deriv';
+    else if (agentKey.endsWith('_competitor')) siteLabel = 'Competitor';
 
     const screenshots = screenshotMapRef.current[agentKey] || {};
     const enrichedHistory = update.thought_history.map((entry) => ({

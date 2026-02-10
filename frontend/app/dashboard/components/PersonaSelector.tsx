@@ -15,7 +15,7 @@ const ARCHETYPE_ACCENT: Record<string, string> = {
   custom: 'border-l-text-faint',
 };
 
-export default function PersonaSelector({ personas, onToggle, disabled }: PersonaSelectorProps) {
+export default function PersonaSelector({ personas, onToggle, disabled }: Readonly<PersonaSelectorProps>) {
   const enabledCount = personas.filter((p) => p.enabled).length;
   const totalAgents = enabledCount * 2;
 
@@ -46,14 +46,14 @@ export default function PersonaSelector({ personas, onToggle, disabled }: Person
               >
                 <div className="flex items-start gap-4">
                   {/* Avatar */}
-                  <PersonaIcon icon={persona.icon} className="w-10 h-10 flex-shrink-0" alt={persona.name} />
+                  <PersonaIcon icon={persona.icon} className="w-10 h-10 shrink-0" alt={persona.name} />
 
                   {/* Info */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium text-text-primary">{persona.name}</span>
                       <span className="text-xs text-text-faint">
-                        {persona.age} · {persona.archetype.replace(/_/g, ' ')}
+                        {persona.age} · {persona.archetype.replaceAll('_', ' ')}
                       </span>
                     </div>
                     <p className="text-xs text-text-muted mt-1 line-clamp-2 leading-relaxed">
@@ -81,7 +81,7 @@ export default function PersonaSelector({ personas, onToggle, disabled }: Person
                     aria-checked={persona.enabled}
                     onClick={() => !disabled && onToggle(persona.id, !persona.enabled)}
                     disabled={disabled}
-                    className={`relative flex-shrink-0 w-11 h-6 rounded-full transition-base ${
+                    className={`relative shrink-0 w-11 h-6 rounded-full transition-base ${
                       persona.enabled ? 'bg-primary' : 'bg-surface-active'
                     } disabled:opacity-40 disabled:cursor-not-allowed`}
                   >

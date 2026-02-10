@@ -1,4 +1,5 @@
 import React from 'react';
+import Image from 'next/image';
 
 interface PersonaIconProps {
   icon: string | React.ReactNode;
@@ -6,11 +7,12 @@ interface PersonaIconProps {
   alt?: string;
 }
 
-export default function PersonaIcon({ icon, className = 'w-8 h-8', alt = '' }: PersonaIconProps) {
+export default function PersonaIcon({ icon, className = 'w-8 h-8', alt = '' }: Readonly<PersonaIconProps>) {
   if (React.isValidElement(icon)) {
     try {
-      return React.cloneElement(icon as React.ReactElement, {
-        className: `${(icon as any).props?.className ?? ''} ${className}`.trim(),
+      const existingClassName = (icon.props as Record<string, unknown>)?.className ?? '';
+      return React.cloneElement(icon as React.ReactElement<{ className?: string }>, {
+        className: `${existingClassName} ${className}`.trim(),
       });
     } catch {
       return icon;
@@ -22,10 +24,13 @@ export default function PersonaIcon({ icon, className = 'w-8 h-8', alt = '' }: P
     if (isImage) {
       const src = icon.startsWith('/') ? icon : `/icons/${icon}`;
       return (
-        <img
+        <Image
           src={src}
           alt={alt || 'persona'}
+          width={32}
+          height={32}
           className={`${className} rounded-full object-cover`}
+          unoptimized
         />
       );
     }

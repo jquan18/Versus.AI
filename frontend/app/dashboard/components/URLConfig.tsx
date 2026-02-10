@@ -20,7 +20,7 @@ export default function URLConfig({
   networkProfile, setNetworkProfile,
   deviceProfile, setDeviceProfile,
   disabled,
-}: URLConfigProps) {
+}: Readonly<URLConfigProps>) {
   return (
     <div className="space-y-6">
       {/* URLs */}
@@ -29,10 +29,11 @@ export default function URLConfig({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Deriv URL */}
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-text-muted">Your Product URL</label>
+            <label htmlFor="deriv-url" className="text-xs font-medium text-text-muted">Your Product URL</label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 w-[3px] rounded-l-lg bg-teal" />
+              <div className="absolute inset-y-0 left-0 w-0.75 rounded-l-lg bg-teal" />
               <input
+                id="deriv-url"
                 type="text"
                 value={derivUrl}
                 onChange={(e) => setDerivUrl(e.target.value)}
@@ -45,10 +46,11 @@ export default function URLConfig({
 
           {/* Competitor URL */}
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-text-muted">Competitor URL</label>
+            <label htmlFor="competitor-url" className="text-xs font-medium text-text-muted">Competitor URL</label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 w-[3px] rounded-l-lg bg-purple" />
+              <div className="absolute inset-y-0 left-0 w-0.75 rounded-l-lg bg-purple" />
               <input
+                id="competitor-url"
                 type="text"
                 value={competitorUrl}
                 onChange={(e) => setCompetitorUrl(e.target.value)}
@@ -66,8 +68,8 @@ export default function URLConfig({
         <h3 className="text-sm font-semibold text-text-primary mb-4">Environment</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Network */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-text-muted">Network</label>
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-medium text-text-muted">Network</legend>
             <div className="flex flex-wrap gap-2">
               {NETWORK_PROFILES.map((p) => (
                 <button
@@ -85,11 +87,11 @@ export default function URLConfig({
                 </button>
               ))}
             </div>
-          </div>
+          </fieldset>
 
           {/* Device */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-text-muted">Device</label>
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-medium text-text-muted">Device</legend>
             <div className="flex flex-wrap gap-2">
               {DEVICE_PROFILES.map((p) => (
                 <button
@@ -107,7 +109,7 @@ export default function URLConfig({
                 </button>
               ))}
             </div>
-          </div>
+          </fieldset>
         </div>
       </div>
     </div>

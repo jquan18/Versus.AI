@@ -28,9 +28,13 @@ export default function ReviewLaunch({
   testStopping,
   onLaunch,
   onStop,
-}: ReviewLaunchProps) {
+}: Readonly<ReviewLaunchProps>) {
   const enabledPersonas = personas.filter((p) => p.enabled);
   const totalAgents = enabledPersonas.length * 2;
+
+  let buttonVariantClass = 'bg-primary hover:bg-primary-hover text-white';
+  if (testStopping) buttonVariantClass = 'bg-warning text-black cursor-wait';
+  else if (testRunning) buttonVariantClass = 'bg-danger hover:bg-danger/90 text-white';
 
   return (
     <div className="space-y-6">
@@ -72,11 +76,11 @@ export default function ReviewLaunch({
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-teal flex-shrink-0" />
+                <span className="w-2 h-2 rounded-full bg-teal shrink-0" />
                 <span className="text-xs text-text-muted font-mono truncate">{derivUrl}</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-purple flex-shrink-0" />
+                <span className="w-2 h-2 rounded-full bg-purple shrink-0" />
                 <span className="text-xs text-text-muted font-mono truncate">{competitorUrl}</span>
               </div>
             </div>
@@ -108,14 +112,10 @@ export default function ReviewLaunch({
           onClick={testRunning ? onStop : onLaunch}
           disabled={!wsConnected || testStopping}
           className={`px-10 py-3.5 rounded-xl font-semibold text-sm tracking-wide transition-base ${
-            testStopping
-              ? 'bg-warning text-black cursor-wait'
-              : testRunning
-                ? 'bg-danger hover:bg-danger/90 text-white'
-                : 'bg-primary hover:bg-primary-hover text-white'
+            buttonVariantClass
           } disabled:opacity-30 disabled:cursor-not-allowed`}
         >
-          {testStopping ? (
+          {testStopping && (
             <span className="flex items-center gap-2">
               <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -123,14 +123,16 @@ export default function ReviewLaunch({
               </svg>
               Generating Summary…
             </span>
-          ) : testRunning ? (
+          )}
+          {!testStopping && testRunning && (
             <span className="flex items-center gap-2">
               <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
                 <rect x="6" y="6" width="12" height="12" rx="1" />
               </svg>
               Stop Test
             </span>
-          ) : (
+          )}
+          {!testStopping && !testRunning && (
             <span className="flex items-center gap-2">
               <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M8 5v14l11-7z" />

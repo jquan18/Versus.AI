@@ -1,6 +1,7 @@
 import React from 'react';
+import Image from 'next/image';
 import type { AgentThoughtEntry } from '../../lib/types';
-import { FormattedText } from './FormattedText';
+import FormattedText from './FormattedText';
 import { MetricPill } from './MetricBar';
 
 interface LogModalProps {
@@ -10,17 +11,24 @@ interface LogModalProps {
   onClose: () => void;
 }
 
-export default function LogModal({ open, title, entries, onClose }: LogModalProps) {
+export default function LogModal({ open, title, entries, onClose }: Readonly<LogModalProps>) {
   if (!open) return null;
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Thought history for ${title}`}
       onClick={onClose}
+      onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
     >
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
       <div
         className="bg-background rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-border"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
       >
         {/* ── Header ── */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
@@ -60,14 +68,14 @@ export default function LogModal({ open, title, entries, onClose }: LogModalProp
           ) : (
             <div className="relative pl-6">
               {/* Vertical timeline line */}
-              <div className="absolute left-[7px] top-2 bottom-2 w-px bg-border" />
+              <div className="absolute left-1.75 top-2 bottom-2 w-px bg-border" />
 
               <div className="space-y-4">
-                {entries.map((entry, idx) =>
+                {entries.map((entry) =>
                   entry.is_summary ? (
-                    <SummaryCard key={idx} entry={entry} />
+                    <SummaryCard key={`summary-${entry.step_number}-${entry.timestamp}`} entry={entry} />
                   ) : (
-                    <StepCard key={idx} entry={entry} />
+                    <StepCard key={`step-${entry.step_number}-${entry.timestamp}`} entry={entry} />
                   )
                 )}
               </div>
@@ -78,7 +86,7 @@ export default function LogModal({ open, title, entries, onClose }: LogModalProp
         {/* ── Footer ── */}
         <div className="px-6 py-3 border-t border-border flex justify-between items-center">
           <span className="text-[11px] text-text-faint">
-            {entries.length} step{entries.length !== 1 ? 's' : ''} recorded
+            {entries.length} step{entries.length === 1 ? '' : 's'} recorded
           </span>
           <button
             onClick={onClose}
@@ -93,7 +101,7 @@ export default function LogModal({ open, title, entries, onClose }: LogModalProp
 }
 
 /* ─── Summary Card ───────────────────────────────── */
-function SummaryCard({ entry }: { entry: AgentThoughtEntry }) {
+function SummaryCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
   return (
     <div className="relative">
       {/* Timeline dot */}
@@ -142,7 +150,7 @@ function SummaryCard({ entry }: { entry: AgentThoughtEntry }) {
 }
 
 /* ─── Step Card ──────────────────────────────────── */
-function StepCard({ entry }: { entry: AgentThoughtEntry }) {
+function StepCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
   return (
     <div className="relative">
       {/* Timeline dot */}
@@ -163,10 +171,13 @@ function StepCard({ entry }: { entry: AgentThoughtEntry }) {
 
         {entry.screenshot && (
           <div className="mb-3">
-            <img
+            <Image
               src={entry.screenshot}
               alt={`Step ${entry.step_number}`}
+              width={600}
+              height={400}
               className="w-full rounded-lg border border-border"
+              unoptimized
             />
           </div>
         )}
