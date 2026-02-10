@@ -1,193 +1,101 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-background: #0a0a0a;
-  --color-foreground: #ffffff;
-  --color-cyan: #00F0FF;
-  --color-magenta: #FF00E5;
-  --color-surface: #111111;
-  --color-surface-light: #1a1a1a;
-  --font-sans: 'Inter', system-ui, sans-serif;
+  /* ── Background ── */
+  --color-background: #09090B;
+  --color-foreground: #FAFAFA;
+  --color-surface: #18181B;
+  --color-surface-hover: #1F1F23;
+  --color-surface-active: #27272A;
+
+  /* ── Borders ── */
+  --color-border: #27272A;
+  --color-border-subtle: #1F1F23;
+
+  /* ── Brand ── */
+  --color-primary: #6366F1;
+  --color-primary-hover: #818CF8;
+  --color-primary-muted: rgba(99, 102, 241, 0.15);
+
+  /* ── Site Accents ── */
+  --color-teal: #06B6D4;
+  --color-teal-muted: rgba(6, 182, 212, 0.15);
+  --color-purple: #A855F7;
+  --color-purple-muted: rgba(168, 85, 247, 0.15);
+
+  /* ── Semantic ── */
+  --color-success: #22C55E;
+  --color-success-muted: rgba(34, 197, 94, 0.12);
+  --color-warning: #EAB308;
+  --color-warning-muted: rgba(234, 179, 8, 0.12);
+  --color-danger: #EF4444;
+  --color-danger-muted: rgba(239, 68, 68, 0.12);
+
+  /* ── Text ── */
+  --color-text-primary: #FAFAFA;
+  --color-text-secondary: #A1A1AA;
+  --color-text-muted: #71717A;
+  --color-text-faint: #52525B;
+
+  /* ── Typography ── */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
 }
 
-:root {
-  --background: #0a0a0a;
-  --foreground: #ffffff;
-  --cyan: #00F0FF;
-  --magenta: #FF00E5;
-}
-
+/* ── Base ── */
 html {
   scroll-behavior: smooth;
 }
 
 body {
-  background: #0a0a0a;
-  color: #ffffff;
+  background: var(--color-background);
+  color: var(--color-text-primary);
   font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
   overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Noise texture overlay */
-.noise-overlay::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  pointer-events: none;
-  opacity: 0.035;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 256px 256px;
-}
-
-/* Glassmorphism */
-.glass {
-  background: rgba(255, 255, 255, 0.04);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-/* Scan-line overlay */
-.scanlines {
-  position: relative;
-}
-.scanlines::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(
-    0deg,
-    transparent,
-    transparent 2px,
-    rgba(0, 240, 255, 0.02) 2px,
-    rgba(0, 240, 255, 0.02) 4px
-  );
-  pointer-events: none;
-  z-index: 10;
-  border-radius: inherit;
-}
-
-/* Animated gradient text */
-@keyframes shimmer-move {
-  0% { background-position: -200% center; }
-  100% { background-position: 200% center; }
-}
-
-.text-shimmer {
-  background: linear-gradient(90deg, #00F0FF, #FF00E5, #00F0FF);
-  background-size: 200% auto;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  animation: shimmer-move 4s linear infinite;
-}
-
-/* CTA button shimmer sweep */
-@keyframes btn-shimmer {
-  0% { left: -100%; }
-  100% { left: 200%; }
-}
-
-.btn-shimmer {
-  position: relative;
-  overflow: hidden;
-}
-.btn-shimmer::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 50%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3), transparent);
-  animation: btn-shimmer 3s ease-in-out infinite;
-}
-
-/* Aurora gradient animation */
-@keyframes aurora {
-  0%, 100% { background-position: 0% 50%; }
-  25% { background-position: 50% 0%; }
-  50% { background-position: 100% 50%; }
-  75% { background-position: 50% 100%; }
-}
-
-.aurora-bg {
-  background: linear-gradient(
-    135deg,
-    #0a0a0a 0%,
-    rgba(0, 240, 255, 0.08) 25%,
-    #0a0a0a 40%,
-    rgba(255, 0, 229, 0.08) 60%,
-    #0a0a0a 75%,
-    rgba(0, 240, 255, 0.05) 100%
-  );
-  background-size: 400% 400%;
-  animation: aurora 10s ease infinite;
-}
-
-/* Radial gauge SVG */
-.gauge-track {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.08);
-  stroke-width: 4;
-}
-.gauge-fill {
-  fill: none;
-  stroke-width: 4;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 1.5s ease-out;
-}
-
-/* Pulsing glow */
-@keyframes pulse-glow {
-  0%, 100% { opacity: 0.4; transform: scale(1); }
-  50% { opacity: 0.7; transform: scale(1.05); }
-}
-
-.pulse-glow {
-  animation: pulse-glow 3s ease-in-out infinite;
-}
-
-/* Scroll indicator */
-@keyframes scroll-line {
-  0% { transform: translateY(0); opacity: 0; }
-  30% { opacity: 1; }
-  100% { transform: translateY(24px); opacity: 0; }
-}
-
-.scroll-indicator::after {
-  content: '';
-  display: block;
-  width: 1px;
-  height: 24px;
-  background: rgba(255, 255, 255, 0.5);
-  margin: 8px auto 0;
-  animation: scroll-line 1.5s ease-in-out infinite;
-}
-
-/* Frustration meter gradient */
-.meter-gradient {
-  background: linear-gradient(90deg, #22c55e, #eab308, #ef4444);
-}
-
-/* Custom scrollbar */
+/* ── Scrollbar (subtle) ── */
 ::-webkit-scrollbar {
   width: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0a0a0a;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #333;
+  background: #27272A;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #555;
+  background: #3F3F46;
 }
 
-/* SVG path draw animation */
-@keyframes draw-line {
-  to { stroke-dashoffset: 0; }
+/* ── Focus visible ── */
+*:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ── Card surface ── */
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+
+.card-hover:hover {
+  background: var(--color-surface-hover);
+}
+
+/* ── Metric gradient bar ── */
+.meter-gradient {
+  background: linear-gradient(90deg, #22C55E, #EAB308, #EF4444);
+}
+
+/* ── Transition utility ── */
+.transition-base {
+  transition: all 150ms ease;
 }
