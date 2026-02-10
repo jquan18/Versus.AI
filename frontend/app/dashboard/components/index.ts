@@ -8,3 +8,4 @@ export { default as URLConfig } from './URLConfig';
 export { default as TaskConfig } from './TaskConfig';
 export type { AIPreset } from './TaskConfig';
 export { default as PersonaSelector } from './PersonaSelector';
+export { default as ReviewLaunch } from './ReviewLaunch';
