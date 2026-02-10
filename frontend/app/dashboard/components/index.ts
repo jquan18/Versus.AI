@@ -9,3 +9,6 @@ export { default as TaskConfig } from './TaskConfig';
 export type { AIPreset } from './TaskConfig';
 export { default as PersonaSelector } from './PersonaSelector';
 export { default as ReviewLaunch } from './ReviewLaunch';
+export { default as TestStatusBar } from './TestStatusBar';
+export { default as AgentCard } from './AgentCard';
+export { default as AgentGrid } from './AgentGrid';
