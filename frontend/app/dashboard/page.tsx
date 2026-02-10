@@ -307,10 +307,10 @@ export default function Dashboard() {
     <div className="min-h-screen bg-background text-text-primary">
       <Header wsConnected={wsConnected} testRunning={testRunning} testStopping={testStopping} />
 
-      <main className="max-w-5xl mx-auto px-6 py-6 space-y-6">
+      <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
         {showLiveView ? (
           /* ─── Live Test View ─── */
-          <div className="space-y-6">
+          <div className="space-y-6 animate-fade-in">
             <TestStatusBar
               testRunning={testRunning}
               testStopping={testStopping}
@@ -322,6 +322,18 @@ export default function Dashboard() {
               onStop={stopTest}
             />
 
+            {/* Column headers */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 px-1">
+              <div className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded-full bg-teal shadow-sm shadow-teal/30" />
+                <span className="text-xs font-bold text-teal uppercase tracking-wider">Your Product</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded-full bg-purple shadow-sm shadow-purple/30" />
+                <span className="text-xs font-bold text-purple uppercase tracking-wider">Competitor</span>
+              </div>
+            </div>
+
             <AgentGrid
               personas={personas}
               agentUpdates={agentUpdates}
@@ -332,23 +344,28 @@ export default function Dashboard() {
 
             {/* Back to config button (only when test is done) */}
             {!testRunning && (
-              <div className="flex justify-center pt-4">
+              <div className="flex justify-center pt-6">
                 <button
                   onClick={handleBackToConfig}
-                  className="px-5 py-2 text-sm font-medium text-text-muted bg-surface-active hover:bg-border rounded-lg transition-base"
+                  className="group px-6 py-2.5 text-sm font-semibold text-text-muted bg-surface-active hover:bg-border rounded-xl transition-all duration-300 hover:shadow-lg border border-border/50 hover:border-border"
                 >
-                  ← Back to Configuration
+                  <span className="inline-flex items-center gap-2">
+                    <svg className="w-4 h-4 transition-transform duration-300 group-hover:-translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                    </svg>
+                    Back to Configuration
+                  </span>
                 </button>
               </div>
             )}
           </div>
         ) : (
           /* ─── Configuration Stepper ─── */
-          <div className="space-y-6">
+          <div className="space-y-6 animate-fade-in">
             <Stepper steps={STEPS} currentStep={currentStep} onStepClick={setCurrentStep} />
 
             {/* Step content */}
-            <div className="card p-6">
+            <div className="card p-6 lg:p-8 animate-scale-in">
               {currentStep === 0 && (
                 <div className="space-y-8">
                   <URLConfig
@@ -362,7 +379,7 @@ export default function Dashboard() {
                     setDeviceProfile={setDeviceProfile}
                     disabled={testRunning}
                   />
-                  <div className="border-t border-border" />
+                  <div className="border-t border-border/40" />
                   <TaskConfig
                     presets={AI_INSTRUCTION_PRESETS}
                     selectedPreset={selectedPreset}
@@ -404,18 +421,28 @@ export default function Dashboard() {
               <button
                 onClick={prevStep}
                 disabled={currentStep === 0}
-                className="px-4 py-2 text-sm font-medium text-text-muted bg-surface-active hover:bg-border rounded-lg transition-base disabled:opacity-30 disabled:cursor-not-allowed"
+                className="group px-5 py-2.5 text-sm font-semibold text-text-muted bg-surface-active hover:bg-border rounded-xl border border-border/50 transition-all duration-300 disabled:opacity-20 disabled:cursor-not-allowed"
               >
-                ← Previous
+                <span className="inline-flex items-center gap-1.5">
+                  <svg className="w-3.5 h-3.5 transition-transform duration-300 group-hover:-translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+                  </svg>
+                  Previous
+                </span>
               </button>
 
               {currentStep < STEPS.length - 1 && (
                 <button
                   onClick={nextStep}
                   disabled={!canAdvance()}
-                  className="px-4 py-2 text-sm font-medium text-white bg-primary hover:bg-primary/90 rounded-lg transition-base disabled:opacity-30 disabled:cursor-not-allowed"
+                  className="group px-5 py-2.5 text-sm font-semibold text-white btn-primary-gradient rounded-xl disabled:opacity-20 disabled:cursor-not-allowed disabled:transform-none disabled:shadow-none"
                 >
-                  Next →
+                  <span className="inline-flex items-center gap-1.5">
+                    Next
+                    <svg className="w-3.5 h-3.5 transition-transform duration-300 group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                    </svg>
+                  </span>
                 </button>
               )}
             </div>

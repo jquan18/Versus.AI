@@ -17,7 +17,7 @@ export default function LogModal({ open, title, entries, onClose }: Readonly<Log
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={`Thought history for ${title}`}
@@ -26,32 +26,34 @@ export default function LogModal({ open, title, entries, onClose }: Readonly<Log
     >
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
       <div
-        className="bg-background rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-border"
+        className="bg-background rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-border/60 glow-primary animate-scale-in"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >
         {/* ── Header ── */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-          <h2 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              className="h-4 w-4 text-primary"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-              />
-            </svg>
-            Thought History — {title}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-border/60 bg-surface-hover/30">
+          <h2 className="text-sm font-bold text-text-primary flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-primary-muted flex items-center justify-center">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-4 w-4 text-primary"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                />
+              </svg>
+            </div>
+            <span>Thought History — <span className="gradient-text">{title}</span></span>
           </h2>
           <button
             onClick={onClose}
-            className="text-text-faint hover:text-text-primary transition-base p-1.5 hover:bg-surface-active rounded-lg"
+            className="text-text-faint hover:text-text-primary transition-all duration-200 p-2 hover:bg-surface-active rounded-xl hover:rotate-90"
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -84,13 +86,13 @@ export default function LogModal({ open, title, entries, onClose }: Readonly<Log
         </div>
 
         {/* ── Footer ── */}
-        <div className="px-6 py-3 border-t border-border flex justify-between items-center">
-          <span className="text-[11px] text-text-faint">
+        <div className="px-6 py-3.5 border-t border-border/60 bg-surface-hover/20 flex justify-between items-center rounded-b-2xl">
+          <span className="text-[11px] font-medium text-text-faint">
             {entries.length} step{entries.length === 1 ? '' : 's'} recorded
           </span>
           <button
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-medium bg-surface-active hover:bg-border rounded-lg transition-base text-text-muted"
+            className="px-5 py-1.5 text-xs font-semibold bg-surface-active hover:bg-border rounded-xl transition-all duration-200 text-text-muted border border-border/50 hover:border-border"
           >
             Close
           </button>
@@ -105,24 +107,24 @@ function SummaryCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
   return (
     <div className="relative">
       {/* Timeline dot */}
-      <div className="absolute -left-6 top-5 w-3.5 h-3.5 rounded-full bg-success border-2 border-background z-10" />
+      <div className="absolute -left-6 top-5 w-4 h-4 rounded-full bg-gradient-to-br from-success to-emerald-600 border-2 border-background z-10 shadow-md shadow-success/20" />
 
-      <div className="card border-success/30 p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-success-muted text-success">
-            Summary
+      <div className="card border-success/30 p-5 glow-success">
+        <div className="flex items-center gap-2.5 mb-3">
+          <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-success-muted text-success border border-success/20">
+            ✨ Summary
           </span>
-          <span className="text-[11px] text-text-faint">
+          <span className="text-[11px] text-text-faint font-mono">
             {new Date(entry.timestamp).toLocaleTimeString()}
           </span>
         </div>
 
         {/* Final result */}
-        <div className="bg-surface rounded-lg p-4 mb-3 border border-border">
-          <div className="text-[11px] font-medium text-success/70 uppercase tracking-wider mb-1.5">
+        <div className="bg-surface-hover/50 rounded-xl p-4 mb-3 border border-border/40">
+          <div className="text-[11px] font-bold text-success/70 uppercase tracking-wider mb-2">
             Final Result
           </div>
-          <FormattedText text={entry.thought} className="text-sm text-text-secondary" />
+          <FormattedText text={entry.thought} className="text-sm text-text-secondary leading-relaxed" />
         </div>
 
         {/* Stats row */}
@@ -154,13 +156,15 @@ function StepCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
   return (
     <div className="relative">
       {/* Timeline dot */}
-      <div className="absolute -left-6 top-4 w-3 h-3 rounded-full bg-surface-active border-2 border-border z-10" />
+      <div className="absolute -left-6 top-4 w-3 h-3 rounded-full bg-primary/30 border-2 border-primary/50 z-10" />
 
-      <div className="card p-4">
+      <div className="card p-4 transition-all duration-200 hover:border-border">
         {/* Step header */}
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold text-primary">Step {entry.step_number}</span>
-          <span className="text-[11px] text-text-faint">
+          <span className="text-xs font-bold text-primary bg-primary-muted px-2.5 py-0.5 rounded-md">
+            Step {entry.step_number}
+          </span>
+          <span className="text-[11px] text-text-faint font-mono">
             {new Date(entry.timestamp).toLocaleTimeString()}
           </span>
         </div>

@@ -15,7 +15,9 @@ function getMetricColor(value: number): { text: string; bg: string; barBg: strin
 export function MetricPill({ value }: { value: number }) {
   const { text, bg } = getMetricColor(value);
   return (
-    <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${text} ${bg}`}>
+    <span className={`text-xs font-bold px-3 py-1 rounded-full border ${text} ${bg} ${
+      value >= 7 ? 'border-danger/20' : value >= 4 ? 'border-warning/20' : 'border-success/20'
+    }`}>
       {value}/10
     </span>
   );
@@ -26,14 +28,14 @@ export default function MetricBar({ value, label, max = 10 }: MetricBarProps) {
   const pct = Math.min((value / max) * 100, 100);
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2 bg-surface-hover/30 rounded-xl p-3 border border-border/30">
       <div className="flex items-center justify-between">
-        <span className="text-xs text-text-muted capitalize">{label}</span>
-        <span className={`text-xs font-semibold ${text}`}>{value}/{max}</span>
+        <span className="text-xs font-medium text-text-muted capitalize">{label}</span>
+        <span className={`text-xs font-bold ${text}`}>{value}/{max}</span>
       </div>
-      <div className="w-full bg-surface-active rounded-full h-1.5 overflow-hidden">
+      <div className="relative w-full bg-surface-active rounded-full h-2 overflow-hidden">
         <div
-          className={`h-full rounded-full transition-all duration-500 ${barBg}`}
+          className={`h-full rounded-full transition-all duration-700 ease-out ${barBg}`}
           style={{ width: `${pct}%` }}
         />
       </div>
