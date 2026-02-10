@@ -443,7 +443,8 @@ CRITICAL BROWSER INTERACTION RULES:
             action=action_text,
             metric_value=self.current_metric_value,
             issue_detected=issue_detected,
-            screenshot=""  # Do NOT store screenshots in memory
+            screenshot="",  # Do NOT store screenshots in memory
+            emotional_state=emotional_state.value if emotional_state else None,
         )
         self.thought_history.append(thought_entry)
 

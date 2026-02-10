@@ -1,5 +1,9 @@
 import sys
+import os
 import asyncio
+
+# Add project root to sys.path to allow running from backend directory
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
 import { WS_URL, NETWORK_PROFILES, DEVICE_PROFILES } from '@/app/lib/constants';
-import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry } from '@/app/lib/types';
+import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry, EmotionalState } from '@/app/lib/types';
 
 /** Strip trailing slashes so keys match regardless of Pydantic HttpUrl normalization */
 function normalizeUrl(url: string): string {
@@ -41,6 +41,65 @@ const AI_INSTRUCTION_PRESETS = [
   },
 ];
 
+// ============================================
+// Emotional State Visual Config
+// ============================================
+const EMOTIONAL_STATE_CONFIG: Record<string, {
+  label: string;
+  color: string;
+  bgColor: string;
+  borderColor: string;
+  glowColor: string;
+  icon: string;
+  pulse: boolean;
+}> = {
+  calm: {
+    label: 'Calm',
+    color: 'text-emerald-400',
+    bgColor: 'bg-emerald-400/10',
+    borderColor: 'border-emerald-400/20',
+    glowColor: 'rgba(52,211,153,0)',
+    icon: '\u25CF',
+    pulse: false,
+  },
+  uneasy: {
+    label: 'Uneasy',
+    color: 'text-yellow-400',
+    bgColor: 'bg-yellow-400/10',
+    borderColor: 'border-yellow-400/20',
+    glowColor: 'rgba(250,204,21,0)',
+    icon: '\u25B2',
+    pulse: false,
+  },
+  frustrated: {
+    label: 'Frustrated',
+    color: 'text-orange-400',
+    bgColor: 'bg-orange-400/10',
+    borderColor: 'border-orange-400/20',
+    glowColor: 'rgba(251,146,60,0)',
+    icon: '\u26A0',
+    pulse: false,
+  },
+  distressed: {
+    label: 'Distressed',
+    color: 'text-red-400',
+    bgColor: 'bg-red-400/10',
+    borderColor: 'border-red-400/20',
+    glowColor: 'rgba(248,113,113,0.3)',
+    icon: '\u2716',
+    pulse: true,
+  },
+  breaking: {
+    label: 'Breaking',
+    color: 'text-red-500',
+    bgColor: 'bg-red-500/15',
+    borderColor: 'border-red-500/30',
+    glowColor: 'rgba(239,68,68,0.5)',
+    icon: '\uD83D\uDD25',
+    pulse: true,
+  },
+};
+
 export default function Dashboard() {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
@@ -52,6 +111,11 @@ export default function Dashboard() {
 
   // Accumulate per-step screenshots across WebSocket updates
   const screenshotMapRef = useRef<Record<string, Record<number, string>>>({});
+
+  // Track previous emotional state per agent key (for transition animations)
+  const prevEmotionalStatesRef = useRef<Record<string, string>>({});
+  // Accumulate emotional_state per step per agent (for modal timeline fallback)
+  const emotionalTimelineRef = useRef<Record<string, Record<number, string>>>({});
 
   // URLs
   const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
@@ -91,7 +155,32 @@ export default function Dashboard() {
             screenshotMapRef.current[key][update.step_number] = update.screenshot;
           }
 
-          setAgentUpdates(prev => ({ ...prev, [key]: update }));
+          // Track emotional state transitions for animation
+          if (update.emotional_state) {
+            // Accumulate in timeline
+            if (!emotionalTimelineRef.current[key]) {
+              emotionalTimelineRef.current[key] = {};
+            }
+            emotionalTimelineRef.current[key][update.step_number] = update.emotional_state;
+          }
+
+          setAgentUpdates(prev => {
+            const prevUpdate = prev[key];
+            const prevState = prevUpdate?.emotional_state;
+            const newState = update.emotional_state;
+
+            // Detect emotional state transition
+            if (newState && prevState && newState !== prevState) {
+              prevEmotionalStatesRef.current[key] = prevState;
+              // Clear the previous state after animation duration (agent-key-scoped)
+              const capturedKey = key;
+              setTimeout(() => {
+                prevEmotionalStatesRef.current[capturedKey] = '';
+              }, 800);
+            }
+
+            return { ...prev, [key]: update };
+          });
         } else if (message.type === 'test_complete') {
           setTestRunning(false);
           setTestStopping(false);
@@ -176,6 +265,8 @@ export default function Dashboard() {
       setTestRunning(true);
       setAgentUpdates({});
       screenshotMapRef.current = {};
+      prevEmotionalStatesRef.current = {};
+      emotionalTimelineRef.current = {};
     } catch (error) {
       console.error('Failed to start test:', error);
       alert('Failed to start test');
@@ -206,9 +297,11 @@ export default function Dashboard() {
     const update = agentUpdates[key];
     if (update && update.thought_history && update.thought_history.length > 0) {
       const screenshots = screenshotMapRef.current[key] || {};
+      const emotionalTimeline = emotionalTimelineRef.current[key] || {};
       const enrichedHistory = update.thought_history.map(entry => ({
         ...entry,
         screenshot: screenshots[entry.step_number] || entry.screenshot || '',
+        emotional_state: (entry.emotional_state || emotionalTimeline[entry.step_number] || null) as EmotionalState | null,
       }));
       setLogModalTitle(`${personaName} — ${siteLabel}`);
       setLogModalEntries(enrichedHistory);
@@ -535,6 +628,7 @@ export default function Dashboard() {
                     agentKey={derivKey}
                     update={agentUpdates[derivKey]}
                     onViewLogs={() => openLogModal(persona.name, 'Deriv', derivKey)}
+                    prevEmotionalState={prevEmotionalStatesRef.current[derivKey]}
                   />,
                   <AgentCard
                     key={`${persona.id}-competitor`}
@@ -544,6 +638,7 @@ export default function Dashboard() {
                     agentKey={competitorKey}
                     update={agentUpdates[competitorKey]}
                     onViewLogs={() => openLogModal(persona.name, 'Competitor', competitorKey)}
+                    prevEmotionalState={prevEmotionalStatesRef.current[competitorKey]}
                   />,
                 ];
               })}
@@ -592,7 +687,34 @@ export default function Dashboard() {
               {logModalEntries.length === 0 ? (
                 <div className="text-white/30 text-center py-8 text-sm">No thought history recorded yet.</div>
               ) : (
-                logModalEntries.map((entry, idx) =>
+                <div className="space-y-3">
+                {/* Emotional Timeline Bar */}
+                {logModalEntries.some(e => !e.is_summary && e.emotional_state) && (
+                  <div className="mb-3">
+                    <div className="text-[10px] text-white/30 mb-1.5 font-medium">Emotional Timeline</div>
+                    <div className="flex h-2 rounded-full overflow-hidden gap-px">
+                      {logModalEntries.filter(e => !e.is_summary).map((entry, i) => {
+                        const stateKey = entry.emotional_state || 'calm';
+                        const cfg = EMOTIONAL_STATE_CONFIG[stateKey];
+                        const bgMap: Record<string, string> = {
+                          calm: 'bg-emerald-400',
+                          uneasy: 'bg-yellow-400',
+                          frustrated: 'bg-orange-400',
+                          distressed: 'bg-red-400',
+                          breaking: 'bg-red-500',
+                        };
+                        return (
+                          <div
+                            key={i}
+                            className={`flex-1 ${bgMap[stateKey] || 'bg-white/10'} ${!entry.emotional_state ? 'opacity-20' : ''}`}
+                            title={`Step ${entry.step_number}: ${cfg?.label || 'Unknown'}`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {logModalEntries.map((entry, idx) =>
                   entry.is_summary ? (
                     /* ── Summary Card ── */
                     <div key={idx} className="rounded-xl p-5 border-2 border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-cyan-500/5 to-transparent">
@@ -631,7 +753,10 @@ export default function Dashboard() {
                     /* ── Regular Step Card ── */
                     <div key={idx} className="bg-white/[0.03] rounded-xl p-4 border border-white/5">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-cyan-400">Step {entry.step_number}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-cyan-400">Step {entry.step_number}</span>
+                          <EmotionalStateBadge state={entry.emotional_state} />
+                        </div>
                         <span className="text-[10px] text-white/30">{new Date(entry.timestamp).toLocaleTimeString()}</span>
                       </div>
                       <div className="text-[10px] text-white/20 mb-2 truncate font-mono">{entry.current_url}</div>
@@ -674,7 +799,8 @@ export default function Dashboard() {
                       </div>
                     </div>
                   )
-                )
+                )}
+                </div>
               )}
             </div>
 
@@ -789,10 +915,28 @@ function MetricPill({ value }: { value: number }) {
   );
 }
 
+function EmotionalStateBadge({ state, prevState }: { state?: EmotionalState | string | null; prevState?: string }) {
+  if (!state) return null;
+  const config = EMOTIONAL_STATE_CONFIG[state];
+  if (!config) return null;
+
+  const isTransition = prevState && prevState !== state;
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full border ${config.color} ${config.bgColor} ${config.borderColor} ${config.pulse ? 'animate-pulse' : ''} ${isTransition ? 'emotion-transition' : ''}`}
+      style={config.pulse ? { boxShadow: `0 0 8px ${config.glowColor}` } : undefined}
+    >
+      <span>{config.icon}</span>
+      <span>{config.label}</span>
+    </span>
+  );
+}
+
 function PersonaIcon({ icon, className = 'w-8 h-8', alt = '' }: { icon: any; className?: string; alt?: string }) {
   if (React.isValidElement(icon)) {
     try {
-      return React.cloneElement(icon as React.ReactElement, {
+      return React.cloneElement(icon as React.ReactElement<{ className?: string }>, {
         className: `${(icon as any).props?.className ?? ''} ${className}`.trim(),
       });
     } catch (e) {
@@ -822,6 +966,7 @@ function AgentCard({
   agentKey,
   update,
   onViewLogs,
+  prevEmotionalState,
 }: {
   persona: Persona;
   siteLabel: string;
@@ -829,6 +974,7 @@ function AgentCard({
   agentKey: string;
   update?: AgentUpdate;
   onViewLogs: () => void;
+  prevEmotionalState?: string;
 }) {
   const borderColor = siteColor === 'cyan' ? 'border-cyan-500/20' : 'border-purple-500/20';
   const accentColor = siteColor === 'cyan' ? 'text-cyan-400' : 'text-purple-400';
@@ -845,6 +991,9 @@ function AgentCard({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {update?.emotional_state && (
+            <EmotionalStateBadge state={update.emotional_state} prevState={prevEmotionalState} />
+          )}
           {update && (
             <span className="text-[10px] text-white/30">Step {update.step_number}</span>
           )}
@@ -885,7 +1034,20 @@ function AgentCard({
               <FormattedText text={update.thought} className="text-xs text-white/60" />
             </div>
 
-            {/* Metric bar */}
+            {/* Compressed progress */}
+            {update.compressed_progress && (
+              <div className="flex items-start gap-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 text-white/20 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                </svg>
+                <div>
+                  <span className="text-[10px] text-white/30 font-medium">Progress</span>
+                  <p className="text-[10px] text-white/40">{update.compressed_progress}</p>
+                </div>
+              </div>
+            )}
+
+            {/* Primary metric bar (blended) */}
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] text-white/30 capitalize">{update.metric_name}</span>
@@ -901,6 +1063,22 @@ function AgentCard({
                 />
               </div>
             </div>
+
+            {/* Secondary metric bar (objective DOM signals) */}
+            {update.objective_metric != null && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-white/25">Objective (DOM)</span>
+                  <span className="text-[10px] text-cyan-400/60 font-medium">{update.objective_metric.toFixed(1)}/10</span>
+                </div>
+                <div className="w-full bg-white/5 rounded-full h-1 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-500 bg-gradient-to-r from-cyan-500/60 to-cyan-400/40"
+                    style={{ width: `${update.objective_metric * 10}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Issue detected */}
             {update.issue_detected && (

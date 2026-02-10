@@ -66,6 +66,7 @@ class AgentThoughtEntry(BaseModel):
     issue_detected: Optional[str] = Field(None, description="Issue detected at this step")
     screenshot: str = Field("", description="Base64-encoded screenshot at this step")
     is_summary: bool = Field(False, description="Whether this is a final summary entry")
+    emotional_state: Optional[str] = Field(None, description="Emotional state at this step")
 
 
 class AgentUpdate(BaseModel):

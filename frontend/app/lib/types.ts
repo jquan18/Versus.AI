@@ -4,6 +4,7 @@
 
 export type Archetype = 'accessibility_focused' | 'speed_focused' | 'security_focused' | 'custom';
 export type MetricName = 'frustration' | 'impatience' | 'alarm_level';
+export type EmotionalState = 'calm' | 'uneasy' | 'frustrated' | 'distressed' | 'breaking';
 export type LLMProvider = 'GOOGLE' | 'OPENAI' | 'ANTHROPIC' | 'OLLAMA';
 
 export interface LLMConfig {
@@ -111,6 +112,7 @@ export interface AgentThoughtEntry {
   issue_detected?: string;
   screenshot?: string;
   is_summary?: boolean;
+  emotional_state?: EmotionalState | null;
 }
 
 export interface AgentUpdate {
@@ -127,6 +129,9 @@ export interface AgentUpdate {
   step_number: number;
   thought_history: AgentThoughtEntry[];
   is_done?: boolean;
+  emotional_state?: EmotionalState | null;
+  compressed_progress?: string | null;
+  objective_metric?: number | null;
 }
 
 export interface TestComplete {
