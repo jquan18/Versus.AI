@@ -19,6 +19,13 @@ export default function PersonaSelector({ personas, onToggle, disabled }: Readon
   const enabledCount = personas.filter((p) => p.enabled).length;
   const totalAgents = enabledCount * 2;
 
+  const metricLabel = (m: string) => {
+    if (!m) return '';
+    return m === 'frustration' ? 'Frustration' : m === 'impatience' ? 'Impatience' : m === 'alarm_level' ? 'Alarm Level' : m;
+  };
+
+  const computeSteps = (p: Persona) => p.browser_config?.max_steps ?? 0;
+
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="flex items-center justify-between">
@@ -27,96 +34,86 @@ export default function PersonaSelector({ personas, onToggle, disabled }: Readon
             <div className="w-1 h-5 rounded-full bg-gradient-to-b from-purple to-teal" />
             <h3 className="text-sm font-bold text-text-primary tracking-wide">Select Personas</h3>
           </div>
-          <p className="text-xs text-text-muted ml-3">Choose which AI personas will test both sites</p>
+          <p className="text-xs text-text-muted ml-3">Pick up to three personas to simulate user behavior</p>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold text-primary bg-primary-muted px-3 py-1 rounded-full">
             {enabledCount}/{personas.length}
           </span>
-          <span className="text-xs text-text-faint">
-            · {totalAgents} agents
-          </span>
+          <span className="text-xs text-text-faint">· {totalAgents} agents</span>
         </div>
       </div>
 
       {personas.length === 0 ? (
-        <div className="text-center py-14 text-text-faint text-sm">
-          <div className="w-8 h-8 mx-auto mb-3 rounded-full bg-surface-active animate-pulse" />
-          Loading personas…
-        </div>
+        <div className="text-center py-14 text-text-faint text-sm">Loading personas…</div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
           {personas.map((persona, idx) => {
             const accentConfig = ARCHETYPE_ACCENT[persona.archetype] || ARCHETYPE_ACCENT.custom;
+            const steps = computeSteps(persona);
             return (
-              <div
+              <button
                 key={persona.id}
-                className={`card border-l-[3px] ${accentConfig.border} p-4 transition-all duration-300 hover:border-l-[4px] ${
-                  persona.enabled
-                    ? `opacity-100 hover:shadow-lg ${accentConfig.glow}`
-                    : 'opacity-40 hover:opacity-60'
-                }`}
-                style={{ animationDelay: `${idx * 80}ms` }}
+                type="button"
+                aria-pressed={persona.enabled}
+                onClick={() => !disabled && onToggle(persona.id, !persona.enabled)}
+                disabled={disabled}
+                style={{ animationDelay: `${idx * 60}ms` }}
+                className={`relative bg-surface border rounded-lg p-4 text-left transition-transform duration-200 overflow-hidden focus:outline-none
+                  ${persona.enabled ? `shadow-lg -translate-y-1 ${accentConfig.glow}` : 'hover:-translate-y-1 hover:shadow-md'}
+                `}
               >
-                <div className="flex items-start gap-4">
-                  {/* Avatar */}
-                  <div className={`relative ${persona.enabled ? '' : 'grayscale'} transition-all duration-300`}>
-                    <PersonaIcon icon={persona.icon} className="w-11 h-11 shrink-0" alt={persona.name} />
-                    {persona.enabled && (
-                      <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-success border-2 border-surface" />
-                    )}
+                {/* Top status */}
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <span className={`text-[11px] font-semibold px-2 py-1 rounded-full ${persona.enabled ? 'bg-success text-white' : 'bg-surface-active text-text-muted'}`}>
+                      {persona.enabled ? 'ON' : 'OFF'}
+                    </span>
+                    <span className={`text-[11px] font-medium px-2 py-0.5 rounded ${accentConfig.badge}`}>{persona.enabled ? 'ACTIVE' : 'INACTIVE'}</span>
                   </div>
-
-                  {/* Info */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <span className="text-sm font-bold text-text-primary">{persona.name}</span>
-                      <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${accentConfig.badge}`}>
-                        {persona.archetype.replaceAll('_', ' ')}
-                      </span>
-                      <span className="text-[11px] text-text-faint">
-                        Age {persona.age}
-                      </span>
-                    </div>
-                    <p className="text-xs text-text-muted mt-1.5 line-clamp-2 leading-relaxed">
-                      {persona.traits}
-                    </p>
-
-                    {/* Meta tags */}
-                    <div className="flex flex-wrap items-center gap-2 mt-2.5">
-                      <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-lg bg-surface-active/80 text-text-muted capitalize border border-border/50">
-                        📊 {persona.metric_name}
-                      </span>
-                      <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-lg bg-danger-muted/50 text-danger/70 border border-danger/10">
-                        🚪 Quit @ {persona.quit_threshold}/10
-                      </span>
-                      <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-lg bg-surface-active/80 text-text-faint border border-border/50">
-                        🔄 {persona.browser_config.max_steps} steps
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Toggle */}
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={persona.enabled}
-                    onClick={() => !disabled && onToggle(persona.id, !persona.enabled)}
-                    disabled={disabled}
-                    className={`relative shrink-0 w-12 h-7 rounded-full transition-all duration-300 ${
-                      persona.enabled
-                        ? 'bg-gradient-to-r from-primary to-primary-hover shadow-md shadow-primary/20'
-                        : 'bg-surface-active hover:bg-border'
-                    } disabled:opacity-40 disabled:cursor-not-allowed`}
-                  >
-                    <span
-                      className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-all duration-300 ${
-                        persona.enabled ? 'translate-x-5 shadow-primary/20' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
                 </div>
-              </div>
+
+                {/* Avatar centered */}
+                <div className="flex flex-col items-center gap-3">
+                  <div className={`rounded-full p-1 ${persona.enabled ? 'ring-4 ring-offset-2 ring-primary/30' : ''}`}>
+                    <PersonaIcon icon={persona.icon} className={`w-20 h-20 rounded-full ${persona.enabled ? '' : 'grayscale'}`} alt={persona.name} />
+                  </div>
+
+                  <div className="text-center">
+                    <div className={`text-sm font-bold ${persona.enabled ? 'text-white' : 'text-text-primary'}`}>{persona.name}</div>
+                    <div className={`text-xs ${persona.enabled ? 'text-white/90' : 'text-text-faint'}`}>Age: {persona.age}</div>
+                  </div>
+
+                  <div className="mt-2 text-center">
+                    <span className={`text-[11px] font-medium px-3 py-1 rounded-full ${accentConfig.badge}`}>{persona.archetype.replaceAll('_', ' ')}</span>
+                  </div>
+
+                  <p className={`mt-3 text-xs px-2 leading-relaxed line-clamp-4 ${persona.enabled ? 'text-white/90' : 'text-text-muted'}`}>
+                    {persona.traits}
+                  </p>
+                </div>
+
+                {/* Stats box */}
+                <div className={`mt-4 pt-3 border-t ${persona.enabled ? 'border-white/20' : 'border-border/40'}`}>
+                  <div className="flex items-center justify-between text-[12px] mb-2">
+                    <div className="font-semibold">{metricLabel(persona.metric_name)}</div>
+                    <div className="text-text-faint">STATS</div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[13px] mb-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13px]">{persona.metric_name === 'frustration' ? '!' : persona.metric_name === 'impatience' ? '!' : '!'}</span>
+                      <span className={`${persona.enabled ? 'font-semibold' : 'text-text-faint'}`}>{metricLabel(persona.metric_name)}</span>
+                    </div>
+                    <div className={`${persona.enabled ? 'text-white' : 'text-text-faint'}`}> </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[13px]">
+                    <div className="text-[13px]">{persona.quit_threshold ? `Quit @ ${persona.quit_threshold}/10` : 'Quit @ -'}</div>
+                    <div className="text-[13px]">{steps ? `${steps} Steps` : '- Steps'}</div>
+                  </div>
+                </div>
+              </button>
             );
           })}
         </div>
