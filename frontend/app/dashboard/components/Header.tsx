@@ -12,7 +12,7 @@ export default function Header({ wsConnected, testRunning, testStopping }: Heade
       {/* Subtle top gradient line */}
       <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-primary/50 to-transparent" />
       
-      <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
+      <div className="w-full px-6 h-16 flex items-center justify-between">
         {/* Left: Brand */}
         <div className="flex items-center gap-3 group">
           <div className="relative">

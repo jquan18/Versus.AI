@@ -305,7 +305,7 @@ export default function Dashboard() {
     <div className="min-h-screen bg-background text-text-primary">
       <Header wsConnected={wsConnected} testRunning={testRunning} testStopping={testStopping} />
 
-      <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+      <main className="w-full px-6 py-8 space-y-6">
         {showLiveView ? (
           /* ─── Live Test View ─── */
           <div className="space-y-6 animate-fade-in">
