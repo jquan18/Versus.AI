@@ -7,6 +7,7 @@ interface TestStatusBarProps {
   networkProfile: string;
   deviceProfile: string;
   activeAgents: number;
+  completedAgents: number;
   totalAgents: number;
   onStop: () => void;
 }
@@ -18,10 +19,11 @@ export default function TestStatusBar({
   networkProfile,
   deviceProfile,
   activeAgents,
+  completedAgents,
   totalAgents,
   onStop,
 }: TestStatusBarProps) {
-  const pct = totalAgents > 0 ? Math.round((activeAgents / totalAgents) * 100) : 0;
+  const pct = totalAgents > 0 ? Math.round((completedAgents / totalAgents) * 100) : 0;
 
   return (
     <div className={`card p-5 animate-slide-down ${testRunning ? 'glow-primary' : 'glow-success'}`}>

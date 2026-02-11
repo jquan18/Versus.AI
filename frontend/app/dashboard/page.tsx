@@ -59,6 +59,7 @@ export default function Dashboard() {
 
   // ── Test state ──
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
+  const [completedAgents, setCompletedAgents] = useState<Set<string>>(new Set());
   const [testRunning, setTestRunning] = useState(false);
   const [testStopping, setTestStopping] = useState(false);
   const [testId, setTestId] = useState<string | null>(null);
@@ -68,6 +69,7 @@ export default function Dashboard() {
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const screenshotMapRef = useRef<Record<string, Record<number, string>>>({});
+  const agentUpdatesRef = useRef<Record<string, AgentUpdate>>({});
 
   // ── Config state ──
   const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
@@ -149,10 +151,28 @@ export default function Dashboard() {
             screenshotMapRef.current[key][update.step_number] = update.screenshot;
           }
 
-          setAgentUpdates((prev) => ({ ...prev, [key]: update }));
+          setAgentUpdates((prev) => {
+            const updated = { ...prev, [key]: update };
+            agentUpdatesRef.current = updated;
+            return updated;
+          });
+
+          // Mark agent as completed if it's the last step
+          if (update.is_done) {
+            setCompletedAgents((prev) => {
+              const updated = new Set(prev);
+              updated.add(key);
+              return updated;
+            });
+          }
         } else if (message.type === 'test_complete') {
           setTestRunning(false);
           setTestStopping(false);
+          // Ensure all agents are marked as completed using the latest ref
+          const allAgentKeys = new Set(
+            Object.keys(agentUpdatesRef.current).map((k) => `${agentUpdatesRef.current[k].persona}-${normalizeUrl(agentUpdatesRef.current[k].site)}`)
+          );
+          setCompletedAgents(allAgentKeys);
         }
       } catch (e) {
         console.error('Failed to parse WebSocket message:', e);
@@ -171,31 +191,7 @@ export default function Dashboard() {
   const togglePersona = async (id: string, enabled: boolean) => {
     try {
       const updated = await apiClient.togglePersona(id, enabled);
-      setPersonas((prev) => prev.map((p) => {
-        if (p.id !== id) return p;
-        
-        // Explicit mapping for known personas
-        const ICON_MAP: Record<string, string> = {
-          margaret: '/icons/grandma.png',
-          alex: '/icons/teenage.png',
-          david: '/icons/tech.png',
-        };
-
-        // Always use name-based mapping first
-        const nameKey = (p.name || '').toLowerCase();
-        const finalIcon = ICON_MAP[nameKey] || 
-          (nameKey.includes('margaret') ? '/icons/grandma.png' :
-           nameKey.includes('alex') ? '/icons/teenage.png' :
-           nameKey.includes('david') ? '/icons/tech.png' :
-           `/icons/${nameKey}.png`);
-
-        return { 
-          ...updated, 
-          enabled, // Explicitly set enabled status
-          icon: finalIcon, 
-          name: p.name // Preserve name
-        };
-      }));
+       setPersonas((prev) => prev.map((p) => (p.id === id ? { ...p, ...updated, enabled, icon: p.icon, name: p.name } : p)));
     } catch (error) {
       console.error('Failed to toggle persona:', error);
     }
@@ -234,8 +230,10 @@ export default function Dashboard() {
       setTestId(result.test_id);
       setTestRunning(true);
       setHasTestResults(true);
-      setAgentUpdates({});
-      screenshotMapRef.current = {};
+        setAgentUpdates({});
+        agentUpdatesRef.current = {};
+        setCompletedAgents(new Set());
+        screenshotMapRef.current = {};
     } catch (error) {
       console.error('Failed to start test:', error);
       alert('Failed to start test');
@@ -318,6 +316,7 @@ export default function Dashboard() {
               networkProfile={networkProfile}
               deviceProfile={deviceProfile}
               activeAgents={activeAgentCount}
+              completedAgents={completedAgents.size}
               totalAgents={totalAgents}
               onStop={stopTest}
             />
