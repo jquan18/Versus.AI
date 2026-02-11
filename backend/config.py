@@ -71,8 +71,8 @@ class Settings(BaseSettings):
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
     # LLM Model Configuration (via MaynorAPI - OpenAI compatible)
-    DEFAULT_LLM_MODEL: str = "gemini-3-flash-preview"
-    ROOT_CAUSE_ANALYSIS_MODEL: str = "gemini-3-pro-preview"
+    DEFAULT_LLM_MODEL: str = "gpt-5.2"
+    ROOT_CAUSE_ANALYSIS_MODEL: str = "gpt-5.2"
 
     # Persona Engine feature flags (Phase 1-3)
     ENABLE_PAGE_CONTEXT: bool = True     # Phase 1: DOM extraction
