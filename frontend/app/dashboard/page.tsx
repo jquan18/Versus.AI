@@ -217,6 +217,10 @@ export default function Dashboard() {
     };
   }, []);
 
+  const handlePersonasGenerated = (saved: Persona[]) => {
+    setPersonas((prev) => [...prev, ...saved.map((p) => ({ ...p, enabled: true }))]);
+  };
+
   const togglePersona = async (id: string, enabled: boolean) => {
     try {
       const updated = await apiClient.togglePersona(id, enabled);
@@ -404,6 +408,7 @@ export default function Dashboard() {
                 <PersonaSelector
                   personas={personas}
                   onToggle={togglePersona}
+                  onPersonasGenerated={handlePersonasGenerated}
                   disabled={testRunning}
                 />
               )}

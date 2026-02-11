@@ -163,6 +163,7 @@ class PersonaStateManager:
         triggers: list[str],
         strategy: MetricStrategy,
         alpha: float = 0.4,
+        faculties: list = None,
     ):
         self.persona_name = persona_name
         self.persona_age = persona_age
@@ -173,6 +174,8 @@ class PersonaStateManager:
         self.triggers = triggers
         self.strategy = strategy
         self.alpha = alpha  # Weight for objective metric (0-1)
+        self.faculties = faculties or []
+        self._faculty_state: dict[str, any] = {}
 
         # State
         self._emotional_state = EmotionalState.CALM
@@ -216,8 +219,22 @@ class PersonaStateManager:
         Returns:
             Tuple of (metric_int, emotional_state, first_issue_or_none)
         """
-        # 1. Compute objective metric via strategy
-        objective = self.strategy.compute_objective(page_context)
+        # 1. Compute objective metric via faculties or direct strategy
+        if self.faculties:
+            from backend.utils.mental_faculties import StepContext
+            step_context = StepContext(
+                step=step,
+                url=page_context.url,
+                thought=agent_thought,
+                action=action_taken,
+                page_context=page_context,
+                subjective_metric=subjective_metric,
+            )
+            for faculty in self.faculties:
+                faculty.process(step_context, self._faculty_state)
+            objective = self._faculty_state.get("objective_metric", 0.0)
+        else:
+            objective = self.strategy.compute_objective(page_context)
         self._last_objective_metric = objective
 
         # 2. Use subjective signal (default to current if LLM didn't report)
@@ -242,10 +259,16 @@ class PersonaStateManager:
         # 6. Transition emotional state (proper FSM with dwell times)
         self._emotional_state = self._transition_emotional_state(smoothed)
 
-        # 7. Detect new issues via strategy
-        issues = self.strategy.detect_issues(page_context)
+        # 7. Detect new issues via faculties or direct strategy
+        if self.faculties:
+            issues = self._faculty_state.get("deduplicated_issues", [])
+            # Only process NEW issues since last check
+            existing_count = len(self.memory.unresolved_issues)
+            new_issues = issues[existing_count:] if len(issues) > existing_count else []
+        else:
+            new_issues = self.strategy.detect_issues(page_context)
         first_issue = None
-        for issue_text in issues:
+        for issue_text in new_issues:
             self.memory.add_issue(issue_text, step)
             if first_issue is None:
                 first_issue = issue_text

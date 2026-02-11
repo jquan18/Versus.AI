@@ -2,10 +2,13 @@
 Persona management API endpoints.
 """
 from typing import List
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, Query
 from pydantic import BaseModel
+from openai import AsyncOpenAI
 from backend.models import Persona, LLMConfig
 from backend.utils import PersonaRepository, LLMFactory, APIKeyEncryptor
+from backend.utils.population_engine import PopulationEngine
+from backend.config import get_settings
 
 router = APIRouter(prefix="/api/personas", tags=["personas"])
 
@@ -333,3 +336,87 @@ async def test_llm_config(persona_id: str, request: LLMConfigTestRequest):
         "valid": is_valid,
         "message": message
     }
+
+
+# ============================================
+# Population Engine Endpoints
+# ============================================
+
+
+class SaveGeneratedRequest(BaseModel):
+    """Request model for saving generated personas."""
+    personas: List[dict]
+
+
+@router.post("/generate")
+async def generate_personas(
+    demographic_spec: str,
+    n: int = Query(7, ge=3, le=20),
+    use_llm: bool = Query(False),
+):
+    """Generate diverse personas from demographic specification.
+
+    Args:
+        demographic_spec: e.g., "70% teenager, salary top 20%, Southeast Asia"
+        n: Number of personas (default 7, max 20)
+        use_llm: If True, use LLM to generate (slower, more creative)
+
+    Returns:
+        List of persona dicts (NOT saved to DB — user reviews first)
+    """
+    llm_client = None
+    if use_llm:
+        settings = get_settings()
+        api_key = settings.get_maynor_api_key()
+        if api_key:
+            llm_client = AsyncOpenAI(
+                api_key=api_key,
+                base_url=settings.MAYNOR_BASE_URL + "/v1"
+            )
+
+    engine = PopulationEngine(llm_client=llm_client)
+    if use_llm and llm_client:
+        persona_dicts = await engine.generate_from_llm(demographic_spec, n)
+    else:
+        persona_dicts = engine.generate_from_templates(demographic_spec, n)
+
+    return persona_dicts
+
+
+@router.post("/save-generated")
+async def save_generated_personas(request: SaveGeneratedRequest):
+    """Save user-confirmed generated personas to Supabase.
+
+    Args:
+        request: List of persona dicts to save
+
+    Returns:
+        List of saved persona dicts
+    """
+    repository = PersonaRepository()
+    saved = []
+
+    for p_dict in request.personas:
+        try:
+            # Ensure metric_name is set based on archetype
+            archetype = p_dict.get("archetype", "accessibility_focused")
+            metric_map = {
+                "accessibility_focused": "frustration",
+                "speed_focused": "impatience",
+                "security_focused": "alarm_level",
+            }
+            p_dict.setdefault("metric_name", metric_map.get(archetype, "frustration"))
+            p_dict.setdefault("enabled", True)
+            p_dict.setdefault("browser_config", {"step_timeout": 60, "max_steps": 25, "max_failures": 3})
+
+            persona = Persona(**p_dict)
+            created = repository.create_persona(persona)
+            if created:
+                saved.append(created)
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to save persona {p_dict.get('name', 'unknown')}: {e}"
+            )
+
+    return saved

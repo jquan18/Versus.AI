@@ -31,6 +31,7 @@ from backend.utils.network_profiles import NetworkProfile
 from backend.utils.hybrid_page_context import HybridPageContextExtractor
 from backend.utils.persona_state_manager import EmotionalState, PersonaStateManager
 from backend.utils.metric_strategies import get_strategy
+from backend.utils.mental_faculties import get_faculties_for_archetype
 from backend.utils.reflection_loop import ReflectionLoop, ReflectionVerdict
 
 # Directory for storing recordings
@@ -88,6 +89,7 @@ class PersonaAgent:
         self.current_metric_value = 0  # Starts at 0, increases with frustration
         self.step_count = 0
         self.issues_detected = []
+        self._last_issue_index = 0  # Tracks last read position in deduplicated_issues
         self.should_quit = False
         self._throttling_applied = False
         # Store thought history WITHOUT screenshots to prevent OOM.
@@ -104,8 +106,9 @@ class PersonaAgent:
         self.page_context_extractor = HybridPageContextExtractor()
         self._last_page_context = None  # Most recent PageContext (per-step, not accumulated)
 
-        # Phase 2: Persona state manager with injected metric strategy
+        # Phase 2: Persona state manager with injected metric strategy + faculties
         strategy = get_strategy(persona.archetype)
+        faculties = get_faculties_for_archetype(persona.archetype, strategy)
         self.state_manager = PersonaStateManager(
             persona_name=persona.name,
             persona_age=persona.age,
@@ -116,6 +119,7 @@ class PersonaAgent:
             triggers=persona.triggers,
             strategy=strategy,
             alpha=0.4,
+            faculties=faculties,
         )
 
         # Phase 3: Reflection loop for self-correction
@@ -319,7 +323,7 @@ CRITICAL BROWSER INTERACTION RULES:
 
     # ── Pipeline Stage: Extract page context ──
 
-    async def _extract_page_context(self, agent: Agent, screenshot_b64: str, settings) -> None:
+    async def _extract_page_context(self, agent: Agent, screenshot_b64: str, settings, current_url: str = "", current_title: str = "") -> None:
         """Stage 2 (Phase 1): Extract DOM + performance + security signals."""
         self._last_page_context = None
         if not settings.ENABLE_PAGE_CONTEXT:
@@ -329,7 +333,9 @@ CRITICAL BROWSER INTERACTION RULES:
                 page = await agent.browser_session.get_current_page()
                 if page:
                     self._last_page_context = await self.page_context_extractor.extract(
-                        page, screenshot_b64
+                        page, screenshot_b64,
+                        url=current_url,
+                        title=current_title,
                     )
                     self.logger.debug(
                         f"Step {self.step_count}: PageContext extracted "
@@ -361,9 +367,19 @@ CRITICAL BROWSER INTERACTION RULES:
                 action_taken=action_text,
             )
             self.current_metric_value = metric_int
-            if state_issue:
+
+            # Read deduplicated issues from faculty state (US-006)
+            deduped = self.state_manager._faculty_state.get("deduplicated_issues", [])
+            new_issues = deduped[self._last_issue_index:]
+            if new_issues:
+                self.issues_detected.extend(new_issues)
+                self._last_issue_index = len(deduped)
+                issue_detected = new_issues[0]
+            elif state_issue:
+                # Fallback if no faculties are active
                 issue_detected = state_issue
                 self.issues_detected.append(state_issue)
+
             self.logger.info(
                 f"Step {self.step_count}: Blended metric={metric_int}/10, "
                 f"state={emotional_state.value}, "
@@ -498,8 +514,15 @@ CRITICAL BROWSER INTERACTION RULES:
         # Stage 1: Capture browser state
         ctx = await self._capture_browser_state(agent)
 
-        # Stage 2: Extract page context (Phase 1)
-        await self._extract_page_context(agent, ctx["screenshot_b64"], settings)
+        # Stage 2: Extract page context (Phase 1) — pass pre-fetched URL/title to avoid redundant evaluate()
+        ctx_title = ""
+        if ctx["state"] and hasattr(ctx["state"], "title"):
+            ctx_title = ctx["state"].title or ""
+        await self._extract_page_context(
+            agent, ctx["screenshot_b64"], settings,
+            current_url=ctx["current_url"],
+            current_title=ctx_title,
+        )
 
         # Stage 3: Update metrics (Phase 2)
         issue_detected, emotional_state, parsed_metric = self._update_metrics(

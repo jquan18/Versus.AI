@@ -179,9 +179,12 @@ class TestOrchestrator:
                     )
                     tasks.append(task)
 
-            # Run all agents in parallel (each with its own browser)
-            self.logger.info(f"Test {test_id}: Starting {len(tasks)} parallel agents")
-            agent_results = await asyncio.gather(*tasks, return_exceptions=True)
+            # Run agents — use batched mode if >6 agents, otherwise parallel
+            self.logger.info(f"Test {test_id}: Starting {len(tasks)} agents")
+            if len(tasks) > 6:
+                agent_results = await self._run_batched(test_id, tasks, batch_size=6)
+            else:
+                agent_results = await asyncio.gather(*tasks, return_exceptions=True)
 
             # Log any agent-level exceptions
             for i, result in enumerate(agent_results):
@@ -219,6 +222,51 @@ class TestOrchestrator:
                     self.logger.error(f"Test {test_id}: Browser {i} cleanup error: {e}", exc_info=True)
             if browsers:
                 self.logger.info(f"Test {test_id}: Closed {len(browsers)} browsers")
+
+    async def _run_batched(
+        self,
+        test_id: str,
+        all_tasks: list,
+        batch_size: int = 6,
+    ) -> list:
+        """Run agent tasks in batches to stay within memory limits.
+
+        Args:
+            test_id: Test identifier for progress broadcasting
+            all_tasks: Full list of coroutines to run
+            batch_size: Max concurrent agents (default 6 = ~4GB RAM)
+
+        Returns:
+            Aggregated results from all batches
+        """
+        all_results = []
+        total_batches = (len(all_tasks) + batch_size - 1) // batch_size
+
+        for i in range(0, len(all_tasks), batch_size):
+            batch = all_tasks[i:i + batch_size]
+            batch_num = i // batch_size + 1
+
+            self.logger.info(
+                f"Test {test_id}: Running batch {batch_num}/{total_batches} "
+                f"({len(batch)} agents, {i+1}-{i+len(batch)} of {len(all_tasks)})"
+            )
+
+            # Broadcast batch progress
+            await self.connection_manager.broadcast({
+                "type": "batch_progress",
+                "test_id": test_id,
+                "current_batch": batch_num,
+                "total_batches": total_batches,
+                "agents_in_batch": len(batch),
+            })
+
+            batch_results = await asyncio.gather(
+                *batch,
+                return_exceptions=True,
+            )
+            all_results.extend(batch_results)
+
+        return all_results
 
     async def _run_agent(
         self,

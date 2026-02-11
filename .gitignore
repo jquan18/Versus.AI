@@ -97,3 +97,8 @@ docs/
 .agents/
 .agent/
 .cursor/
+AGENTS.md
+.beads/
+.ralph-tui/
+tasks/
+.gitattributes

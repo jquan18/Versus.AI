@@ -146,6 +146,42 @@ export async function stopTest(testId: string): Promise<StopTestResponse> {
 }
 
 // ============================================
+// Population Engine API
+// ============================================
+
+/**
+ * Generate diverse personas from a demographic specification
+ */
+export async function generatePersonas(
+  demographicSpec: string,
+  n: number = 7,
+  useLlm: boolean = false
+): Promise<Persona[]> {
+  const params = new URLSearchParams({
+    demographic_spec: demographicSpec,
+    n: String(n),
+    use_llm: String(useLlm),
+  });
+  const response = await fetch(
+    `${API_BASE_URL}/api/personas/generate?${params}`,
+    { method: 'POST' }
+  );
+  return handleResponse<Persona[]>(response);
+}
+
+/**
+ * Save user-confirmed generated personas to Supabase
+ */
+export async function saveGeneratedPersonas(personas: Persona[]): Promise<Persona[]> {
+  const response = await fetch(`${API_BASE_URL}/api/personas/save-generated`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ personas }),
+  });
+  return handleResponse<Persona[]>(response);
+}
+
+// ============================================
 // API Client Object
 // ============================================
 
@@ -154,6 +190,8 @@ export const apiClient = {
   togglePersona,
   startTest,
   stopTest,
+  generatePersonas,
+  saveGeneratedPersonas,
 };
 
 // ============================================

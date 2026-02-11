@@ -219,31 +219,33 @@ class HybridPageContextExtractor:
     def __init__(self):
         self.logger = logging.getLogger(f"{__name__}.HybridPageContextExtractor")
 
-    async def extract(self, page, screenshot_b64: str = "") -> PageContext:
+    async def extract(self, page, screenshot_b64: str = "", url: str = "", title: str = "") -> PageContext:
         """Extract full page context from the current page.
 
         Args:
             page: browser-use Page object (from agent.browser_session.get_current_page())
             screenshot_b64: Pre-captured screenshot base64 string
+            url: Pre-fetched URL (avoids redundant page.evaluate call)
+            title: Pre-fetched title (avoids redundant page.evaluate call)
 
         Returns:
             PageContext with all extracted signals. On failure, returns
             a partial PageContext with just URL/title and empty collections.
         """
-        # Get basic page info
-        url = ""
-        title = ""
-        try:
-            url_result = await page.evaluate("() => location.href")
-            url = url_result if isinstance(url_result, str) else str(url_result)
-        except Exception:
-            pass
+        # Get basic page info — use pre-fetched values if available
+        if not url:
+            try:
+                url_result = await page.evaluate("() => location.href")
+                url = url_result if isinstance(url_result, str) else str(url_result)
+            except Exception:
+                url = ""
 
-        try:
-            title_result = await page.evaluate("() => document.title")
-            title = title_result if isinstance(title_result, str) else str(title_result)
-        except Exception:
-            pass
+        if not title:
+            try:
+                title_result = await page.evaluate("() => document.title")
+                title = title_result if isinstance(title_result, str) else str(title_result)
+            except Exception:
+                title = ""
 
         # Run the main extraction
         try:
