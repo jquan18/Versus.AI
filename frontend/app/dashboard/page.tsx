@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
-import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState } from '@/app/lib/types';
+import type { Persona, AgentUpdate, TestConfig, TestComplete, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState } from '@/app/lib/types';
 
 import {
   Header,
@@ -16,6 +16,7 @@ import {
   AgentGrid,
   LogModal,
 } from './components';
+import ResultsScorecard from './components/ResultsScorecard';
 import type { StepDef, AIPreset } from './components';
 
 // ============================================
@@ -64,6 +65,8 @@ export default function Dashboard() {
   const [testStopping, setTestStopping] = useState(false);
   const [testId, setTestId] = useState<string | null>(null);
   const [hasTestResults, setHasTestResults] = useState(false);
+  const [testResults, setTestResults] = useState<TestComplete | null>(null);
+  const [showScorecard, setShowScorecard] = useState(true);
 
   // ── WebSocket ──
   const wsRef = useRef<WebSocket | null>(null);
@@ -197,6 +200,8 @@ export default function Dashboard() {
         } else if (message.type === 'test_complete') {
           setTestRunning(false);
           setTestStopping(false);
+          setTestResults(message as TestComplete);
+          setShowScorecard(true);
           // Ensure all agents are marked as completed using the latest ref
           const allAgentKeys = new Set(
             Object.keys(agentUpdatesRef.current).map((k) => `${agentUpdatesRef.current[k].persona}-${normalizeUrl(agentUpdatesRef.current[k].site)}`)
@@ -263,6 +268,8 @@ export default function Dashboard() {
       setTestId(result.test_id);
       setTestRunning(true);
       setHasTestResults(true);
+      setTestResults(null);
+      setShowScorecard(true);
         setAgentUpdates({});
         agentUpdatesRef.current = {};
         setCompletedAgents(new Set());
@@ -357,18 +364,31 @@ export default function Dashboard() {
             totalAgents={totalAgents}
             onStop={stopTest}
             onBackToConfig={handleBackToConfig}
+            showScorecard={!testRunning && !!testResults && showScorecard}
+            onToggleScorecard={() => setShowScorecard((v) => !v)}
           />
 
-          {/* Agent grid — fills all remaining space */}
+          {/* Content area — scorecard or agent grid */}
           <div className="flex-1 min-h-0 px-4 py-3">
-            <AgentGrid
-              personas={personas}
-              agentUpdates={agentUpdates}
-              derivUrl={derivUrl}
-              competitorUrl={competitorUrl}
-              onViewLogs={openLogModal}
-              prevEmotionalStates={prevEmotionalStates}
-            />
+            {!testRunning && testResults && showScorecard ? (
+              <ResultsScorecard
+                testResults={testResults}
+                agentUpdates={agentUpdates}
+                derivUrl={derivUrl}
+                competitorUrl={competitorUrl}
+                personas={personas}
+                onDismiss={() => setShowScorecard(false)}
+              />
+            ) : (
+              <AgentGrid
+                personas={personas}
+                agentUpdates={agentUpdates}
+                derivUrl={derivUrl}
+                competitorUrl={competitorUrl}
+                onViewLogs={openLogModal}
+                prevEmotionalStates={prevEmotionalStates}
+              />
+            )}
           </div>
         </div>
       ) : (

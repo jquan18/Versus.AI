@@ -403,7 +403,8 @@ class TestOrchestrator:
                 "stopped": True,
                 "deriv_completion_rate": 0.0,
                 "competitor_completion_rate": 0.0,
-                "root_causes": []
+                "root_causes": [],
+                "agent_results": [],
             })
 
     async def _generate_llm_stop_summary(self, agent_inst: 'PersonaAgent') -> str:
@@ -587,7 +588,19 @@ Respond with ONLY the summary text, no formatting or labels."""
             "stopped": stopped,
             "deriv_completion_rate": deriv_completion_rate,
             "competitor_completion_rate": competitor_completion_rate,
-            "root_causes": root_causes
+            "root_causes": [rc.model_dump() for rc in root_causes],
+            "agent_results": [
+                {
+                    "persona": r.get("persona"),
+                    "site": r.get("site"),
+                    "completed": r.get("completed", False),
+                    "quit_reason": r.get("quit_reason"),
+                    "steps_taken": r.get("steps_taken", 0),
+                    "final_metric_value": r.get("final_metric_value", 0),
+                    "issues_detected": r.get("issues_detected", []),
+                }
+                for r in valid_results
+            ],
         })
 
     def get_test_status(self, test_id: str) -> Optional[Dict[str, Any]]:

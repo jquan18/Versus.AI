@@ -11,6 +11,8 @@ interface TestStatusBarProps {
   totalAgents: number;
   onStop: () => void;
   onBackToConfig?: () => void;
+  showScorecard?: boolean;
+  onToggleScorecard?: () => void;
 }
 
 function formatElapsed(seconds: number): string {
@@ -29,6 +31,8 @@ export default function TestStatusBar({
   totalAgents,
   onStop,
   onBackToConfig,
+  showScorecard,
+  onToggleScorecard,
 }: Readonly<TestStatusBarProps>) {
   const pct = totalAgents > 0 ? Math.round((completedAgents / totalAgents) * 100) : 0;
 
@@ -125,6 +129,23 @@ export default function TestStatusBar({
             } disabled:opacity-50`}
           >
             {testStopping ? 'Stopping…' : '■ Stop Test'}
+          </button>
+        )}
+        {!testRunning && onToggleScorecard && (
+          <button
+            onClick={onToggleScorecard}
+            className={`px-4 py-1.5 text-[11px] font-semibold rounded-lg border transition-all duration-200 shrink-0 ${
+              showScorecard
+                ? 'text-primary border-primary/30 bg-primary-muted hover:bg-primary/20'
+                : 'text-text-muted border-border/50 bg-surface-active hover:bg-border'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1">
+              <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+              {showScorecard ? 'Live View' : 'Scorecard'}
+            </span>
           </button>
         )}
         {!testRunning && onBackToConfig && (

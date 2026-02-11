@@ -92,11 +92,38 @@ export interface StopTestResponse {
 export type Severity = 'P0' | 'P1' | 'P2';
 
 export interface RootCause {
-  issue: string;
+  issue_id?: string;
+  root_cause: string;
   team: string;
   severity: Severity;
+  affected_component: string;
   reproduction_steps: string[];
   suggested_fix: string;
+  occurrence_count: number;
+  is_recurring: boolean;
+  historical_context?: string | null;
+  related_issues?: RelatedIssue[];
+}
+
+export interface RelatedIssue {
+  issue_id: string;
+  issue_text: string;
+  similarity_score: number;
+  team: string;
+  severity: string;
+  created_at: string;
+  occurrence_count: number;
+  resolved: boolean;
+}
+
+export interface TestCompleteAgentResult {
+  persona: string;
+  site: string;
+  completed: boolean;
+  quit_reason?: string | null;
+  steps_taken: number;
+  final_metric_value: number;
+  issues_detected: string[];
 }
 
 export interface AgentThoughtEntry {
@@ -137,9 +164,11 @@ export interface AgentUpdate {
 export interface TestComplete {
   type: 'test_complete';
   test_id: string;
+  stopped?: boolean;
   deriv_completion_rate: number;
   competitor_completion_rate: number;
   root_causes: RootCause[];
+  agent_results: TestCompleteAgentResult[];
 }
 
 export type WebSocketMessage = AgentUpdate | TestComplete;

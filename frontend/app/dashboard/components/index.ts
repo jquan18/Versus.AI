@@ -14,3 +14,4 @@ export { default as AgentCard } from './AgentCard';
 export { default as AgentGrid } from './AgentGrid';
 export { default as LogModal } from './LogModal';
 export { default as EmptyState } from './EmptyState';
+export { default as ResultsScorecard } from './ResultsScorecard';
