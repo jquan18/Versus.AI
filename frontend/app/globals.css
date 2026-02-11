@@ -300,3 +300,12 @@ body::before {
 .badge-glow {
   text-shadow: 0 0 8px currentColor;
 }
+
+/* Emotional state transition flash */
+@keyframes emotion-flash {
+  0% { transform: scale(1.2); filter: brightness(1.5); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+.emotion-transition {
+  animation: emotion-flash 0.6s ease-out;
+}

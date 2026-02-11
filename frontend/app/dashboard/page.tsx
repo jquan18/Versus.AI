@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
-import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry, NetworkProfile, DeviceProfile } from '@/app/lib/types';
+import type { Persona, AgentUpdate, TestConfig, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState } from '@/app/lib/types';
 
 import {
   Header,
@@ -70,6 +70,11 @@ export default function Dashboard() {
   const [wsConnected, setWsConnected] = useState(false);
   const screenshotMapRef = useRef<Record<string, Record<number, string>>>({});
   const agentUpdatesRef = useRef<Record<string, AgentUpdate>>({});
+
+  // ── Emotional state tracking ──
+  const prevEmotionalStatesRef = useRef<Record<string, string>>({});
+  const emotionalTimelineRef = useRef<Record<string, Record<number, string>>>({});
+  const [prevEmotionalStates, setPrevEmotionalStates] = useState<Record<string, string>>({});
 
   // ── Config state ──
   const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
@@ -151,7 +156,31 @@ export default function Dashboard() {
             screenshotMapRef.current[key][update.step_number] = update.screenshot;
           }
 
+          // Track emotional state transitions for animation
+          if (update.emotional_state) {
+            if (!emotionalTimelineRef.current[key]) {
+              emotionalTimelineRef.current[key] = {};
+            }
+            emotionalTimelineRef.current[key][update.step_number] = update.emotional_state;
+          }
+
           setAgentUpdates((prev) => {
+            const prevUpdate = prev[key];
+            const prevState = prevUpdate?.emotional_state;
+            const newState = update.emotional_state;
+
+            // Detect emotional state transition for animation
+            if (newState && prevState && newState !== prevState) {
+              prevEmotionalStatesRef.current[key] = prevState;
+              setPrevEmotionalStates({ ...prevEmotionalStatesRef.current });
+              // Clear after animation duration
+              const capturedKey = key;
+              setTimeout(() => {
+                prevEmotionalStatesRef.current[capturedKey] = '';
+                setPrevEmotionalStates({ ...prevEmotionalStatesRef.current });
+              }, 800);
+            }
+
             const updated = { ...prev, [key]: update };
             agentUpdatesRef.current = updated;
             return updated;
@@ -234,6 +263,8 @@ export default function Dashboard() {
         agentUpdatesRef.current = {};
         setCompletedAgents(new Set());
         screenshotMapRef.current = {};
+        prevEmotionalStatesRef.current = {};
+        emotionalTimelineRef.current = {};
     } catch (error) {
       console.error('Failed to start test:', error);
       alert('Failed to start test');
@@ -262,9 +293,11 @@ export default function Dashboard() {
     const siteLabel = agentKey.endsWith(normalizedDeriv) ? 'Deriv' : 'Competitor';
 
     const screenshots = screenshotMapRef.current[agentKey] || {};
+    const emotionalTimeline = emotionalTimelineRef.current[agentKey] || {};
     const enrichedHistory = update.thought_history.map((entry) => ({
       ...entry,
       screenshot: screenshots[entry.step_number] || entry.screenshot || '',
+      emotional_state: (entry.emotional_state || emotionalTimeline[entry.step_number] || null) as EmotionalState | null,
     }));
 
     setLogModalTitle(`${personaName} — ${siteLabel}`);
@@ -330,6 +363,7 @@ export default function Dashboard() {
               derivUrl={derivUrl}
               competitorUrl={competitorUrl}
               onViewLogs={openLogModal}
+              prevEmotionalStates={prevEmotionalStates}
             />
           </div>
         </div>

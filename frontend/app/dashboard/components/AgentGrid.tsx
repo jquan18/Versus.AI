@@ -22,6 +22,7 @@ interface AgentGridProps {
   derivUrl: string;
   competitorUrl: string;
   onViewLogs: (agentKey: string) => void;
+  prevEmotionalStates?: Record<string, string>;
 }
 
 /**
@@ -38,6 +39,7 @@ export default function AgentGrid({
   derivUrl,
   competitorUrl,
   onViewLogs,
+  prevEmotionalStates = {},
 }: Readonly<AgentGridProps>) {
   const enabledPersonas = personas.filter((p) => p.enabled);
   const count = enabledPersonas.length;
@@ -91,6 +93,7 @@ export default function AgentGrid({
                 siteColor={siteColor}
                 update={agentUpdates[key]}
                 onViewLogs={() => onViewLogs(key)}
+                prevEmotionalState={prevEmotionalStates[key]}
               />
             );
           })}

@@ -1,7 +1,42 @@
 import React from 'react';
 import Image from 'next/image';
-import type { Persona, AgentUpdate } from '../../lib/types';
+import type { Persona, AgentUpdate, EmotionalState } from '../../lib/types';
 import PersonaIcon from './PersonaIcon';
+
+// Emotional state visual config
+const EMOTIONAL_STATE_CONFIG: Record<string, {
+  label: string;
+  color: string;
+  bgColor: string;
+  borderColor: string;
+  glowColor: string;
+  icon: string;
+  pulse: boolean;
+}> = {
+  calm: { label: 'Calm', color: 'text-emerald-400', bgColor: 'bg-emerald-400/10', borderColor: 'border-emerald-400/20', glowColor: 'rgba(52,211,153,0)', icon: '●', pulse: false },
+  uneasy: { label: 'Uneasy', color: 'text-yellow-400', bgColor: 'bg-yellow-400/10', borderColor: 'border-yellow-400/20', glowColor: 'rgba(250,204,21,0)', icon: '▲', pulse: false },
+  frustrated: { label: 'Frustrated', color: 'text-orange-400', bgColor: 'bg-orange-400/10', borderColor: 'border-orange-400/20', glowColor: 'rgba(251,146,60,0)', icon: '⚠', pulse: false },
+  distressed: { label: 'Distressed', color: 'text-red-400', bgColor: 'bg-red-400/10', borderColor: 'border-red-400/20', glowColor: 'rgba(248,113,113,0.3)', icon: '✖', pulse: true },
+  breaking: { label: 'Breaking', color: 'text-red-500', bgColor: 'bg-red-500/15', borderColor: 'border-red-500/30', glowColor: 'rgba(239,68,68,0.5)', icon: '🔥', pulse: true },
+};
+
+function EmotionalStateBadge({ state, prevState }: Readonly<{ state?: EmotionalState | null; prevState?: string }>) {
+  if (!state) return null;
+  const config = EMOTIONAL_STATE_CONFIG[state];
+  if (!config) return null;
+
+  const isTransition = prevState && prevState !== state;
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full border ${config.color} ${config.bgColor} ${config.borderColor} ${config.pulse ? 'animate-pulse' : ''} ${isTransition ? 'emotion-transition' : ''}`}
+      style={config.pulse ? { boxShadow: `0 0 8px ${config.glowColor}` } : undefined}
+    >
+      <span>{config.icon}</span>
+      <span>{config.label}</span>
+    </span>
+  );
+}
 
 interface AgentCardProps {
   persona: Persona;
@@ -10,6 +45,7 @@ interface AgentCardProps {
   siteColor: 'teal' | 'purple';
   update?: AgentUpdate;
   onViewLogs: () => void;
+  prevEmotionalState?: string;
 }
 
 export default function AgentCard({
@@ -18,6 +54,7 @@ export default function AgentCard({
   siteColor,
   update,
   onViewLogs,
+  prevEmotionalState,
 }: Readonly<AgentCardProps>) {
   const isTeal = siteColor === 'teal';
   const border = isTeal ? 'border-teal/40' : 'border-purple/40';
@@ -48,6 +85,9 @@ export default function AgentCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {update?.emotional_state && (
+            <EmotionalStateBadge state={update.emotional_state} prevState={prevEmotionalState} />
+          )}
           {update && (
             <span className="text-[10px] font-mono text-text-faint tabular-nums bg-surface-active/60 px-1.5 py-0.5 rounded">
               #{update.step_number}
@@ -109,6 +149,16 @@ export default function AgentCard({
               <span className="opacity-60 mr-1">▸</span>
               {update.thought?.slice(0, 80) || 'Processing...'}
             </div>
+
+            {/* Compressed progress — optional */}
+            {update.compressed_progress && (
+              <div className="shrink-0 text-[10px] text-text-faint px-2 py-1 rounded-md bg-surface-active/40 flex items-start gap-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 shrink-0 mt-0.5 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                </svg>
+                <span className="flex-1 min-w-0 truncate">{update.compressed_progress}</span>
+              </div>
+            )}
           </>
         ) : (
           /* Waiting state */

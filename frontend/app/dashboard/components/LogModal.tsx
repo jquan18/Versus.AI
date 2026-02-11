@@ -1,8 +1,36 @@
 import React from 'react';
 import Image from 'next/image';
-import type { AgentThoughtEntry } from '../../lib/types';
+import type { AgentThoughtEntry, EmotionalState } from '../../lib/types';
 import FormattedText from './FormattedText';
 import { MetricPill } from './MetricBar';
+
+// Emotional state visual config
+const EMOTIONAL_STATE_CONFIG: Record<string, {
+  label: string;
+  color: string;
+  bgColor: string;
+  borderColor: string;
+  icon: string;
+}> = {
+  calm: { label: 'Calm', color: 'text-emerald-400', bgColor: 'bg-emerald-400/10', borderColor: 'border-emerald-400/20', icon: '●' },
+  uneasy: { label: 'Uneasy', color: 'text-yellow-400', bgColor: 'bg-yellow-400/10', borderColor: 'border-yellow-400/20', icon: '▲' },
+  frustrated: { label: 'Frustrated', color: 'text-orange-400', bgColor: 'bg-orange-400/10', borderColor: 'border-orange-400/20', icon: '⚠' },
+  distressed: { label: 'Distressed', color: 'text-red-400', bgColor: 'bg-red-400/10', borderColor: 'border-red-400/20', icon: '✖' },
+  breaking: { label: 'Breaking', color: 'text-red-500', bgColor: 'bg-red-500/15', borderColor: 'border-red-500/30', icon: '🔥' },
+};
+
+function EmotionalStateBadge({ state }: Readonly<{ state?: EmotionalState | null }>) {
+  if (!state) return null;
+  const config = EMOTIONAL_STATE_CONFIG[state];
+  if (!config) return null;
+
+  return (
+    <span className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full border ${config.color} ${config.bgColor} ${config.borderColor}`}>
+      <span>{config.icon}</span>
+      <span>{config.label}</span>
+    </span>
+  );
+}
 
 interface LogModalProps {
   open: boolean;
@@ -68,20 +96,49 @@ export default function LogModal({ open, title, entries, onClose }: Readonly<Log
               No thought history recorded yet.
             </div>
           ) : (
-            <div className="relative pl-6">
-              {/* Vertical timeline line */}
-              <div className="absolute left-1.75 top-2 bottom-2 w-px bg-border" />
+            <>
+              {/* Emotional Timeline Bar */}
+              {entries.some(e => !e.is_summary && e.emotional_state) && (
+                <div className="mb-4 p-3 rounded-xl bg-surface-active/40 border border-border/30">
+                  <div className="text-[10px] text-text-faint mb-2 font-medium uppercase tracking-wide">Emotional Timeline</div>
+                  <div className="flex h-2 rounded-full overflow-hidden gap-px bg-surface-active">
+                    {entries.filter(e => !e.is_summary).map((entry, i) => {
+                      const stateKey = entry.emotional_state || 'calm';
+                      const bgMap: Record<string, string> = {
+                        calm: 'bg-emerald-400',
+                        uneasy: 'bg-yellow-400',
+                        frustrated: 'bg-orange-400',
+                        distressed: 'bg-red-400',
+                        breaking: 'bg-red-500',
+                      };
+                      const config = EMOTIONAL_STATE_CONFIG[stateKey];
+                      return (
+                        <div
+                          key={i}
+                          className={`flex-1 ${bgMap[stateKey] || 'bg-border'} ${!entry.emotional_state ? 'opacity-20' : ''} transition-all duration-300`}
+                          title={`Step ${entry.step_number}: ${config?.label || 'Unknown'}`}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-              <div className="space-y-4">
-                {entries.map((entry) =>
-                  entry.is_summary ? (
-                    <SummaryCard key={`summary-${entry.step_number}-${entry.timestamp}`} entry={entry} />
-                  ) : (
-                    <StepCard key={`step-${entry.step_number}-${entry.timestamp}`} entry={entry} />
-                  )
-                )}
+              <div className="relative pl-6">
+                {/* Vertical timeline line */}
+                <div className="absolute left-1.75 top-2 bottom-2 w-px bg-border" />
+
+                <div className="space-y-4">
+                  {entries.map((entry) =>
+                    entry.is_summary ? (
+                      <SummaryCard key={`summary-${entry.step_number}-${entry.timestamp}`} entry={entry} />
+                    ) : (
+                      <StepCard key={`step-${entry.step_number}-${entry.timestamp}`} entry={entry} />
+                    )
+                  )}
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
 
@@ -161,9 +218,12 @@ function StepCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
       <div className="card p-4 transition-all duration-200 hover:border-border">
         {/* Step header */}
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold text-primary bg-primary-muted px-2.5 py-0.5 rounded-md">
-            Step {entry.step_number}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-primary bg-primary-muted px-2.5 py-0.5 rounded-md">
+              Step {entry.step_number}
+            </span>
+            <EmotionalStateBadge state={entry.emotional_state} />
+          </div>
           <span className="text-[11px] text-text-faint font-mono">
             {new Date(entry.timestamp).toLocaleTimeString()}
           </span>
