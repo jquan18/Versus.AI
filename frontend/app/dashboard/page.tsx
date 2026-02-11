@@ -302,37 +302,28 @@ export default function Dashboard() {
   // ============================================
 
   return (
-    <div className="min-h-screen bg-background text-text-primary">
+    <div className="h-screen flex flex-col bg-background text-text-primary overflow-hidden">
       <Header wsConnected={wsConnected} testRunning={testRunning} testStopping={testStopping} />
 
-      <main className="w-full px-6 py-8 space-y-6">
-        {showLiveView ? (
-          /* ─── Live Test View ─── */
-          <div className="space-y-6 animate-fade-in">
-            <TestStatusBar
-              testRunning={testRunning}
-              testStopping={testStopping}
-              aiInstruction={aiInstruction}
-              networkProfile={networkProfile}
-              deviceProfile={deviceProfile}
-              activeAgents={activeAgentCount}
-              completedAgents={completedAgents.size}
-              totalAgents={totalAgents}
-              onStop={stopTest}
-            />
+      {showLiveView ? (
+        /* ─── Live Test View — fills remaining viewport ─── */
+        <div className="flex-1 flex flex-col min-h-0 animate-fade-in">
+          {/* Compact status bar */}
+          <TestStatusBar
+            testRunning={testRunning}
+            testStopping={testStopping}
+            aiInstruction={aiInstruction}
+            networkProfile={networkProfile}
+            deviceProfile={deviceProfile}
+            activeAgents={activeAgentCount}
+            completedAgents={completedAgents.size}
+            totalAgents={totalAgents}
+            onStop={stopTest}
+            onBackToConfig={handleBackToConfig}
+          />
 
-            {/* Column headers */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 px-1">
-              <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-teal shadow-sm shadow-teal/30" />
-                <span className="text-xs font-bold text-teal uppercase tracking-wider">Your Product</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-purple shadow-sm shadow-purple/30" />
-                <span className="text-xs font-bold text-purple uppercase tracking-wider">Competitor</span>
-              </div>
-            </div>
-
+          {/* Agent grid — fills all remaining space */}
+          <div className="flex-1 min-h-0 px-4 py-3">
             <AgentGrid
               personas={personas}
               agentUpdates={agentUpdates}
@@ -340,26 +331,11 @@ export default function Dashboard() {
               competitorUrl={competitorUrl}
               onViewLogs={openLogModal}
             />
-
-            {/* Back to config button (only when test is done) */}
-            {!testRunning && (
-              <div className="flex justify-center pt-6">
-                <button
-                  onClick={handleBackToConfig}
-                  className="group px-6 py-2.5 text-sm font-semibold text-text-muted bg-surface-active hover:bg-border rounded-xl transition-all duration-300 hover:shadow-lg border border-border/50 hover:border-border"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <svg className="w-4 h-4 transition-transform duration-300 group-hover:-translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                    </svg>
-                    Back to Configuration
-                  </span>
-                </button>
-              </div>
-            )}
           </div>
-        ) : (
-          /* ─── Configuration Stepper ─── */
+        </div>
+      ) : (
+        /* ─── Configuration Stepper ─── */
+        <main className="flex-1 overflow-y-auto px-6 py-8 space-y-6">
           <div className="space-y-6 animate-fade-in">
             <Stepper steps={STEPS} currentStep={currentStep} onStepClick={setCurrentStep} />
 
@@ -446,8 +422,8 @@ export default function Dashboard() {
               )}
             </div>
           </div>
-        )}
-      </main>
+        </main>
+      )}
 
       {/* ── Log Modal ── */}
       <LogModal

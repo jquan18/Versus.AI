@@ -2,8 +2,6 @@ import React from 'react';
 import Image from 'next/image';
 import type { Persona, AgentUpdate } from '../../lib/types';
 import PersonaIcon from './PersonaIcon';
-import FormattedText from './FormattedText';
-import MetricBar from './MetricBar';
 
 interface AgentCardProps {
   persona: Persona;
@@ -21,73 +19,51 @@ export default function AgentCard({
   update,
   onViewLogs,
 }: Readonly<AgentCardProps>) {
-  const border =
-    siteColor === 'teal' ? 'border-l-teal' : 'border-l-purple';
-  const accent =
-    siteColor === 'teal' ? 'text-teal' : 'text-purple';
-  const dotBg =
-    siteColor === 'teal' ? 'bg-teal' : 'bg-purple';
-  const dotShadow =
-    siteColor === 'teal' ? 'shadow-teal/40' : 'shadow-purple/40';
-  const glowClass =
-    siteColor === 'teal' ? 'glow-teal' : 'glow-purple';
-  const badgeBg =
-    siteColor === 'teal' ? 'bg-teal-muted border-teal/20' : 'bg-purple-muted border-purple/20';
+  const isTeal = siteColor === 'teal';
+  const border = isTeal ? 'border-teal/40' : 'border-purple/40';
+  const accent = isTeal ? 'text-teal' : 'text-purple';
+  const dotBg = isTeal ? 'bg-teal' : 'bg-purple';
+  let glowClass = '';
+  if (update?.is_done) {
+    glowClass = isTeal ? 'glow-teal' : 'glow-purple';
+  }
 
   return (
     <div
-      className={`card border-l-[3px] ${border} overflow-hidden transition-all duration-300 hover:shadow-lg ${
-        update?.is_done ? glowClass : ''
-      } animate-fade-in`}
+      className={`card border ${border} flex flex-col h-full overflow-hidden transition-all duration-300 ${glowClass} animate-fade-in`}
     >
-      {/* ── Header ── */}
-      <div className="px-4 py-3 border-b border-border/60 bg-surface-hover/20 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="relative">
-            <PersonaIcon icon={persona.icon} className="w-9 h-9" alt={persona.name} />
+      {/* ── Header row ── */}
+      <div className="px-3 py-2 border-b border-border/40 bg-surface-hover/20 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="relative shrink-0">
+            <PersonaIcon icon={persona.icon} className="w-7 h-7" alt={persona.name} />
             {update && !update.is_done && (
-              <div className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${dotBg} animate-pulse border border-surface`} />
+              <div className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ${dotBg} animate-pulse border border-surface`} />
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-bold text-text-primary">{persona.name}</span>
-            <span className={`flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${badgeBg} ${accent}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${dotBg} shadow-sm ${dotShadow}`} />
-              {siteLabel}
-            </span>
+          <div className="min-w-0">
+            <span className="text-xs font-bold text-text-primary block truncate">{persona.name}</span>
+            <span className={`text-[10px] font-medium ${accent} opacity-70`}>{siteLabel}</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {update && (
-            <span className="text-[11px] font-mono text-text-faint tabular-nums bg-surface-active/60 px-2 py-0.5 rounded">
-              Step {update.step_number}
+            <span className="text-[10px] font-mono text-text-faint tabular-nums bg-surface-active/60 px-1.5 py-0.5 rounded">
+              #{update.step_number}
             </span>
           )}
           {update?.is_done && (
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-success-muted text-success border border-success/20 shadow-sm shadow-success/10">
-              ✓ Done
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-success-muted text-success border border-success/20">
+              ✓
             </span>
           )}
           {(update?.thought_history?.length ?? 0) > 0 && (
             <button
               onClick={onViewLogs}
-              className="px-3 py-1 text-[11px] font-semibold text-primary bg-primary-muted hover:bg-primary/20 border border-primary/20 rounded-lg transition-all duration-200 flex items-center gap-1.5 hover:shadow-sm hover:shadow-primary/10"
+              className="px-2 py-0.5 text-[10px] font-semibold text-primary bg-primary-muted hover:bg-primary/20 border border-primary/20 rounded transition-colors"
+              title="View logs"
             >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="h-3 w-3"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                />
-              </svg>
               Logs
             </button>
           )}
@@ -95,60 +71,52 @@ export default function AgentCard({
       </div>
 
       {/* ── Body ── */}
-      <div className="p-4">
+      <div className="flex-1 flex flex-col min-h-0 p-2 gap-2">
         {update ? (
-          <div className="space-y-3">
-            {/* Current URL */}
-            <div className="flex items-center gap-2 text-[11px] text-text-faint font-mono truncate bg-surface-active/40 px-2.5 py-1.5 rounded-lg">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotBg} opacity-60`} />
-              {update.current_url}
-            </div>
-
-            {/* Screenshot */}
-            {update.screenshot && (
-              <div className="relative rounded-xl overflow-hidden border border-border/60 shadow-md">
+          <>
+            {/* Screenshot area — takes remaining space */}
+            <div className="flex-1 min-h-0 relative rounded-lg overflow-hidden border border-border/40 bg-surface-active/30">
+              {update.screenshot ? (
                 <Image
                   src={update.screenshot}
                   alt="Agent screenshot"
-                  width={600}
-                  height={400}
-                  className="w-full"
+                  fill
+                  className="object-cover object-top"
                   unoptimized
                 />
-                {/* Subtle gradient overlay at bottom */}
-                <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-surface/60 to-transparent" />
-              </div>
-            )}
-
-            {/* Thought bubble */}
-            <div className={`bg-surface-hover/60 rounded-xl p-3.5 border-l-2 ${
-              siteColor === 'teal' ? 'border-teal/30' : 'border-purple/30'
-            }`}>
-              <div className={`text-[11px] font-bold mb-1.5 ${accent} opacity-70`}>💭 Thought</div>
-              <FormattedText text={update.thought} className="text-xs text-text-muted leading-relaxed" />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <div className={`w-6 h-6 rounded-full ${dotBg} opacity-10 blur-md animate-pulse`} />
+                  <svg
+                    className="h-4 w-4 animate-spin text-text-faint absolute"
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-60" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                </div>
+              )}
+              {/* Subtle gradient overlay */}
+              <div className="absolute inset-x-0 bottom-0 h-6 bg-linear-to-t from-surface/80 to-transparent" />
             </div>
 
-            {/* Metric */}
-            <MetricBar
-              value={update.metric_value}
-              label={update.metric_name}
-            />
-
-            {/* Issue detected */}
-            {update.issue_detected && (
-              <div className="bg-danger-muted rounded-xl p-3 border border-danger/20 shadow-sm shadow-danger/5">
-                <div className="text-[11px] font-bold text-danger mb-1">⚠ Issue Detected</div>
-                <div className="text-xs text-danger/80 leading-relaxed">{update.issue_detected}</div>
-              </div>
-            )}
-          </div>
+            {/* Live thought ticker — fixed at bottom */}
+            <div className={`shrink-0 text-[11px] text-text-muted truncate px-2 py-1.5 rounded-md bg-surface-hover/60 border-l-2 ${
+              isTeal ? 'border-teal/30' : 'border-purple/30'
+            }`}>
+              <span className="opacity-60 mr-1">▸</span>
+              {update.thought?.slice(0, 80) || 'Processing...'}
+            </div>
+          </>
         ) : (
           /* Waiting state */
-          <div className="flex flex-col items-center justify-center py-12 text-text-faint">
-            <div className="relative mb-3">
+          <div className="flex-1 flex flex-col items-center justify-center text-text-faint gap-2">
+            <div className="relative">
               <div className={`absolute inset-0 rounded-full ${dotBg} opacity-10 blur-md animate-pulse`} />
               <svg
-                className="h-6 w-6 animate-spin relative"
+                className="h-5 w-5 animate-spin relative"
                 xmlns="http://www.w3.org/2000/svg"
                 fill="none"
                 viewBox="0 0 24 24"
@@ -157,7 +125,7 @@ export default function AgentCard({
                 <path className="opacity-60" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
               </svg>
             </div>
-            <span className="text-xs font-medium">Waiting for updates…</span>
+            <span className="text-[10px] font-medium">Waiting…</span>
           </div>
         )}
       </div>
