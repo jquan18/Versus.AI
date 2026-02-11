@@ -608,10 +608,14 @@ CRITICAL BROWSER INTERACTION RULES:
 
         metric_name = self.persona.metric_name.lower()
 
-        # Match patterns: [metric_name: X/10], [metric_name: X], metric_name: X/10
+        # Match patterns: various LLM output formats for metric ratings
         patterns = [
             rf'\[?\s*{re.escape(metric_name)}\s*:\s*(\d+)\s*/\s*10\s*\]?',
             rf'\[?\s*{re.escape(metric_name)}\s*:\s*(\d+)\s*\]',
+            rf'{re.escape(metric_name)}\s+level\s*:\s*(\d+)\s*/\s*10',
+            rf'{re.escape(metric_name)}\s*=\s*(\d+)\s*(?:/\s*10)?',
+            rf'{re.escape(metric_name)}\s*:\s*(\d+)',
+            rf'"{re.escape(metric_name)}"\s*:\s*(\d+)',
         ]
 
         for pattern in patterns:
@@ -765,6 +769,8 @@ CRITICAL BROWSER INTERACTION RULES:
             extend_system_message=self.system_prompt,
             use_vision=True,
             browser_session=self.browser_session,  # Each agent has its own browser
+            llm_timeout=self.persona.browser_config.step_timeout or 120,
+            max_failures=self.persona.browser_config.max_failures or 5,
         )
 
         try:

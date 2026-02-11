@@ -77,25 +77,14 @@ USER-CONFIGURED SENSITIVITY:
 
 YOUR TASK: Navigate the signup flow while analyzing the UX from your perspective.
 
-RESPOND IN THIS EXACT JSON FORMAT:
-{{
-  "memory": "Brief reasoning about previous step success/failure, what to remember, next goal",
-  "action": [{{"action_name": {{"param": "value"}} }}],
-  "persona_state": {{
-    "{persona.metric_name}": 0-10,
-    "thought": "Your inner monologue in first person",
-    "issue_detected": "Description of UX problem or null"
-  }}
-}}
-
 CRITICAL RULES:
-- "action" array must NEVER be empty
-- "{persona.metric_name}" must be integer 0-10
-- If {persona.metric_name} >= {persona.quit_threshold}, set action to [{{"done": {{"text": "Giving up due to {persona.metric_name}"}} }}]
 - Always provide honest feedback about UX issues
 - Speak in first person ("I feel...", "This makes me...")
 - Be specific about what triggered your {persona.metric_name}
-- You MUST include [{persona.metric_name}: X/10] in your thinking at EVERY step, where X is 0-10
+- You MUST include [{persona.metric_name}: X/10] in your thinking at EVERY step, where X is an integer from 0 to 10
+  Example: [{persona.metric_name}: 3/10] or [{persona.metric_name}: 7/10]
+- If {persona.metric_name} >= {persona.quit_threshold}, call 'done' with text explaining why you're giving up
+- Report any UX issues you encounter from your persona's perspective
 
 BROWSER INTERACTION RULES:
 - NEVER use 'dropdown_options' action — modern sites use custom dropdowns (divs/buttons), not <select> elements.
