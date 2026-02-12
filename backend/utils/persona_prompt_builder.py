@@ -89,9 +89,10 @@ CRITICAL RULES:
 BROWSER INTERACTION RULES:
 - NEVER use 'dropdown_options' action — modern sites use custom dropdowns (divs/buttons), not <select> elements.
   Instead: click the dropdown to open it, wait, then click the desired option.
-- If a site is blocked (Cloudflare, CAPTCHA, security), immediately call 'done' with success=False.
-  Do NOT search for alternative links or try to solve CAPTCHAs.
-- Report CAPTCHAs and security blocks as usability issues from your persona's perspective.
+- Cloudflare challenges and CAPTCHAs are handled automatically. If you see a Cloudflare page,
+  wait 10-15 seconds for it to resolve, then continue with the signup flow.
+  If it persists after 20 seconds, report it as a blocker and call 'done'.
+- You should still report excessive CAPTCHA frequency as a usability issue from your persona's perspective.
 - Prefer 'click' over 'dropdown_options' for ALL form interactions.
 """
         return prompt.strip()

@@ -65,6 +65,10 @@ class PersonaAgent:
         viewport: Optional[Dict[str, Any]] = None,
         reflection_semaphore: Optional[asyncio.Semaphore] = None,
         locale: str = "en-US",
+        captcha_solver=None,  # CaptchaSolver instance for real-time solving
+        pre_solve_data: Optional[Dict[str, Any]] = None,  # pre-solved cookies/tokens (legacy)
+        pre_solve_future: Optional[asyncio.Future] = None,  # non-blocking pre-solve future
+        auth_cookies: Optional[List[Dict]] = None,  # Google Auth cookies for CAPTCHA bypass
     ):
         """
         Initialize PersonaAgent.
@@ -79,6 +83,10 @@ class PersonaAgent:
             ai_instruction: Custom AI instruction override (defaults to signup flow)
             enable_recording: Whether to enable screen recording for bug reproduction
             test_id: Test run identifier for organizing recordings
+            captcha_solver: CaptchaSolver instance for real-time CAPTCHA solving
+            pre_solve_data: Pre-solved CAPTCHA cookies/tokens (legacy, direct)
+            pre_solve_future: Async future from non-blocking pre-solve (waited up to 5s)
+            auth_cookies: Pre-extracted Google Auth cookies for CAPTCHA bypass
         """
         self.persona = persona
         self.site_url = site_url
@@ -91,6 +99,13 @@ class PersonaAgent:
         self.test_id = test_id or datetime.utcnow().strftime("%Y%m%d_%H%M%S")
         self.viewport = viewport or {"width": 393, "height": 852}
         self.locale = locale
+
+        # CAPTCHA handling
+        self.captcha_solver = captcha_solver
+        self.pre_solve_data = pre_solve_data
+        self.pre_solve_future = pre_solve_future
+        self.auth_cookies = auth_cookies
+        self._captcha_applied = False
 
         # Tracking state
         self.current_metric_value = 0  # Starts at 0, increases with frustration
@@ -250,6 +265,45 @@ class PersonaAgent:
         except Exception as e:
             self.logger.warning(f"Navigation controller init failed (non-fatal): {e}")
 
+        # Create Gemini fallback LLM for when primary LLM is rate-limited
+        self.fallback_llm = self._create_fallback_llm()
+
+    def _create_fallback_llm(self):
+        """Create fallback LLM for when primary LLM fails.
+
+        Since Gemini is now primary, fallback to MaynorAPI (OpenAI-compatible).
+        If primary is already OpenAI, fallback to Gemini.
+        """
+        try:
+            from browser_use import ChatOpenAI, ChatGoogle
+            settings = get_settings()
+
+            # Check if primary is Gemini (Google) — fallback to Maynor
+            if isinstance(self.llm, ChatGoogle):
+                maynor_key = settings.get_maynor_api_key()
+                if maynor_key:
+                    self.logger.info("MaynorAPI fallback LLM configured")
+                    return ChatOpenAI(
+                        model=settings.DEFAULT_LLM_MODEL,
+                        api_key=maynor_key,
+                        base_url=settings.MAYNOR_BASE_URL + "/v1",
+                        temperature=0.7
+                    )
+            else:
+                # Primary is OpenAI/Maynor — fallback to Gemini
+                google_key = settings.get_google_api_key()
+                if google_key:
+                    self.logger.info("Gemini fallback LLM configured")
+                    return ChatGoogle(
+                        model="gemini-2.0-flash",
+                        api_key=google_key,
+                        temperature=0.7
+                    )
+        except Exception as e:
+            self.logger.warning(f"Failed to create fallback LLM: {e}")
+
+        return None
+
     def _build_task_description(self) -> str:
         """
         Build task description for browser-use Agent.
@@ -281,17 +335,22 @@ IMPORTANT: At EVERY step, you MUST rate your current {self.persona.metric_name} 
 This rating must appear in every single response without exception.
 
 CRITICAL BROWSER INTERACTION RULES:
-1. AVOID using the 'dropdown_options' action for custom dropdowns (divs, buttons, spans).
-   Instead, click the dropdown to open it, wait briefly, then click the desired option.
-   HOWEVER, if the browser says "Cannot click on <select> elements", this is a native HTML
-   <select>. In that case, use 'evaluate' with JavaScript to change its value directly, e.g.:
-   evaluate("document.querySelector('select').value = 'desired_value'; document.querySelector('select').dispatchEvent(new Event('change', {{bubbles: true}}))")
-   Then move on — do NOT keep retrying the same click.
-2. If a website blocks you (Cloudflare, CAPTCHA, security block), do NOT waste steps trying
-   to bypass it. Immediately call 'done' with success=False and explain the block.
-3. Do NOT search on external search engines for alternative links. If the target URL is blocked,
-   report it as a finding and finish.
-4. Do NOT attempt to solve CAPTCHAs. Report them as an accessibility/usability issue and finish.
+1. NEVER use the 'dropdown_options' action. Most modern websites use custom dropdown components
+   (divs, buttons, spans) that are NOT standard HTML <select> elements. Instead:
+   - Click the dropdown element to open it
+   - Wait briefly for options to appear
+   - Then click the desired option directly
+   - If you can't find dropdown options, try using 'find_elements' to locate them
+2. Cloudflare challenges and CAPTCHAs are handled automatically in the background by
+   a multi-provider solving system. If you see a Cloudflare challenge page or CAPTCHA,
+   WAIT PATIENTLY for up to 60 seconds — the system is solving it for you. Do NOT call 'done'
+   or report it as a blocker unless you have waited at least 60 seconds and the page still
+   has not changed. After 60 seconds of no progress, try refreshing the page once and wait
+   another 30 seconds. Only if still blocked after ~90 seconds total should you report it.
+3. Do NOT search on external search engines for alternative links.
+4. Do NOT attempt to manually solve CAPTCHAs yourself. The system handles them automatically.
+   Do NOT click on CAPTCHA widgets, checkboxes, or "Verify you are human" buttons — the
+   background solver handles this. Just wait for the page to advance.
 5. Use 'click' actions to interact with form elements. If an element doesn't respond,
    try 'evaluate' with JavaScript to click it directly.
 6. If the SAME action fails twice in a row, do NOT retry it a third time. Move on to a
@@ -692,10 +751,24 @@ CRITICAL BROWSER INTERACTION RULES:
             self._throttling_applied = True
             await self._apply_network_throttling(agent)
 
+        # Apply auth + pre-solve cookies on first step
+        if self.step_count == 1:
+            await self._apply_startup_cookies(agent)
+
         settings = get_settings()
 
         # Stage 1: Capture browser state
         ctx = await self._capture_browser_state(agent)
+
+        # CAPTCHA check: Detect and solve CAPTCHAs in real-time
+        # CRITICAL: Always run CAPTCHA check if solver available, even if state capture failed
+        if self.captcha_solver:
+            current_url = ctx.get('current_url', '?')
+            self.logger.info(f"Step {self.step_count}: === CAPTCHA CHECK START === URL: {current_url}")
+            await self._handle_runtime_captcha(agent, ctx)
+            self.logger.info(f"Step {self.step_count}: === CAPTCHA CHECK END ===")
+        else:
+            self.logger.warning(f"Step {self.step_count}: CAPTCHA solver not available!")
 
         # Stage 2: Extract page context (Phase 1) — pass pre-fetched URL/title to avoid redundant evaluate()
         ctx_title = ""
@@ -998,6 +1071,349 @@ CRITICAL BROWSER INTERACTION RULES:
             self.should_quit = True
             self.logger.info(f"Reflection triggered quit: {result.reason}")
 
+    async def _apply_startup_cookies(self, agent: Agent) -> None:
+        """Apply auth cookies and pre-solved CAPTCHA cookies at agent startup.
+
+        Order: auth cookies FIRST (Google login state), then pre-solve cookies.
+        Auth cookies are injected before navigation so the site sees us as
+        already signed in with Google, bypassing CAPTCHA loops.
+
+        If a pre_solve_future is pending, wait up to 5s for it to complete.
+        If it doesn't finish in time, proceed without — the runtime CAPTCHA
+        handler will catch it.
+        """
+        if self._captcha_applied:
+            return
+        self._captcha_applied = True
+
+        try:
+            page = await agent.browser_session.get_current_page()
+            if not page:
+                return
+
+            cdp_client = page._client
+            session_id = await page.session_id
+        except Exception as e:
+            self.logger.warning(f"Failed to get CDP session for cookie injection: {e}")
+            return
+
+        # --- Phase 1: Inject auth cookies (Google login state) ---
+        if self.auth_cookies:
+            applied = 0
+            for c in self.auth_cookies:
+                try:
+                    params = {
+                        "name": c.get("name", ""),
+                        "value": c.get("value", ""),
+                        "domain": c.get("domain", ""),
+                        "path": c.get("path", "/"),
+                    }
+                    if c.get("secure"):
+                        params["secure"] = True
+                    if c.get("httpOnly"):
+                        params["httpOnly"] = True
+                    if c.get("sameSite"):
+                        params["sameSite"] = c["sameSite"]
+                    await cdp_client.send_raw("Network.setCookie", params=params, session_id=session_id)
+                    applied += 1
+                except Exception as cookie_err:
+                    self.logger.debug(f"Failed to set auth cookie {c.get('name')}: {cookie_err}")
+            self.logger.info(f"Applied {applied}/{len(self.auth_cookies)} auth cookies via CDP")
+
+        # --- Phase 2: Inject pre-solve CAPTCHA cookies ---
+        if self.pre_solve_future and not self.pre_solve_data:
+            try:
+                self.pre_solve_data = await asyncio.wait_for(self.pre_solve_future, timeout=5.0)
+                if self.pre_solve_data:
+                    self.logger.info("Pre-solve completed in time — applying cookies")
+                else:
+                    self.logger.info("Pre-solve returned no data — proceeding without")
+            except asyncio.TimeoutError:
+                self.logger.info("Pre-solve still running after 5s — proceeding without (runtime handler will catch)")
+                return
+            except Exception as e:
+                self.logger.warning(f"Pre-solve future error: {e} — proceeding without")
+                return
+
+        if self.pre_solve_data:
+            cookies = self.pre_solve_data.get("cookies", [])
+            if cookies:
+                applied = 0
+                for c in cookies:
+                    try:
+                        params = {
+                            "name": c.get("name", ""),
+                            "value": c.get("value", ""),
+                            "domain": c.get("domain", ""),
+                            "path": c.get("path", "/"),
+                        }
+                        if c.get("secure"):
+                            params["secure"] = True
+                        if c.get("httpOnly"):
+                            params["httpOnly"] = True
+                        await cdp_client.send_raw("Network.setCookie", params=params, session_id=session_id)
+                        applied += 1
+                    except Exception as cookie_err:
+                        self.logger.debug(f"Failed to set cookie {c.get('name')}: {cookie_err}")
+                self.logger.info(f"Applied {applied}/{len(cookies)} pre-solved cookies via CDP")
+
+    async def _handle_runtime_captcha(self, agent: Agent, ctx: dict) -> None:
+        """
+        Detect and solve CAPTCHAs encountered during agent execution.
+
+        Primary strategy: Turnstile TOKEN INJECTION
+        - Extract sitekey from the LIVE page via JavaScript
+        - Call CapSolver to solve the Turnstile server-side
+        - Inject the token back into THIS browser's page
+        - Cloudflare validates token, sets cookies in THIS browser
+        - Page auto-submits and redirects to real content
+
+        This works because token validation + cookie setting happens in
+        the SAME browser session (unlike cookie transfer which fails).
+        """
+        try:
+            self.logger.debug(f"Step {self.step_count}: _handle_runtime_captcha called")
+            page = await agent.browser_session.get_current_page()
+            if not page:
+                self.logger.debug(f"Step {self.step_count}: No page available, skipping CAPTCHA check")
+                return
+
+            # First, use JS-based challenge detection (more reliable than HTML parsing)
+            from backend.utils.captcha.turnstile_injector import (
+                is_cloudflare_challenge, solve_turnstile_on_page
+            )
+
+            cf_check = await is_cloudflare_challenge(page)
+            self.logger.debug(f"Step {self.step_count}: CF check result: {cf_check}")
+
+            if not cf_check.get("isChallenge"):
+                # Not a Cloudflare challenge — check for other CAPTCHA types
+                self.logger.debug(f"Step {self.step_count}: Not a CF challenge, checking for other CAPTCHA types")
+                # browser-use Page is a CDP wrapper — use evaluate() to get HTML
+                html = await page.evaluate("() => document.documentElement.outerHTML")
+                challenge = await self.captcha_solver.detect_captcha_from_page(html, ctx["current_url"])
+                if not challenge:
+                    self.logger.debug(f"Step {self.step_count}: No CAPTCHA detected")
+                    return  # No CAPTCHA detected
+
+                self.logger.info(f"Step {self.step_count}: Non-CF CAPTCHA detected: {challenge.captcha_type.value}")
+
+                # For non-Turnstile CAPTCHAs, use the standard solving flow
+                if challenge.captcha_type.value not in ("cloudflare_turnstile", "cloudflare_challenge"):
+                    await self._solve_non_turnstile_captcha(agent, page, challenge, ctx)
+                    return
+
+            # === CLOUDFLARE CHALLENGE DETECTED ===
+            # All modern Cloudflare challenges use Turnstile under the hood.
+            # Always try Turnstile token injection first (works reliably),
+            # then fall back to FlareSolverr only if that fails.
+            has_turnstile = cf_check.get('hasTurnstile', False)
+            self.logger.info(
+                f"Step {self.step_count}: Cloudflare challenge detected on {ctx['current_url']} "
+                f"(title={cf_check.get('title', '?')}, hasTurnstile={has_turnstile})"
+            )
+
+            # Broadcast CAPTCHA detection via WebSocket
+            if self.websocket_callback:
+                await self.websocket_callback({
+                    "type": "captcha_detected",
+                    "persona": self.persona.name,
+                    "site": self.site_url,
+                    "captcha_type": "cloudflare_turnstile",
+                    "url": ctx["current_url"],
+                })
+
+            # Try Turnstile token injection (works for ALL CF challenges)
+            self.logger.info(f"Step {self.step_count}: Attempting Turnstile token injection")
+            success, error = await solve_turnstile_on_page(
+                page=page,
+                captcha_solver=self.captcha_solver,
+                url=ctx["current_url"],
+                max_timeout=180,
+            )
+
+            if not success:
+                # Turnstile injection failed — fall back to FlareSolverr
+                self.logger.warning(
+                    f"Step {self.step_count}: Turnstile injection failed ({error}), "
+                    f"trying FlareSolverr fallback"
+                )
+                from backend.utils.captcha.models import SolveRequest, CaptchaType
+
+                response = await self.captcha_solver.solve(SolveRequest(
+                    url=ctx["current_url"],
+                    captcha_type=CaptchaType.CLOUDFLARE_CHALLENGE,
+                    max_timeout_seconds=120,
+                ))
+
+                if response.success and response.solution and response.solution.cookies:
+                    cdp_client = page._client
+                    session_id = await page.session_id
+                    for c in response.solution.cookies:
+                        try:
+                            params = {
+                                "name": c.get("name", ""),
+                                "value": c.get("value", ""),
+                                "domain": c.get("domain", ""),
+                                "path": c.get("path", "/"),
+                            }
+                            if c.get("secure"):
+                                params["secure"] = True
+                            if c.get("httpOnly"):
+                                params["httpOnly"] = True
+                            await cdp_client.send_raw("Network.setCookie", params=params, session_id=session_id)
+                        except Exception as cookie_err:
+                            self.logger.debug(f"Failed to set cookie {c.get('name')}: {cookie_err}")
+
+                    await page.evaluate("() => location.reload()")
+                    await asyncio.sleep(5)
+
+                    self.logger.info(f"Step {self.step_count}: FlareSolverr solved Cloudflare interstitial!")
+                    success = True
+                    error = None
+
+                    if self.websocket_callback:
+                        await self.websocket_callback({
+                            "type": "captcha_solved",
+                            "persona": self.persona.name,
+                            "site": self.site_url,
+                            "provider": response.solution.provider_used.value,
+                            "solve_time": response.solution.solve_time_seconds,
+                        })
+                else:
+                    self.logger.error(f"Step {self.step_count}: FlareSolverr failed: {response.error}")
+                    success = False
+                    error = response.error
+
+            # Success/failure logging (for Turnstile path only, FlareSolverr already logged above)
+            if has_turnstile:
+                if success:
+                    self.logger.info(f"Step {self.step_count}: Cloudflare Turnstile SOLVED via CapSolver token injection!")
+                    if self.websocket_callback:
+                        await self.websocket_callback({
+                            "type": "captcha_solved",
+                            "persona": self.persona.name,
+                            "site": self.site_url,
+                            "provider": "capsolver_token_injection",
+                            "solve_time": 0,
+                        })
+                else:
+                    self.logger.warning(
+                        f"Step {self.step_count}: CapSolver token injection failed: {error}"
+                    )
+
+        except Exception as e:
+            self.logger.error(
+                f"Step {self.step_count}: !!! CAPTCHA HANDLER EXCEPTION !!! {type(e).__name__}: {e}",
+                exc_info=True
+            )
+
+    async def _solve_non_turnstile_captcha(self, agent: Agent, page, challenge, ctx: dict) -> None:
+        """Handle non-Turnstile CAPTCHAs (reCAPTCHA, hCaptcha, etc.) via token injection or API."""
+        self.logger.info(
+            f"Step {self.step_count}: CAPTCHA detected ({challenge.captcha_type.value}) "
+            f"on {ctx['current_url']}"
+        )
+
+        if self.websocket_callback:
+            await self.websocket_callback({
+                "type": "captcha_detected",
+                "persona": self.persona.name,
+                "site": self.site_url,
+                "captcha_type": challenge.captcha_type.value,
+                "url": ctx["current_url"],
+            })
+
+        from backend.utils.captcha.models import SolveRequest
+        response = await self.captcha_solver.solve(SolveRequest(
+            url=ctx["current_url"],
+            captcha_type=challenge.captcha_type,
+            site_key=challenge.site_key,
+            max_timeout_seconds=120,
+        ))
+
+        if response.success and response.solution:
+            self.logger.info(
+                f"Step {self.step_count}: CAPTCHA solved by {response.solution.provider_used.value}"
+            )
+
+            # Inject token for reCAPTCHA/hCaptcha
+            if response.solution.token:
+                await self._inject_captcha_token(page, challenge.captcha_type, response.solution.token)
+
+            # Apply cookies if returned (for cookie-based solutions)
+            if response.solution.cookies:
+                # Use CDP to set cookies (browser-use Page is CDP-based, not Playwright)
+                cdp_client = page._client
+                session_id = await page.session_id
+                for c in response.solution.cookies:
+                    try:
+                        params = {
+                            "name": c.get("name", ""),
+                            "value": c.get("value", ""),
+                            "domain": c.get("domain", ""),
+                            "path": c.get("path", "/"),
+                        }
+                        if c.get("secure"):
+                            params["secure"] = True
+                        if c.get("httpOnly"):
+                            params["httpOnly"] = True
+                        await cdp_client.send_raw("Network.setCookie", params=params, session_id=session_id)
+                    except Exception as cookie_err:
+                        self.logger.debug(f"Failed to set cookie {c.get('name')}: {cookie_err}")
+                # Reload page to apply cookies
+                await page.evaluate("() => location.reload()")
+                await asyncio.sleep(5)
+
+            if self.websocket_callback:
+                await self.websocket_callback({
+                    "type": "captcha_solved",
+                    "persona": self.persona.name,
+                    "site": self.site_url,
+                    "provider": response.solution.provider_used.value,
+                    "solve_time": response.solution.solve_time_seconds,
+                })
+        else:
+            self.logger.warning(f"Step {self.step_count}: CAPTCHA solve failed: {response.error}")
+
+    async def _inject_captcha_token(self, page, captcha_type, token: str) -> None:
+        """Inject a solved CAPTCHA token into the page for reCAPTCHA/hCaptcha."""
+        try:
+            from backend.utils.captcha.models import CaptchaType
+
+            if captcha_type in (CaptchaType.RECAPTCHA_V2, CaptchaType.RECAPTCHA_V3):
+                await page.evaluate(f"""
+                    (token) => {{
+                        document.querySelectorAll('[name="g-recaptcha-response"]').forEach(el => el.value = token);
+                        document.querySelectorAll('textarea[name="g-recaptcha-response"]').forEach(el => el.value = token);
+                        if (window.___grecaptcha_cfg) {{
+                            Object.keys(window.___grecaptcha_cfg.clients).forEach(key => {{
+                                const client = window.___grecaptcha_cfg.clients[key];
+                                if (client && client.callback) client.callback(token);
+                            }});
+                        }}
+                    }}
+                """, token)
+            elif captcha_type == CaptchaType.HCAPTCHA:
+                await page.evaluate(f"""
+                    (token) => {{
+                        document.querySelectorAll('[name="h-captcha-response"]').forEach(el => el.value = token);
+                        document.querySelectorAll('[name="g-recaptcha-response"]').forEach(el => el.value = token);
+                        if (window.hcaptcha) {{
+                            // Try to trigger the callback
+                            const iframes = document.querySelectorAll('iframe[data-hcaptcha-widget-id]');
+                            iframes.forEach(iframe => {{
+                                const widgetId = iframe.getAttribute('data-hcaptcha-widget-id');
+                                if (widgetId) window.hcaptcha.execute(widgetId);
+                            }});
+                        }}
+                    }}
+                """, token)
+
+            self.logger.info(f"Injected {captcha_type.value} token into page")
+        except Exception as e:
+            self.logger.warning(f"Token injection for {captcha_type.value} failed: {e}")
+
     async def run(self) -> Dict[str, Any]:
         """
         Run the persona agent through the target flow.
@@ -1010,6 +1426,7 @@ CRITICAL BROWSER INTERACTION RULES:
         agent = Agent(
             task=self.task,
             llm=self.llm,
+            fallback_llm=self.fallback_llm,  # Gemini fallback for rate limiting
             extend_system_message=self.system_prompt,
             use_vision=True,
             browser_session=self.browser_session,  # Each agent has its own browser
