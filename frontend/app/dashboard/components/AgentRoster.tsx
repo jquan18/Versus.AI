@@ -17,26 +17,27 @@ function ToggleSwitch({
   checked,
   onChange,
   disabled,
+  label,
 }: {
   checked: boolean;
   onChange: () => void;
   disabled?: boolean;
+  label: string;
 }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={`Toggle ${label}`}
       onClick={onChange}
       disabled={disabled}
-      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-        checked ? 'bg-primary' : 'bg-slate-700'
-      }`}
+      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${checked ? 'bg-primary' : 'bg-slate-700'
+        }`}
     >
       <span
-        className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-          checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
-        }`}
+        className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
+          }`}
       />
     </button>
   );
@@ -74,11 +75,10 @@ export default function AgentRoster({
           return (
             <div
               key={persona.id}
-              className={`rounded-xl p-4 transition-all cursor-pointer ${
-                isActive
-                  ? 'border-2 border-primary shadow-glow-sm bg-surface-dark'
-                  : 'border border-slate-700/50 bg-surface-dark/50 opacity-70 hover:opacity-100 hover:border-slate-600'
-              }`}
+              className={`rounded-xl p-4 transition-all cursor-pointer ${isActive
+                ? 'border-2 border-primary shadow-glow-sm bg-surface-dark'
+                : 'border border-slate-700/50 bg-surface-dark/50 opacity-70 hover:opacity-100 hover:border-slate-600'
+                }`}
               onClick={() => !disabled && onTogglePersona(persona.id)}
             >
               <div className="flex items-start gap-3">
@@ -102,6 +102,7 @@ export default function AgentRoster({
                       checked={isActive}
                       onChange={() => onTogglePersona(persona.id)}
                       disabled={disabled}
+                      label={persona.name}
                     />
                   </div>
 

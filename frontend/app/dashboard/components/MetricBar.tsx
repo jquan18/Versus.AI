@@ -1,3 +1,5 @@
+'use client';
+
 import React from 'react';
 
 interface MetricBarProps {
@@ -15,9 +17,8 @@ function getMetricColor(value: number): { text: string; bg: string; barBg: strin
 export function MetricPill({ value }: { value: number }) {
   const { text, bg } = getMetricColor(value);
   return (
-    <span className={`text-xs font-bold font-mono px-3 py-1 rounded-full border ${text} ${bg} ${
-      value >= 7 ? 'border-danger/20' : value >= 4 ? 'border-warning/20' : 'border-success/20'
-    }`}>
+    <span className={`text-xs font-bold font-mono px-3 py-1 rounded-full border ${text} ${bg} ${value >= 7 ? 'border-danger/20' : value >= 4 ? 'border-warning/20' : 'border-success/20'
+      }`}>
       {value}/10
     </span>
   );

@@ -40,11 +40,10 @@ function UrlInput({
           {label}
         </label>
         <span
-          className={`text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
-            hasValue
-              ? 'text-success bg-success/10'
-              : 'text-warning bg-warning/10'
-          }`}
+          className={`text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${hasValue
+            ? 'text-success bg-success/10'
+            : 'text-warning bg-warning/10'
+            }`}
         >
           {hasValue ? 'VERIFIED' : 'PENDING'}
         </span>
@@ -151,9 +150,28 @@ export default function TacticalSetup({
 
         {/* AI Task Instruction */}
         <div className="space-y-2">
-          <label className="text-[10px] font-mono uppercase tracking-widest text-text-faint">
-            AI Task Instruction
-          </label>
+          <div className="flex items-center justify-between">
+            <label className="text-[10px] font-mono uppercase tracking-widest text-text-faint">
+              AI Task Instruction
+            </label>
+            <div className="flex gap-2">
+              {[
+                { label: 'Signup Flow', text: 'Go to /signup. Create account with valid credentials. Verify success.' },
+                { label: 'Checkout Stress', text: 'Add random item to cart. Proceed to checkout. Trigger 3 validation errors then fix.' },
+                { label: 'Exploratory', text: 'Browse homepage for 2 minutes. Click 5 random links. Report dead ends.' },
+              ].map((template) => (
+                <button
+                  key={template.label}
+                  type="button"
+                  onClick={() => !disabled && onAiInstructionChange(template.text)}
+                  disabled={disabled}
+                  className="text-[10px] uppercase tracking-wider text-primary hover:text-white border border-primary/20 hover:border-primary px-2 py-0.5 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {template.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <textarea
             value={aiInstruction}
             onChange={(e) => onAiInstructionChange(e.target.value)}

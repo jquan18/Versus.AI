@@ -2,6 +2,7 @@
 
 import React from 'react';
 import type { AgentUpdate, Persona } from '../../lib/types';
+import { normalizeUrl } from '../../lib/utils';
 import BattleAgentCard from './BattleAgentCard';
 import type { LogEntry } from './LogTerminal';
 
@@ -11,10 +12,6 @@ interface LiveBattleFeedProps {
   derivUrl: string;
   competitorUrl: string;
   onViewLogs: (persona: string, site: string) => void;
-}
-
-function normalizeUrl(url: string): string {
-  return url.replace(/^https?:\/\//, '').replace(/\/+$/, '');
 }
 
 function thoughtHistoryToLogEntries(update: AgentUpdate): LogEntry[] {

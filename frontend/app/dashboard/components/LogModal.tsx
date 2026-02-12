@@ -51,6 +51,14 @@ interface LogModalProps {
 }
 
 export default function LogModal({ open, title, entries, onClose }: Readonly<LogModalProps>) {
+  // Global escape key handler — works regardless of focus position
+  React.useEffect(() => {
+    if (!open) return;
+    const handleEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -60,13 +68,11 @@ export default function LogModal({ open, title, entries, onClose }: Readonly<Log
       aria-modal="true"
       aria-label={`Thought history for ${title}`}
       onClick={onClose}
-      onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
     >
       <div
         className="bg-background rounded-xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-primary/20 animate-scale-in"
         style={{ boxShadow: '0 0 15px rgba(13, 166, 242, 0.15)' }}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-primary/20 bg-surface-darker/50">
@@ -184,11 +190,10 @@ function SummaryCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
         <div className="flex flex-wrap gap-2 mb-3">
           {entry.evaluation && (
             <span
-              className={`text-[10px] font-mono font-medium px-2.5 py-1 rounded-full border ${
-                entry.evaluation.startsWith('Completed')
+              className={`text-[10px] font-mono font-medium px-2.5 py-1 rounded-full border ${entry.evaluation.startsWith('Completed')
                   ? 'bg-success/10 text-success border-success/20'
                   : 'bg-danger/10 text-danger border-danger/20'
-              }`}
+                }`}
             >
               {entry.evaluation}
             </span>
@@ -212,13 +217,11 @@ function StepCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
   return (
     <div className="relative">
       {/* Timeline dot */}
-      <div className={`absolute -left-6 top-4 w-3 h-3 rounded-full border-2 z-10 ${
-        isVisualIssue ? 'bg-purple/30 border-purple/50' : 'bg-primary/30 border-primary/50'
-      }`} />
+      <div className={`absolute -left-6 top-4 w-3 h-3 rounded-full border-2 z-10 ${isVisualIssue ? 'bg-purple/30 border-purple/50' : 'bg-primary/30 border-primary/50'
+        }`} />
 
-      <div className={`card p-4 transition-all duration-200 hover:border-primary/40 ${
-        isVisualIssue ? 'border-l-2 border-l-purple' : ''
-      }`}>
+      <div className={`card p-4 transition-all duration-200 hover:border-primary/40 ${isVisualIssue ? 'border-l-2 border-l-purple' : ''
+        }`}>
         {/* Step header */}
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">

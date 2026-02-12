@@ -77,8 +77,8 @@
 
 /* ── Font variables: @theme inline because they reference runtime var() ── */
 @theme inline {
-  --font-display: var(--font-space-grotesk), 'Space Grotesk', system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), 'JetBrains Mono', monospace;
+  --font-display: var(--font-display), 'Space Grotesk', system-ui, sans-serif;
+  --font-mono: var(--font-mono), 'JetBrains Mono', monospace;
 }
 
 /* ══════════════════════════════════════════════════════════

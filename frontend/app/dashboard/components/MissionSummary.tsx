@@ -95,7 +95,7 @@ export default function MissionSummary({
 
         {/* Authorization text */}
         <p className="text-[10px] font-mono text-primary/40 text-center">
-          // AUTHORIZATION REQUIRED //
+          {'// AUTHORIZATION REQUIRED //'}
         </p>
 
         {/* INITIATE SIEGE button */}

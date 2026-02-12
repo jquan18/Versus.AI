@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
+import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import type { Persona, AgentUpdate, TestConfig, TestComplete, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState } from '@/app/lib/types';
 
 import {
@@ -16,19 +17,7 @@ import {
   LogModal,
 } from './components';
 
-// ============================================
-// Helpers
-// ============================================
 
-function normalizeUrl(url: string): string {
-  return url.replace(/\/+$/, '');
-}
-
-function formatElapsed(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 // ============================================
 // Dashboard Page
@@ -81,8 +70,8 @@ export default function Dashboard() {
   // Determine current view
   const view: 'setup' | 'battle' | 'debrief' =
     testRunning ? 'battle' :
-    testResults ? 'debrief' :
-    'setup';
+      testResults ? 'debrief' :
+        'setup';
 
   // Compute global frustration (average of all current metric_values)
   const globalFrustration = activeAgentCount > 0

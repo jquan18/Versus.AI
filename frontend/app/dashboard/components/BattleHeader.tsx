@@ -48,7 +48,7 @@ export default function BattleHeader({
         <div className="absolute right-0 inset-y-0 w-8 bg-gradient-to-l from-surface-dark to-transparent z-10" />
         <div className="whitespace-nowrap flex gap-8 text-xs font-mono text-primary/80 animate-marquee">
           {tickerItems.map((entry, i) => (
-            <span key={i} className="shrink-0">
+            <span key={`${i}-${entry.substring(0, 10)}`} className="shrink-0">
               [LOG] {entry}
             </span>
           ))}

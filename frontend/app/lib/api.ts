@@ -1,10 +1,10 @@
 import { API_BASE_URL } from './constants';
-import type { 
-  Persona, 
-  TestConfig, 
-  TestStatusData, 
+import type {
+  Persona,
+  TestConfig,
+  TestStatusData,
   StartTestResponse,
-  StopTestResponse 
+  StopTestResponse
 } from './types';
 
 // ============================================
@@ -44,11 +44,7 @@ async function handleResponse<T>(response: Response): Promise<T> {
 export async function fetchPersonas(): Promise<Persona[]> {
   try {
     const url = `${API_BASE_URL}/api/personas`;
-    console.log('[API] fetchPersonas - URL:', url);
-
     const response = await fetch(url, { cache: 'no-store' });
-
-    console.log('[API] fetchPersonas - Response status:', response.status);
     return handleResponse<Persona[]>(response);
   } catch (error) {
     console.error('[API] fetchPersonas - Fetch failed:', error);

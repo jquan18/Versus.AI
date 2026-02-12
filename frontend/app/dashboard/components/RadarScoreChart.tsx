@@ -10,6 +10,14 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 
+// Design token references — keep in sync with globals.css / MASTER_DESIGN.md §2
+const CHART_COLORS = {
+  grid: '#1e3a4a',      // --color-surface-hover
+  primary: '#0da6f2',   // --color-primary
+  competitor: '#ec4899', // --color-magenta
+  tickText: '#94a3b8',  // --color-text-muted
+} as const;
+
 interface RadarScoreChartProps {
   yourScores: {
     speed: number;
@@ -39,27 +47,28 @@ export default function RadarScoreChart({ yourScores, competitorScores }: RadarS
   return (
     <ResponsiveContainer width="100%" height={300}>
       <RadarChart cx="50%" cy="50%" outerRadius="80%" data={data}>
-        <PolarGrid stroke="#1e3a4a" />
+        <PolarGrid stroke={CHART_COLORS.grid} />
         <PolarAngleAxis
           dataKey="dimension"
-          tick={{ fill: '#94a3b8', fontSize: 10 }}
+          tick={{ fill: CHART_COLORS.tickText, fontSize: 10 }}
         />
         <PolarRadiusAxis tick={false} axisLine={false} />
         <Radar
           name="Your Flow"
           dataKey="yours"
-          stroke="#0da6f2"
-          fill="#0da6f2"
+          stroke={CHART_COLORS.primary}
+          fill={CHART_COLORS.primary}
           fillOpacity={0.3}
         />
         <Radar
           name="Competitor"
           dataKey="competitor"
-          stroke="#ec4899"
-          fill="#ec4899"
+          stroke={CHART_COLORS.competitor}
+          fill={CHART_COLORS.competitor}
           fillOpacity={0.2}
         />
       </RadarChart>
     </ResponsiveContainer>
   );
 }
+
