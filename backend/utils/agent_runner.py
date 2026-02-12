@@ -391,12 +391,28 @@ CRITICAL BROWSER INTERACTION RULES:
         memory, next_goal, action_text, screenshot_b64.
         """
         # Get browser state (includes screenshot)
+        # Use timeout to avoid hanging when CDP screenshot capture is slow
+        # (common with network-throttled pages that haven't fully rendered)
         state = None
         current_url = self.site_url
         try:
-            state = await agent.browser_session.get_browser_state_summary(include_screenshot=True)
+            state = await asyncio.wait_for(
+                agent.browser_session.get_browser_state_summary(include_screenshot=True),
+                timeout=10.0,
+            )
             if state:
                 current_url = state.url or self.site_url
+        except asyncio.TimeoutError:
+            self.logger.warning("Browser state timed out (10s) — retrying without screenshot")
+            try:
+                state = await asyncio.wait_for(
+                    agent.browser_session.get_browser_state_summary(include_screenshot=False),
+                    timeout=5.0,
+                )
+                if state:
+                    current_url = state.url or self.site_url
+            except Exception as e2:
+                self.logger.warning(f"Browser state retry also failed: {e2}")
         except Exception as e:
             self.logger.warning(f"Failed to get browser state: {e}")
 
@@ -459,12 +475,17 @@ CRITICAL BROWSER INTERACTION RULES:
         if not screenshot_b64:
             try:
                 if agent.browser_session:
-                    raw_bytes = await agent.browser_session.take_screenshot()
+                    raw_bytes = await asyncio.wait_for(
+                        agent.browser_session.take_screenshot(),
+                        timeout=8.0,
+                    )
                     if raw_bytes:
                         b64_str = base64.b64encode(raw_bytes).decode('utf-8')
                         raw_data_uri = f"data:image/png;base64,{b64_str}"
                         screenshot_b64 = self._resize_screenshot(raw_data_uri)
                         del raw_bytes, b64_str, raw_data_uri
+            except asyncio.TimeoutError:
+                self.logger.warning(f"Step {self.step_count}: Screenshot fallback timed out (8s)")
             except Exception as e:
                 self.logger.error(f"Step {self.step_count}: Screenshot fallback error: {e}")
 

@@ -165,8 +165,8 @@ class TestOrchestrator:
                         deterministic_rendering=False, # DO NOT enable (increases bot detection)
                         enable_default_extensions=True, # Loads uBlock Origin, ClearURLs, etc.
                         wait_between_actions=0.5,      # Slower = more human-like (default 0.1)
-                        minimum_wait_page_load_time=0.5,
-                        wait_for_network_idle_page_load_time=1.0,
+                        minimum_wait_page_load_time=1.0,   # Allow more time for throttled pages
+                        wait_for_network_idle_page_load_time=3.0,  # 4G throttling needs longer idle wait
                         highlight_elements=False,      # Don't highlight (looks robotic)
                         args=[
                             '--disable-blink-features=AutomationControlled',
