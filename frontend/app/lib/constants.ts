@@ -48,25 +48,25 @@ export interface ArchetypeStyle {
 }
 
 export const ARCHETYPE_COLORS: Record<string, ArchetypeStyle> = {
-  accessibility_focused: { 
-    bg: 'bg-purple-100', 
-    text: 'text-purple-800', 
-    border: 'border-purple-300' 
+  accessibility_focused: {
+    bg: 'bg-purple/10',
+    text: 'text-purple',
+    border: 'border-purple/30'
   },
-  speed_focused: { 
-    bg: 'bg-blue-100', 
-    text: 'text-blue-800', 
-    border: 'border-blue-300' 
+  speed_focused: {
+    bg: 'bg-primary-muted',
+    text: 'text-primary',
+    border: 'border-primary/30'
   },
-  security_focused: { 
-    bg: 'bg-green-100', 
-    text: 'text-green-800', 
-    border: 'border-green-300' 
+  security_focused: {
+    bg: 'bg-success-muted',
+    text: 'text-success',
+    border: 'border-success/30'
   },
-  custom: { 
-    bg: 'bg-gray-100', 
-    text: 'text-gray-800', 
-    border: 'border-gray-300' 
+  custom: {
+    bg: 'bg-slate-700/20',
+    text: 'text-text-secondary',
+    border: 'border-slate-700/30'
   },
 } as const;
 
@@ -81,20 +81,20 @@ export interface MetricThreshold {
 }
 
 export const METRIC_THRESHOLDS: Record<string, MetricThreshold> = {
-  low: { 
-    max: 3, 
-    color: 'text-green-500', 
-    bg: 'bg-green-500' 
+  low: {
+    max: 3,
+    color: 'text-success',
+    bg: 'bg-success'
   },
-  medium: { 
-    max: 6, 
-    color: 'text-yellow-500', 
-    bg: 'bg-yellow-500' 
+  medium: {
+    max: 6,
+    color: 'text-warning',
+    bg: 'bg-warning'
   },
-  high: { 
-    max: 10, 
-    color: 'text-red-500', 
-    bg: 'bg-red-500' 
+  high: {
+    max: 10,
+    color: 'text-danger',
+    bg: 'bg-danger'
   },
 } as const;
 
@@ -143,9 +143,9 @@ export const EVALUATION_METRICS: Record<string, EvaluationMetricConfig> = {
 } as const;
 
 export function getEvalMetricColor(value: number, goodThreshold: number): { text: string; bg: string } {
-  if (value >= goodThreshold) return { text: 'text-emerald-400', bg: 'bg-emerald-500' };
-  if (value >= goodThreshold * 0.5) return { text: 'text-yellow-400', bg: 'bg-yellow-500' };
-  return { text: 'text-red-400', bg: 'bg-red-500' };
+  if (value >= goodThreshold) return { text: 'text-success', bg: 'bg-success' };
+  if (value >= goodThreshold * 0.5) return { text: 'text-warning', bg: 'bg-warning' };
+  return { text: 'text-danger', bg: 'bg-danger' };
 }
 
 // ============================================

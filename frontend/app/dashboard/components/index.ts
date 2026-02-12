@@ -1,17 +1,30 @@
+// ── Shared Primitives ──
 export { default as Header } from './Header';
 export { default as PersonaIcon } from './PersonaIcon';
 export { default as FormattedText } from './FormattedText';
 export { default as MetricBar, MetricPill } from './MetricBar';
-export { default as Stepper } from './Stepper';
-export type { StepDef } from './Stepper';
-export { default as URLConfig } from './URLConfig';
-export { default as TaskConfig } from './TaskConfig';
-export type { AIPreset } from './TaskConfig';
-export { default as PersonaSelector } from './PersonaSelector';
-export { default as ReviewLaunch } from './ReviewLaunch';
-export { default as TestStatusBar } from './TestStatusBar';
-export { default as AgentCard } from './AgentCard';
-export { default as AgentGrid } from './AgentGrid';
+export { default as StatusBadge } from './StatusBadge';
+export { default as FrustrationBar } from './FrustrationBar';
+export { default as PanelCard } from './PanelCard';
+export { default as SimulatedViewport } from './SimulatedViewport';
+export { default as LogTerminal } from './LogTerminal';
+export type { LogEntry } from './LogTerminal';
+
+// ── Mission Control (Setup) ──
+export { default as TacticalSetup } from './TacticalSetup';
+export { default as AgentRoster } from './AgentRoster';
+export { default as MissionSummary } from './MissionSummary';
+
+// ── Live Battle Feed ──
+export { default as BattleHeader } from './BattleHeader';
+export { default as BattleAgentCard } from './BattleAgentCard';
+export { default as LiveBattleFeed } from './LiveBattleFeed';
+
+// ── Post-Battle Debrief ──
+export { default as RadarScoreChart } from './RadarScoreChart';
+export { default as PersonaDropoff } from './PersonaDropoff';
+export { default as ActionableInsights } from './ActionableInsights';
+export { default as PostBattleDebrief } from './PostBattleDebrief';
+
+// ── Modals ──
 export { default as LogModal } from './LogModal';
-export { default as EmptyState } from './EmptyState';
-export { default as ResultsScorecard } from './ResultsScorecard';

@@ -1,3 +1,5 @@
+'use client';
+
 import React from 'react';
 
 interface HeaderProps {
@@ -8,76 +10,93 @@ interface HeaderProps {
 
 export default function Header({ wsConnected, testRunning, testStopping }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-xl">
-      {/* Subtle top gradient line */}
+    <header className="sticky top-0 z-40 border-b border-primary/20 bg-surface-darker/90 backdrop-blur-md">
+      {/* Top glow line */}
       <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-primary/50 to-transparent" />
-      
-      <div className="w-full px-6 h-16 flex items-center justify-between">
+
+      <div className="max-w-[1600px] mx-auto px-6 h-16 flex items-center justify-between">
         {/* Left: Brand */}
-        <div className="flex items-center gap-3 group">
-          <div className="relative">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary to-purple flex items-center justify-center text-sm font-bold text-white shadow-lg shadow-primary/20 group-hover:shadow-primary/40 transition-all duration-300">
-              V
-            </div>
-            <div className="absolute -inset-0.5 rounded-xl bg-gradient-to-br from-primary to-purple opacity-0 group-hover:opacity-20 blur transition-opacity duration-300" />
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded bg-primary/20 border border-primary shadow-glow-sm flex items-center justify-center">
+            <span className="material-icons text-primary text-lg">token</span>
           </div>
           <div>
-            <h1 className="text-base font-bold leading-none gradient-text">Versus.AI</h1>
-            <p className="text-[11px] text-text-faint leading-none mt-1 tracking-wide uppercase">
-              Competitive UX Intelligence
+            <h1 className="font-bold text-lg tracking-wider text-white">
+              VERSUS<span className="text-primary">.AI</span>
+            </h1>
+            <p className="text-[10px] text-primary/60 font-mono tracking-[0.2em] uppercase">
+              Autonomous Mission Control
             </p>
           </div>
         </div>
 
-        {/* Right: Status badges */}
-        <div className="flex items-center gap-2.5">
-          {/* Connection badge */}
-          <div
-            className={`flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full border backdrop-blur-sm transition-all duration-300 ${
-              wsConnected
-                ? 'bg-success-muted text-success border-success/20 shadow-sm shadow-success/10'
-                : 'bg-danger-muted text-danger border-danger/20 shadow-sm shadow-danger/10'
-            }`}
-          >
-            <span className="relative flex h-2 w-2">
+        {/* Right: Status + Actions */}
+        <div className="flex items-center gap-6">
+          {/* System Status */}
+          <div className="flex flex-col items-end">
+            <div className="flex items-center gap-2">
               <span
-                className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                  wsConnected ? 'bg-success animate-ping' : 'bg-danger'
+                className={`w-2 h-2 rounded-full ${
+                  wsConnected
+                    ? 'bg-success shadow-glow-success animate-pulse'
+                    : 'bg-danger'
                 }`}
               />
               <span
-                className={`relative inline-flex h-2 w-2 rounded-full ${
-                  wsConnected ? 'bg-success' : 'bg-danger'
+                className={`text-xs font-mono ${
+                  wsConnected ? 'text-success' : 'text-danger'
                 }`}
-              />
-            </span>
-            {wsConnected ? 'Connected' : 'Disconnected'}
+              >
+                {wsConnected ? 'SYSTEM: ONLINE' : 'SYSTEM: OFFLINE'}
+              </span>
+            </div>
+            <span className="text-[10px] font-mono text-text-faint">PING: 24ms</span>
           </div>
 
           {/* Test status badge */}
           {testRunning && (
             <div
-              className={`flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full border backdrop-blur-sm transition-all duration-300 ${
+              className={`flex items-center gap-2 px-3 py-1 rounded-full border ${
                 testStopping
-                  ? 'bg-warning-muted text-warning border-warning/20 shadow-sm shadow-warning/10'
-                  : 'bg-primary-muted text-primary-hover border-primary/20 shadow-sm shadow-primary/10'
+                  ? 'bg-warning/10 border-warning/30'
+                  : 'bg-primary-muted border-primary/30'
               }`}
             >
-              <span className="relative flex h-2 w-2">
-                <span
-                  className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${
-                    testStopping ? 'bg-warning' : 'bg-primary'
-                  }`}
-                />
-                <span
-                  className={`relative inline-flex h-2 w-2 rounded-full ${
-                    testStopping ? 'bg-warning' : 'bg-primary'
-                  }`}
-                />
+              <span
+                className={`w-2 h-2 rounded-full animate-pulse ${
+                  testStopping ? 'bg-warning' : 'bg-primary'
+                }`}
+              />
+              <span
+                className={`text-xs font-bold uppercase tracking-wider ${
+                  testStopping ? 'text-warning' : 'text-primary'
+                }`}
+              >
+                {testStopping ? 'GENERATING SUMMARY' : 'MISSION ACTIVE'}
               </span>
-              {testStopping ? 'Generating Summary…' : 'Test Running'}
             </div>
           )}
+
+          <div className="h-8 w-px bg-primary/20" />
+
+          {/* Action buttons */}
+          <div className="flex items-center gap-3">
+            <button
+              className="w-11 h-11 rounded-lg bg-surface-dark/60 border border-primary/10 flex items-center justify-center text-text-muted hover:text-primary hover:border-primary/30 transition-colors cursor-pointer"
+              aria-label="Notifications"
+            >
+              <span className="material-icons text-lg">notifications</span>
+            </button>
+            <button
+              className="w-11 h-11 rounded-lg bg-surface-dark/60 border border-primary/10 flex items-center justify-center text-text-muted hover:text-primary hover:border-primary/30 transition-colors cursor-pointer"
+              aria-label="Settings"
+            >
+              <span className="material-icons text-lg">tune</span>
+            </button>
+            <div className="w-8 h-8 rounded-full bg-slate-700 border border-slate-600 flex items-center justify-center">
+              <span className="material-icons text-text-muted text-sm">person</span>
+            </div>
+          </div>
         </div>
       </div>
     </header>
