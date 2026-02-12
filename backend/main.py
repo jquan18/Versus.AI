@@ -245,12 +245,26 @@ async def lifespan(app: FastAPI):
     orchestrator.captcha_solver = captcha_solver
 
     # Initialize Google Auth manager (pre-login for CAPTCHA bypass)
+    auth_manager = None
     if settings.GOOGLE_AUTH_ENABLED:
         auth_manager = GoogleAuthManager()
         init_auth_router(auth_manager)
         logger.info("Google Auth manager initialized")
 
-    yield
+    # Populate service registry for MCP tools (and any other consumers)
+    from backend import services as svc_registry
+    svc_registry.orchestrator = orchestrator
+    svc_registry.persona_repository = repository
+    svc_registry.captcha_solver = captcha_solver
+    svc_registry.connection_manager = manager
+    svc_registry.auth_manager = auth_manager
+    logger.info("Service registry populated")
+
+    # Start MCP session manager (must wrap the yield so its task group stays alive)
+    from backend.mcp import mcp_http_app
+    async with mcp_http_app.router.lifespan_context(app):
+        logger.info("MCP server initialized at /mcp")
+        yield
 
     # Shutdown
     logger.info("Shutting down Versus.AI Backend")
@@ -279,6 +293,10 @@ app.include_router(tests_router)
 app.include_router(issues_router)
 app.include_router(captcha_router)
 app.include_router(auth_router)
+
+# Mount MCP (Model Context Protocol) server for AI agent access
+from backend.mcp import mcp_http_app
+app.mount("/mcp", mcp_http_app)
 
 
 @app.get("/")
