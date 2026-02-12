@@ -28,3 +28,4 @@ export { default as PostBattleDebrief } from './PostBattleDebrief';
 
 // ── Modals ──
 export { default as LogModal } from './LogModal';
+export { default as RecruitModal } from './RecruitModal';

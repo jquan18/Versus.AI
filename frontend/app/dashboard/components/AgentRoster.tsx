@@ -11,6 +11,7 @@ interface AgentRosterProps {
   enabledPersonaIds: string[];
   onTogglePersona: (id: string) => void;
   disabled?: boolean;
+  onOpenRecruit?: () => void;
 }
 
 function ToggleSwitch({
@@ -48,6 +49,7 @@ export default function AgentRoster({
   enabledPersonaIds,
   onTogglePersona,
   disabled = false,
+  onOpenRecruit,
 }: AgentRosterProps) {
   const enabledCount = enabledPersonaIds.length;
 
@@ -61,9 +63,21 @@ export default function AgentRoster({
             Agent Roster
           </h2>
         </div>
-        <span className="text-[10px] font-mono font-bold text-primary bg-primary/10 border border-primary/30 px-2 py-0.5 rounded-full uppercase tracking-wider">
-          {enabledCount} Available
-        </span>
+        <div className="flex items-center gap-2">
+          {onOpenRecruit && (
+            <button
+              onClick={onOpenRecruit}
+              disabled={disabled}
+              className="flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wider text-primary hover:text-white border border-primary/20 hover:border-primary px-2.5 py-1 rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span className="material-icons text-xs">person_add</span>
+              Recruit
+            </button>
+          )}
+          <span className="text-[10px] font-mono font-bold text-primary bg-primary/10 border border-primary/30 px-2 py-0.5 rounded-full uppercase tracking-wider">
+            {enabledCount} Available
+          </span>
+        </div>
       </div>
 
       {/* Scrollable agent list */}

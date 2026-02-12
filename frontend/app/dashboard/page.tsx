@@ -15,6 +15,7 @@ import {
   LiveBattleFeed,
   PostBattleDebrief,
   LogModal,
+  RecruitModal,
 } from './components';
 
 
@@ -55,6 +56,9 @@ export default function Dashboard() {
   const [logModalOpen, setLogModalOpen] = useState(false);
   const [logModalTitle, setLogModalTitle] = useState('');
   const [logModalEntries, setLogModalEntries] = useState<AgentThoughtEntry[]>([]);
+
+  // ── Recruit modal ──
+  const [recruitModalOpen, setRecruitModalOpen] = useState(false);
 
   // ── Elapsed timer ──
   const [elapsed, setElapsed] = useState(0);
@@ -290,6 +294,28 @@ export default function Dashboard() {
     setElapsed(0);
   };
 
+  const handlePersonasSaved = (newPersonas: Persona[]) => {
+    const resolveIcon = (p: Persona): string => {
+      if (
+        typeof p.icon === 'string' &&
+        (/\.(png|jpe?g|svg|webp)$/i.test(p.icon) || p.icon.startsWith('/icons/'))
+      ) {
+        return p.icon.startsWith('/') ? p.icon : `/icons/${p.icon}`;
+      }
+      const nameKey = (p.name || '').toLowerCase();
+      const ICON_MAP: Record<string, string> = {
+        margaret: '/icons/grandma.png',
+        alex: '/icons/teenage.png',
+        david: '/icons/tech.png',
+      };
+      return ICON_MAP[nameKey] ?? p.icon;
+    };
+
+    const resolved = newPersonas.map((p) => ({ ...p, icon: resolveIcon(p) }));
+    setPersonas((prev) => [...prev, ...resolved]);
+    setRecruitModalOpen(false);
+  };
+
   const canStart = enabledCount > 0 && !!aiInstruction.trim() && !!derivUrl.trim() && !!competitorUrl.trim();
 
   // ============================================
@@ -335,6 +361,7 @@ export default function Dashboard() {
                     if (p) togglePersona(id, !p.enabled);
                   }}
                   disabled={testRunning}
+                  onOpenRecruit={() => setRecruitModalOpen(true)}
                 />
               </div>
 
@@ -397,6 +424,13 @@ export default function Dashboard() {
         title={logModalTitle}
         entries={logModalEntries}
         onClose={() => setLogModalOpen(false)}
+      />
+
+      {/* ── Recruit Modal ── */}
+      <RecruitModal
+        open={recruitModalOpen}
+        onClose={() => setRecruitModalOpen(false)}
+        onPersonasSaved={handlePersonasSaved}
       />
     </div>
   );
