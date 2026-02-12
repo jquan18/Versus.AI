@@ -30,8 +30,9 @@ class TestConfig(BaseModel):
     deriv_url: HttpUrl = Field(..., description="Deriv signup URL to test")
     competitor_url: HttpUrl = Field(..., description="Competitor signup URL to test")
     network_profile: NetworkProfile = Field(NetworkProfile.FOUR_G, description="Network throttling profile")
-    device_profile: str = Field("Mobile", description="Device emulation profile: 'Mobile' or 'Desktop'")
+    device_profile: str = Field("Mobile", description="Device emulation profile: 'Mobile', 'Desktop', 'Tablet', 'LowEndAndroid', or 'Pixel'")
     enabled_persona_ids: List[str] = Field(..., description="List of persona IDs to run")
+    locale: str = Field("en-US", description="Browser locale for multi-language testing (e.g., 'en-US', 'zh-CN', 'ar-SA', 'pt-BR', 'ms-MY')")
     ai_instruction: Optional[str] = Field(
         None,
         description="Custom AI instruction override. Defaults to signup flow testing if not provided."
@@ -45,6 +46,7 @@ class TestConfig(BaseModel):
                 "competitor_url": "https://my.exness.com/accounts/sign-up",
                 "network_profile": "4G",
                 "device_profile": "Mobile",
+                "locale": "en-US",
                 "enabled_persona_ids": ["margaret_67_retiree", "alex_32_trader", "david_45_compliance"],
                 "ai_instruction": "Complete the signup process on the website"
             }
@@ -152,6 +154,16 @@ class RootCause(BaseModel):
     historical_context: Optional[str] = Field(
         None,
         description="AI-generated context about related issues"
+    )
+
+    # Team ownership mapping
+    owner: Optional[str] = Field(
+        None,
+        description="Suggested owner/team lead for this issue"
+    )
+    suggested_channel: Optional[str] = Field(
+        None,
+        description="Suggested alert channel (e.g., #frontend-alerts)"
     )
 
 

@@ -25,6 +25,33 @@ DEVICE_PROFILES: Dict[str, Dict[str, Any]] = {
             "Chrome/120.0.0.0 Safari/537.36"
         ),
     },
+    "Tablet": {
+        "viewport": {"width": 820, "height": 1180},
+        "device_scale_factor": 2.0,
+        "user_agent": (
+            "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+            "Version/17.0 Mobile/15E148 Safari/604.1"
+        ),
+    },
+    "LowEndAndroid": {
+        "viewport": {"width": 360, "height": 740},
+        "device_scale_factor": 2.0,
+        "user_agent": (
+            "Mozilla/5.0 (Linux; Android 13; SM-A145F) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Mobile Safari/537.36"
+        ),
+    },
+    "Pixel": {
+        "viewport": {"width": 412, "height": 915},
+        "device_scale_factor": 2.625,
+        "user_agent": (
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Mobile Safari/537.36"
+        ),
+    },
 }
 
 DEFAULT_DEVICE_PROFILE = "Mobile"

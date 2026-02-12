@@ -64,6 +64,7 @@ class PersonaAgent:
         test_id: Optional[str] = None,
         viewport: Optional[Dict[str, Any]] = None,
         reflection_semaphore: Optional[asyncio.Semaphore] = None,
+        locale: str = "en-US",
     ):
         """
         Initialize PersonaAgent.
@@ -89,6 +90,7 @@ class PersonaAgent:
         self.enable_recording = enable_recording
         self.test_id = test_id or datetime.utcnow().strftime("%Y%m%d_%H%M%S")
         self.viewport = viewport or {"width": 393, "height": 852}
+        self.locale = locale
 
         # Tracking state
         self.current_metric_value = 0  # Starts at 0, increases with frustration
@@ -106,6 +108,11 @@ class PersonaAgent:
         self.action_history: List[Dict[str, Any]] = []
         self.video_path: Optional[str] = None
         self._recording_dir: Optional[Path] = None
+
+        # Screenshot-based recording: save every Nth screenshot to disk for GIF
+        self._screenshot_dir: Optional[Path] = None
+        self._screenshot_count: int = 0
+        self._screenshot_save_interval: int = 2  # Save every 2nd screenshot
 
         # Phase 1: Page context extractor for objective DOM signals
         self.page_context_extractor = HybridPageContextExtractor()
@@ -140,6 +147,18 @@ class PersonaAgent:
         prompt_builder = PersonaPromptBuilder()
         self.system_prompt = prompt_builder.build_prompt(persona)
 
+        # Inject locale-awareness if non-English locale is set
+        if locale and locale != "en-US":
+            self.system_prompt += (
+                f"\n\n[LOCALE TESTING: {locale}]\n"
+                f"You are browsing in locale '{locale}'. As you navigate the website:\n"
+                f"- Note if the site content is properly localised for this locale.\n"
+                f"- Flag any untranslated text, broken layouts from long translations, "
+                f"or culturally inappropriate content.\n"
+                f"- Report any locale-specific UX issues (e.g., RTL layout issues for Arabic, "
+                f"date/currency format mismatches).\n"
+            )
+
         # Task description for the agent (base task, extended per-step with persona context)
         self._base_task = self._build_task_description()
         self.task = self._base_task
@@ -170,6 +189,8 @@ class PersonaAgent:
                     test_id=self.test_id,
                     site=site_url,
                     embedding_client=_openai_client,
+                    embedding_model=_sota_settings.EMBEDDING_MODEL,
+                    scoring_model=_sota_settings.MEMORY_SCORING_MODEL,
                 )
                 self.logger.info(f"Embedding memory initialized for {persona.name}")
             except Exception as e:
@@ -183,7 +204,7 @@ class PersonaAgent:
                 if _vis_settings.ENABLE_VISION_ANALYSIS:
                     self.vision_faculty = VisionFaculty(
                         openai_client=_openai_client,
-                        model="gpt-4.1-nano",
+                        model=_vis_settings.VISION_MODEL,
                         semaphore=reflection_semaphore,
                     )
                     self.logger.info(f"Vision faculty initialized for {persona.name}")
@@ -196,6 +217,7 @@ class PersonaAgent:
             try:
                 self.knowledge_base = KnowledgeBase(
                     embedding_client=_openai_client,
+                    embedding_model=_sota_settings.EMBEDDING_MODEL,
                 )
                 self.logger.info(f"Knowledge base initialized for {persona.name}")
             except Exception as e:
@@ -212,6 +234,7 @@ class PersonaAgent:
                         archetype=persona.archetype,
                         goal=self.ai_instruction or "Complete the signup process",
                         llm_client=_openai_client,
+                        model=_plan_settings.PLANNING_MODEL,
                     )
                     self.logger.info(f"Planning agent initialized for {persona.name}")
             except Exception as e:
@@ -258,12 +281,12 @@ IMPORTANT: At EVERY step, you MUST rate your current {self.persona.metric_name} 
 This rating must appear in every single response without exception.
 
 CRITICAL BROWSER INTERACTION RULES:
-1. NEVER use the 'dropdown_options' action. Most modern websites use custom dropdown components
-   (divs, buttons, spans) that are NOT standard HTML <select> elements. Instead:
-   - Click the dropdown element to open it
-   - Wait briefly for options to appear
-   - Then click the desired option directly
-   - If you can't find dropdown options, try using 'find_elements' to locate them
+1. AVOID using the 'dropdown_options' action for custom dropdowns (divs, buttons, spans).
+   Instead, click the dropdown to open it, wait briefly, then click the desired option.
+   HOWEVER, if the browser says "Cannot click on <select> elements", this is a native HTML
+   <select>. In that case, use 'evaluate' with JavaScript to change its value directly, e.g.:
+   evaluate("document.querySelector('select').value = 'desired_value'; document.querySelector('select').dispatchEvent(new Event('change', {{bubbles: true}}))")
+   Then move on — do NOT keep retrying the same click.
 2. If a website blocks you (Cloudflare, CAPTCHA, security block), do NOT waste steps trying
    to bypass it. Immediately call 'done' with success=False and explain the block.
 3. Do NOT search on external search engines for alternative links. If the target URL is blocked,
@@ -271,6 +294,8 @@ CRITICAL BROWSER INTERACTION RULES:
 4. Do NOT attempt to solve CAPTCHAs. Report them as an accessibility/usability issue and finish.
 5. Use 'click' actions to interact with form elements. If an element doesn't respond,
    try 'evaluate' with JavaScript to click it directly.
+6. If the SAME action fails twice in a row, do NOT retry it a third time. Move on to a
+   different action or element.
 """
 
     async def _on_step_start(self, agent: Agent):
@@ -620,6 +645,10 @@ CRITICAL BROWSER INTERACTION RULES:
             except Exception as e:
                 self.logger.error(f"Step {self.step_count}: WebSocket broadcast error: {e}")
 
+        # Save screenshot to disk for GIF stitching (before freeing memory)
+        if self.enable_recording and screenshot_b64:
+            self._save_screenshot_to_disk(screenshot_b64)
+
         # Explicitly free the screenshot string now that it's been sent
         del screenshot_b64
 
@@ -953,7 +982,7 @@ CRITICAL BROWSER INTERACTION RULES:
         Run the persona agent through the target flow.
 
         Returns:
-            Dict with execution results (completion status, metrics, issues, 
+            Dict with execution results (completion status, metrics, issues,
             reproduction_steps, and video_path if issues were found)
         """
         # Create browser-use Agent with persona prompt and stealth config
@@ -1201,22 +1230,22 @@ CRITICAL BROWSER INTERACTION RULES:
     def _extract_reproduction_steps(self) -> List[str]:
         """
         Extract human-readable reproduction steps from actual browser action history.
-        
+
         Unlike AI-generated guesses, these are the REAL actions taken by the agent.
-        
+
         Returns:
             List of human-readable steps for bug reproduction
         """
         if not self.action_history:
             return ["No actions recorded"]
-        
+
         steps = []
         prev_url = None
-        
+
         for action_entry in self.action_history:
             action = action_entry.get("action", "")
             url = action_entry.get("url", "")
-            
+
             # Handle URL navigation
             if url != prev_url:
                 if prev_url is None:
@@ -1224,29 +1253,29 @@ CRITICAL BROWSER INTERACTION RULES:
                 else:
                     steps.append(f"Page changed to {url}")
                 prev_url = url
-            
+
             # Parse action text to human-readable format
             step = self._parse_action_to_step(action)
             if step:
                 steps.append(step)
-        
+
         return steps if steps else ["Session recorded but no specific actions identified"]
 
     def _parse_action_to_step(self, action_text: str) -> Optional[str]:
         """
         Parse browser-use action string into human-readable step.
-        
+
         Args:
             action_text: Raw action string from browser-use agent
-            
+
         Returns:
             Human-readable step description or None if not parseable
         """
         if not action_text:
             return None
-        
+
         action_lower = action_text.lower()
-        
+
         # Parse common action patterns
         if "click" in action_lower:
             # Extract element info if available
@@ -1254,32 +1283,32 @@ CRITICAL BROWSER INTERACTION RULES:
                 # Try to extract element description
                 return f"Click on {self._extract_element_info(action_text)}"
             return "Click on element"
-        
+
         if "type" in action_lower or "input" in action_lower or "fill" in action_lower:
             return "Enter text in form field"
-        
+
         if "scroll" in action_lower:
             if "down" in action_lower:
                 return "Scroll down the page"
             elif "up" in action_lower:
                 return "Scroll up the page"
             return "Scroll on the page"
-        
+
         if "navigate" in action_lower or "goto" in action_lower or "go_to" in action_lower:
             return "Navigate to URL"
-        
+
         if "wait" in action_lower:
             return "Wait for page to load"
-        
+
         if "select" in action_lower:
             return "Select option from dropdown"
-        
+
         if "hover" in action_lower:
             return "Hover over element"
-        
+
         if "submit" in action_lower:
             return "Submit form"
-        
+
         # Fallback: return truncated action text
         return action_text[:100] if len(action_text) > 100 else action_text
 
@@ -1287,17 +1316,17 @@ CRITICAL BROWSER INTERACTION RULES:
         """Extract element description from action text."""
         # Simple extraction - look for common patterns
         import re
-        
+
         # Look for text content
         text_match = re.search(r'text[=:]\s*["\']?([^"\']+)["\']?', action_text, re.IGNORECASE)
         if text_match:
             return f'"{text_match.group(1)}"'
-        
+
         # Look for id or class
         id_match = re.search(r'id[=:]\s*["\']?([^"\']+)["\']?', action_text, re.IGNORECASE)
         if id_match:
             return f'element with id "{id_match.group(1)}"'
-        
+
         # Look for button, link, etc.
         if "button" in action_text.lower():
             return "button"
@@ -1305,72 +1334,98 @@ CRITICAL BROWSER INTERACTION RULES:
             return "link"
         if "input" in action_text.lower():
             return "input field"
-        
+
         return "element"
 
     async def _handle_video_recording(self, has_issues: bool) -> Optional[str]:
         """
-        Handle video recording based on whether issues were detected.
-        
-        - If issues detected OR error occurred: SAVE the video
-        - If no issues: DELETE the video (save storage)
-        
+        Create animated GIF from saved screenshots as video evidence.
+
+        Uses screenshot_recorder to stitch saved screenshots into a GIF.
+        - If issues detected: create and SAVE the GIF
+        - If no issues: clean up screenshots to save storage
+
         Args:
             has_issues: Whether any issues were detected during the run
-            
+
         Returns:
-            Path to saved video if issues found, None otherwise
+            Path to saved GIF if issues found, None otherwise
         """
-        if not self.enable_recording:
+        if not self.enable_recording or not self._screenshot_dir:
             return None
-        
-        # Check if we have a video to process
-        # Video is recorded at the browser context level through Playwright
-        video_source = await self._get_video_path_from_browser()
-        
-        if not video_source:
-            self.logger.debug("No video recording available")
+
+        if not self._screenshot_dir.exists():
             return None
-        
+
+        screenshot_files = sorted(self._screenshot_dir.glob("*.png"))
+        if not screenshot_files:
+            self.logger.debug("No screenshots saved for GIF creation")
+            return None
+
         if has_issues:
-            # SAVE: Move video to permanent storage
-            safe_persona_name = self.persona.name.replace(" ", "_").lower()
+            # Read screenshots from disk and stitch into GIF
+            import base64
+            screenshots_b64 = []
+            for f in screenshot_files:
+                try:
+                    with open(f, "rb") as fh:
+                        screenshots_b64.append(base64.b64encode(fh.read()).decode())
+                except Exception as e:
+                    self.logger.warning(f"Failed to read screenshot {f}: {e}")
+
+            safe_persona = self.persona.name.replace(" ", "_").lower()
             safe_site = self.site_url.replace("https://", "").replace("http://", "").replace("/", "_")[:30]
-            
-            video_filename = f"{self.test_id}_{safe_persona_name}_{safe_site}.webm"
-            permanent_path = RECORDINGS_DIR / video_filename
-            
-            try:
-                shutil.move(str(video_source), str(permanent_path))
-                self.video_path = str(permanent_path)
-                self.logger.info(f"Video saved for debugging: {permanent_path}")
-                return str(permanent_path)
-            except Exception as e:
-                self.logger.error(f"Failed to save video: {e}")
-                return None
+            gif_filename = f"{self.test_id}_{safe_persona}_{safe_site}.gif"
+            gif_path = str(RECORDINGS_DIR / gif_filename)
+
+            from backend.utils.screenshot_recorder import stitch_screenshots_to_gif
+            result = stitch_screenshots_to_gif(screenshots_b64, gif_path)
+
+            if result:
+                self.video_path = result
+                self.logger.info(f"GIF recording saved ({len(screenshots_b64)} frames): {result}")
+            else:
+                self.logger.warning("Failed to create GIF from screenshots")
+
+            # Clean up individual screenshot files
+            self._cleanup_screenshot_dir()
+            return result
         else:
-            # DELETE: No issues, discard the video to save storage
-            try:
-                if os.path.exists(video_source):
-                    os.remove(video_source)
-                    self.logger.debug(f"Video discarded (no issues): {video_source}")
-            except Exception as e:
-                self.logger.warning(f"Failed to delete video: {e}")
+            # No issues — clean up screenshots
+            self._cleanup_screenshot_dir()
             return None
 
-    async def _get_video_path_from_browser(self) -> Optional[str]:
-        """Get video recording path from browser session.
+    def _save_screenshot_to_disk(self, screenshot_b64: str) -> None:
+        """Save a screenshot to disk for later GIF stitching.
 
-        NOTE: Video recording is not currently available. browser-use's
-        get_current_page() returns a CDP-based Page wrapper (not Playwright
-        Page), which does not support the .video property. The previous
-        implementation used private Playwright APIs (_context.pages[0]) that
-        were silently failing in try/except.
-
-        TODO: Re-enable when browser-use exposes Playwright context or
-        adds a video recording API. See: https://github.com/browser-use/browser-use
-
-        Returns:
-            None (video recording not available via CDP Page)
+        Only saves every Nth screenshot to avoid excessive disk I/O.
         """
-        return None
+        self._screenshot_count += 1
+        if self._screenshot_count % self._screenshot_save_interval != 0:
+            return
+
+        if not self._screenshot_dir:
+            safe_persona = self.persona.name.replace(" ", "_").lower()
+            self._screenshot_dir = RECORDINGS_DIR / f"frames_{self.test_id}_{safe_persona}"
+            self._screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            import base64 as b64module
+            data = screenshot_b64
+            if "," in data:
+                data = data.split(",", 1)[1]
+            raw = b64module.b64decode(data)
+            path = self._screenshot_dir / f"frame_{self._screenshot_count:04d}.png"
+            with open(path, "wb") as f:
+                f.write(raw)
+        except Exception as e:
+            self.logger.debug(f"Failed to save screenshot frame: {e}")
+
+    def _cleanup_screenshot_dir(self) -> None:
+        """Remove temporary screenshot directory."""
+        if self._screenshot_dir and self._screenshot_dir.exists():
+            try:
+                import shutil as shu
+                shu.rmtree(str(self._screenshot_dir), ignore_errors=True)
+            except Exception:
+                pass

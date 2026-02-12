@@ -204,15 +204,18 @@ class ReflectionLoop:
                     guidance="This page appears to have no interactive elements. Try scrolling down or navigating back.",
                 )
 
-        # 5. Persistent degradation (metric increasing 5+ steps, value >= 6)
+        # 5. Persistent degradation (metric increasing 7+ steps, value >= 7)
+        # Requires a longer window and higher threshold to avoid premature
+        # quits for archetypes like accessibility where the objective metric
+        # is naturally high on most websites.
         trajectory = persona_state.memory.metric_trajectory
-        if len(trajectory) >= 5:
-            recent = trajectory[-5:]
+        if len(trajectory) >= 7:
+            recent = trajectory[-7:]
             if all(recent[i] <= recent[i + 1] for i in range(len(recent) - 1)):
-                if recent[-1] >= 6:
+                if recent[-1] >= 7:
                     return ReflectionResult(
                         verdict=ReflectionVerdict.QUIT_GRACEFULLY,
-                        reason=f"Persistent degradation: metric rising for 5 steps, now at {recent[-1]:.1f}",
+                        reason=f"Persistent degradation: metric rising for 7 steps, now at {recent[-1]:.1f}",
                     )
 
         return ReflectionResult()

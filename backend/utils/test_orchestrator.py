@@ -154,6 +154,10 @@ class TestOrchestrator:
             for persona in personas:
                 # Create 2 tasks per persona (Deriv + Competitor)
                 for site_url in [test_config.deriv_url, test_config.competitor_url]:
+                    # Extract locale for multi-language testing
+                    locale = getattr(test_config, 'locale', 'en-US')
+                    lang_code = locale.split('-')[0]  # e.g., 'en' from 'en-US'
+
                     # Stealth browser config for anti-bot evasion
                     agent_browser = Browser(
                         headless=settings.HEADLESS,
@@ -166,6 +170,7 @@ class TestOrchestrator:
                         highlight_elements=False,      # Don't highlight (looks robotic)
                         args=[
                             '--disable-blink-features=AutomationControlled',
+                            f'--accept-lang={locale},{lang_code}',
                         ],
                         **device_profile,  # viewport, user_agent, device_scale_factor
                     )
@@ -179,6 +184,7 @@ class TestOrchestrator:
                         ai_instruction=test_config.ai_instruction,
                         viewport=device_profile.get("viewport"),
                         reflection_semaphore=reflection_semaphore,
+                        locale=locale,
                     )
                     tasks.append(task)
 
@@ -281,6 +287,7 @@ class TestOrchestrator:
         ai_instruction: str = None,
         viewport: dict = None,
         reflection_semaphore: asyncio.Semaphore = None,
+        locale: str = "en-US",
     ) -> Dict[str, Any]:
         """
         Run a single persona agent on a specific site with its own browser.
@@ -324,6 +331,7 @@ class TestOrchestrator:
             test_id=test_id,        # Pass test ID for organizing recordings
             viewport=viewport,
             reflection_semaphore=reflection_semaphore,
+            locale=locale,
         )
 
         # Store agent instance for graceful stop summary generation

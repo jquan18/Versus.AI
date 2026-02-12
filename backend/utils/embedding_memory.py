@@ -43,12 +43,14 @@ class EmbeddingMemory:
         site: str,
         embedding_client: AsyncOpenAI,
         embedding_model: str = "text-embedding-3-large",
+        scoring_model: str = "gpt-4.1-nano",
     ):
         self.persona_name = persona_name
         self.test_id = test_id
         self.site = site
         self.client = embedding_client
         self.model = embedding_model
+        self.scoring_model = scoring_model
         self._supabase = get_supabase_client()
         self._unscored_ids: List[str] = []
         self.logger = logging.getLogger(f"{__name__}.{persona_name}")
@@ -166,7 +168,7 @@ class EmbeddingMemory:
             )
 
             response = await self.client.chat.completions.create(
-                model="gpt-4.1-nano",  # Cheap model for scoring
+                model=self.scoring_model,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.0,
                 max_tokens=100,

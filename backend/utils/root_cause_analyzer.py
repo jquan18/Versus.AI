@@ -20,6 +20,16 @@ from backend.models import RootCause, RelatedIssue
 from backend.utils.issue_repository import IssueRepository
 
 
+# Team → Owner mapping for escalation routing
+TEAM_OWNERS = {
+    "Frontend": {"owner": "Frontend Team Lead", "channel": "#frontend-alerts"},
+    "Backend": {"owner": "Backend Team Lead", "channel": "#backend-alerts"},
+    "UX": {"owner": "UX Team Lead", "channel": "#ux-alerts"},
+    "Infrastructure": {"owner": "Infra Team Lead", "channel": "#infra-alerts"},
+    "Mobile": {"owner": "Mobile Team Lead", "channel": "#mobile-alerts"},
+}
+
+
 class RootCauseAnalyzer:
     """Analyzes UX issues and performs root cause classification with historical context."""
 
@@ -37,12 +47,12 @@ class RootCauseAnalyzer:
         )
         self.model_name = settings.ROOT_CAUSE_ANALYSIS_MODEL
         self.logger = logging.getLogger(__name__)
-        
+
         # Issue repository for storing and finding historical issues
         self.issue_repository = IssueRepository()
 
     async def analyze_issues(
-        self, 
+        self,
         issues: List[Dict[str, Any]],
         test_id: Optional[str] = None
     ) -> List[RootCause]:
@@ -100,17 +110,17 @@ class RootCauseAnalyzer:
         return list(grouped.values())
 
     async def _find_similar_historical_issues(
-        self, 
+        self,
         issue_text: str,
         test_id: Optional[str] = None
     ) -> List[RelatedIssue]:
         """
         Find similar issues from past test runs.
-        
+
         Args:
             issue_text: The current issue text to match against
             test_id: Current test ID to exclude from results
-            
+
         Returns:
             List of RelatedIssue objects with similarity scores
         """
@@ -122,7 +132,7 @@ class RootCauseAnalyzer:
                 exclude_test_id=test_id,
                 days_back=30
             )
-            
+
             related_issues = []
             for issue in similar:
                 related_issues.append(RelatedIssue(
@@ -135,9 +145,9 @@ class RootCauseAnalyzer:
                     occurrence_count=issue.get("occurrence_count", 1),
                     resolved=issue.get("resolved_at") is not None
                 ))
-            
+
             return related_issues
-            
+
         except Exception as e:
             self.logger.error(f"Error finding similar issues: {e}", exc_info=True)
             return []
@@ -145,16 +155,16 @@ class RootCauseAnalyzer:
     def _format_historical_context(self, related_issues: List[RelatedIssue]) -> str:
         """
         Format related issues into a prompt section for the LLM.
-        
+
         Args:
             related_issues: List of RelatedIssue objects
-            
+
         Returns:
             Formatted string for inclusion in the analysis prompt
         """
         if not related_issues:
             return ""
-        
+
         lines = ["SIMILAR HISTORICAL ISSUES FOUND:"]
         for issue in related_issues:
             status = "✓ Resolved" if issue.resolved else "⚠ Unresolved"
@@ -163,17 +173,17 @@ class RootCauseAnalyzer:
                 f"(Team: {issue.team}, Severity: {issue.severity}, "
                 f"Occurrences: {issue.occurrence_count}, {status})"
             )
-        
+
         lines.append("")
         lines.append(
             "Consider if this issue is related to any of the above. "
             "If so, mention the related issue ID in your analysis."
         )
-        
+
         return "\n".join(lines)
 
     async def _analyze_single_issue(
-        self, 
+        self,
         issue_group: List[Dict[str, Any]],
         test_id: Optional[str] = None
     ) -> RootCause:
@@ -192,7 +202,7 @@ class RootCauseAnalyzer:
         issue_text = representative.get("issue", "")
         affected_personas = [i.get("persona", "") for i in issue_group]
         affected_sites = list(set([i.get("site", "") for i in issue_group]))
-        
+
         # Get actual reproduction steps and video from agent results
         actual_reproduction_steps = representative.get("reproduction_steps", [])
         video_path = representative.get("video_path")
@@ -200,7 +210,7 @@ class RootCauseAnalyzer:
         # Find similar historical issues
         related_issues = await self._find_similar_historical_issues(issue_text, test_id)
         historical_context = self._format_historical_context(related_issues)
-        
+
         # Check if this is a recurring issue
         is_recurring = False
         total_occurrences = 1
@@ -211,7 +221,7 @@ class RootCauseAnalyzer:
                 is_recurring = True
                 # Sum up occurrences from similar issues
                 total_occurrences = sum(i.occurrence_count for i in high_similarity) + 1
-                
+
                 # Increment occurrence count on the most similar issue
                 most_similar = high_similarity[0]
                 await self.issue_repository.increment_occurrence(most_similar.issue_id)
@@ -289,12 +299,14 @@ Respond with ONLY the JSON object, no additional text.
         # Parse JSON and create RootCause
         try:
             data = json.loads(response_text)
-            
+
             # Use actual browser actions if available, otherwise use AI-generated steps
             final_reproduction_steps = actual_reproduction_steps if actual_reproduction_steps else data.get("reproduction_steps", [])
-            
+
+            team = data.get("team", "UX")
+            team_info = TEAM_OWNERS.get(team, {})
             root_cause = RootCause(
-                team=data.get("team", "UX"),
+                team=team,
                 severity=data.get("severity", "P2"),
                 root_cause=data.get("root_cause", issue_text[:50]),
                 affected_component=data.get("affected_component", "Unknown"),
@@ -303,9 +315,11 @@ Respond with ONLY the JSON object, no additional text.
                 related_issues=related_issues,
                 occurrence_count=total_occurrences,
                 is_recurring=is_recurring,
-                historical_context=data.get("historical_context")
+                historical_context=data.get("historical_context"),
+                owner=team_info.get("owner"),
+                suggested_channel=team_info.get("channel"),
             )
-            
+
             # Store issue in repository with actual reproduction steps and video
             if test_id:
                 try:
@@ -326,16 +340,18 @@ Respond with ONLY the JSON object, no additional text.
                     root_cause.issue_id = stored_issue.get("id")
                 except Exception as e:
                     self.logger.error(f"Failed to store issue: {e}", exc_info=True)
-            
+
             return root_cause
-            
+
         except json.JSONDecodeError as e:
             self.logger.error(f"Failed to parse LLM response: {e}", exc_info=True)
             self.logger.debug(f"Response text: {response_text}")
 
             # Fallback to basic root cause
+            fallback_team = self.classify_team(issue_text)
+            fallback_info = TEAM_OWNERS.get(fallback_team, {})
             return RootCause(
-                team="UX",
+                team=fallback_team,
                 severity="P2",
                 root_cause=issue_text[:50],
                 affected_component="Unknown",
@@ -343,7 +359,9 @@ Respond with ONLY the JSON object, no additional text.
                 suggested_fix="Manual investigation required",
                 related_issues=related_issues,
                 occurrence_count=total_occurrences,
-                is_recurring=is_recurring
+                is_recurring=is_recurring,
+                owner=fallback_info.get("owner"),
+                suggested_channel=fallback_info.get("channel"),
             )
 
     def classify_team(self, issue_text: str) -> str:
@@ -357,6 +375,13 @@ Respond with ONLY the JSON object, no additional text.
             Team name
         """
         issue_lower = issue_text.lower()
+
+        # CAPTCHA / anti-bot indicators
+        if any(keyword in issue_lower for keyword in [
+            "captcha", "recaptcha", "hcaptcha", "verify you're human",
+            "robot", "bot detection", "cloudflare", "challenge"
+        ]):
+            return "Infrastructure"
 
         # Frontend indicators
         if any(keyword in issue_lower for keyword in ["text", "button", "font", "color", "layout", "css"]):
