@@ -33,6 +33,11 @@ from backend.utils.persona_state_manager import EmotionalState, PersonaStateMana
 from backend.utils.metric_strategies import get_strategy
 from backend.utils.mental_faculties import get_faculties_for_archetype
 from backend.utils.reflection_loop import ReflectionLoop, ReflectionVerdict
+from backend.utils.embedding_memory import EmbeddingMemory
+from backend.utils.vision_faculty import VisionFaculty
+from backend.utils.knowledge_base import KnowledgeBase
+from backend.utils.planning_agent import PlanningAgent
+from backend.utils.navigation_controller import NavigationController
 
 # Directory for storing recordings
 RECORDINGS_DIR = Path(__file__).parent.parent / "recordings"
@@ -142,6 +147,85 @@ class PersonaAgent:
         # Logger
         self.logger = logging.getLogger(f"{__name__}.{persona.name}")
 
+        # SOTA: Shared AsyncOpenAI client for embedding memory, KB, and planning
+        _openai_client: Optional[Any] = None
+        try:
+            _sota_settings = get_settings()
+            _maynor_key = _sota_settings.get_maynor_api_key()
+            if _maynor_key:
+                from openai import AsyncOpenAI
+                _openai_client = AsyncOpenAI(
+                    api_key=_maynor_key,
+                    base_url=_sota_settings.MAYNOR_BASE_URL + "/v1"
+                )
+        except Exception as e:
+            self.logger.warning(f"AsyncOpenAI client init failed (non-fatal): {e}")
+
+        # SOTA 4.1: Embedding-based memory (additive layer)
+        self.embedding_memory: Optional[EmbeddingMemory] = None
+        if _openai_client:
+            try:
+                self.embedding_memory = EmbeddingMemory(
+                    persona_name=persona.name,
+                    test_id=self.test_id,
+                    site=site_url,
+                    embedding_client=_openai_client,
+                )
+                self.logger.info(f"Embedding memory initialized for {persona.name}")
+            except Exception as e:
+                self.logger.warning(f"Embedding memory init failed (non-fatal): {e}")
+
+        # SOTA 4.3: Vision-based UX analysis
+        self.vision_faculty: Optional[VisionFaculty] = None
+        try:
+            _vis_settings = get_settings()
+            google_key = _vis_settings.get_google_api_key()
+            if google_key and _vis_settings.ENABLE_VISION_ANALYSIS:
+                self.vision_faculty = VisionFaculty(
+                    google_api_key=google_key,
+                    semaphore=reflection_semaphore,
+                )
+                self.logger.info(f"Vision faculty initialized for {persona.name}")
+        except Exception as e:
+            self.logger.warning(f"Vision faculty init failed (non-fatal): {e}")
+
+        # SOTA 4.6: Per-site knowledge base
+        self.knowledge_base: Optional[KnowledgeBase] = None
+        if _openai_client:
+            try:
+                self.knowledge_base = KnowledgeBase(
+                    embedding_client=_openai_client,
+                )
+                self.logger.info(f"Knowledge base initialized for {persona.name}")
+            except Exception as e:
+                self.logger.warning(f"Knowledge base init failed (non-fatal): {e}")
+
+        # SOTA 4.5: Planning agent
+        self.planning_agent: Optional[PlanningAgent] = None
+        if _openai_client:
+            try:
+                _plan_settings = get_settings()
+                if _plan_settings.ENABLE_PLANNING:
+                    self.planning_agent = PlanningAgent(
+                        persona_name=persona.name,
+                        archetype=persona.archetype,
+                        goal=self.ai_instruction or "Complete the signup process",
+                        llm_client=_openai_client,
+                    )
+                    self.logger.info(f"Planning agent initialized for {persona.name}")
+            except Exception as e:
+                self.logger.warning(f"Planning agent init failed (non-fatal): {e}")
+
+        # SOTA 4.7: Navigation controller (experimental, default OFF)
+        self.navigation_controller: Optional[NavigationController] = None
+        try:
+            settings_for_nav = get_settings()
+            if settings_for_nav.ENABLE_NAVIGATION_CONTROL:
+                self.navigation_controller = NavigationController()
+                self.logger.info(f"Navigation controller initialized for {persona.name}")
+        except Exception as e:
+            self.logger.warning(f"Navigation controller init failed (non-fatal): {e}")
+
     def _build_task_description(self) -> str:
         """
         Build task description for browser-use Agent.
@@ -199,11 +283,59 @@ CRITICAL BROWSER INTERACTION RULES:
             settings = get_settings()
             if settings.ENABLE_STATE_MANAGER and self.step_count > 0:
                 persona_ctx = self.state_manager.generate_persona_context()
-                agent.message_manager.task = (
-                    f"{self._base_task}\n\n"
+
+                # SOTA 4.1: Retrieve relevant memories and prepend to context
+                memory_ctx = ""
+                if self.embedding_memory and self.step_count > 1:
+                    try:
+                        query = f"Step {self.step_count} navigating {self.site_url}"
+                        if self._last_page_context:
+                            query = f"{query} on page: {self._last_page_context.url}"
+                        memories = await self.embedding_memory.retrieve(query, k=3)
+                        memory_ctx = self.embedding_memory.format_memories_for_prompt(memories)
+                    except Exception as e:
+                        self.logger.warning(f"Memory retrieval failed: {e}")
+
+                # SOTA 4.6: Retrieve relevant knowledge
+                kb_ctx = ""
+                if self.knowledge_base and self.step_count > 0:
+                    try:
+                        current_url = self._previous_url or self.site_url
+                        kb_entries = await self.knowledge_base.get_relevant_knowledge(
+                            current_url, self._base_task[:200]
+                        )
+                        kb_ctx = self.knowledge_base.format_knowledge_for_prompt(kb_entries)
+                    except Exception as e:
+                        self.logger.warning(f"Knowledge retrieval failed: {e}")
+
+                # SOTA 4.5: Planning — generate/inject plan
+                plan_ctx = ""
+                if self.planning_agent:
+                    try:
+                        if self.planning_agent.should_replan(self.step_count):
+                            progress = self.state_manager.get_compressed_progress()
+                            await self.planning_agent.generate_plan(
+                                step=self.step_count,
+                                current_url=self._previous_url or self.site_url,
+                                progress_summary=progress,
+                                kb_context=kb_ctx,
+                            )
+                        plan_ctx = self.planning_agent.format_plan_for_prompt()
+                    except Exception as e:
+                        self.logger.warning(f"Planning failed: {e}")
+
+                parts = [self._base_task]
+                if memory_ctx:
+                    parts.append(memory_ctx)
+                if kb_ctx:
+                    parts.append(kb_ctx)
+                if plan_ctx:
+                    parts.append(plan_ctx)
+                parts.append(
                     f"--- Current Persona State (Step {self.step_count}) ---\n"
                     f"{persona_ctx}"
                 )
+                agent.message_manager.task = "\n\n".join(parts)
             else:
                 agent.message_manager.task = self._base_task
         except Exception as e:
@@ -524,10 +656,66 @@ CRITICAL BROWSER INTERACTION RULES:
             current_title=ctx_title,
         )
 
+        # Stage 2.5: Vision analysis (SOTA 4.3) — async, not in sync faculty pipeline
+        if self.vision_faculty and ctx["screenshot_b64"]:
+            try:
+                vision_result = await self.vision_faculty.analyze(
+                    ctx["screenshot_b64"], self.step_count
+                )
+                if vision_result and "visual_score" in vision_result:
+                    self.state_manager._faculty_state["vision_score"] = float(vision_result["visual_score"])
+                    # Store vision issues in faculty state for downstream faculties
+                    vision_issues = vision_result.get("issues", [])
+                    if vision_issues:
+                        pending = self.state_manager._faculty_state.setdefault("pending_issues", [])
+                        for vi in vision_issues:
+                            pending.append(f"[Visual] {vi}")
+            except Exception as e:
+                self.logger.warning(f"Step {self.step_count}: Vision analysis error: {e}")
+
         # Stage 3: Update metrics (Phase 2)
         issue_detected, emotional_state, parsed_metric = self._update_metrics(
             ctx["thought"], ctx["action_text"], ctx["current_url"], settings
         )
+
+        # SOTA 4.1: Store memories (fire-and-forget)
+        if self.embedding_memory:
+            thought_text = ctx.get("thought", "")
+            action_text = ctx.get("action_text", "")
+            if thought_text:
+                asyncio.create_task(
+                    self.embedding_memory.store(thought_text, "thought", self.step_count)
+                )
+            if action_text:
+                asyncio.create_task(
+                    self.embedding_memory.store(
+                        f"Action: {action_text} on {ctx['current_url']}", "action", self.step_count
+                    )
+                )
+            # Batch score importance every 5 steps
+            asyncio.create_task(
+                self.embedding_memory.batch_score_importance(self.step_count)
+            )
+
+        # SOTA 4.6: Record interaction in knowledge base (fire-and-forget)
+        if self.knowledge_base:
+            action_text_kb = ctx.get("action_text", "")
+            if action_text_kb:
+                asyncio.create_task(
+                    self.knowledge_base.record_interaction(
+                        url=ctx["current_url"],
+                        action=action_text_kb,
+                        element_desc=action_text_kb[:200],
+                        outcome="navigated" if ctx["current_url"] != self._previous_url else "stayed",
+                    )
+                )
+
+        # SOTA 4.5: Track action outcome for planning
+        if self.planning_agent:
+            url_changed = ctx["current_url"] != self._previous_url
+            self.planning_agent.record_action_outcome(
+                succeeded=url_changed or bool(ctx.get("action_text"))
+            )
 
         # Stage 4: Reflection (Phase 3)
         await self._run_reflection(
@@ -745,6 +933,10 @@ CRITICAL BROWSER INTERACTION RULES:
         elif result.verdict == ReflectionVerdict.CHANGE_STRATEGY:
             # Reset repeated actions to break the loop
             self.state_manager.memory.repeated_actions.clear()
+            if self.planning_agent:
+                self.planning_agent.trigger_replan()
+            if self.navigation_controller:
+                self.navigation_controller.force_llm_next_step()
 
         elif result.verdict == ReflectionVerdict.ADJUST_METRIC:
             if result.suggested_metric is not None:
@@ -774,14 +966,49 @@ CRITICAL BROWSER INTERACTION RULES:
         )
 
         try:
-            history = await agent.run(
-                on_step_start=self._on_step_start,
-                on_step_end=self._on_step_end,
-                max_steps=self.persona.browser_config.max_steps
-            )
+            if self.navigation_controller:
+                # SOTA 4.7: Manual step loop with navigation decisions
+                max_steps = self.persona.browser_config.max_steps
+                for step_idx in range(max_steps):
+                    await self._on_step_start(agent)
 
-            completed = not self.should_quit
-            final_result = history.final_result() if history else "Unknown"
+                    # Navigation decision
+                    decision = self.navigation_controller.decide(
+                        step=self.step_count,
+                        current_plan_step=(
+                            self.planning_agent.current_plan_step_text
+                            if self.planning_agent else None
+                        ),
+                    )
+
+                    self.logger.debug(
+                        f"Step {self.step_count}: Nav decision={decision.reason} (use_llm={decision.use_llm})"
+                    )
+
+                    # Always use agent.step() for now (mechanical execution reserved for future)
+                    await agent.step()
+
+                    await self._on_step_end(agent)
+
+                    # Track URL for stuck detection
+                    if self._previous_url:
+                        self.navigation_controller.record_url(self._previous_url)
+
+                    if self.should_quit or agent.state.is_done:
+                        break
+
+                completed = not self.should_quit
+                final_result = agent.state.last_result if hasattr(agent.state, 'last_result') else "Completed"
+
+            else:
+                # Original path: agent.run() manages the loop
+                history = await agent.run(
+                    on_step_start=self._on_step_start,
+                    on_step_end=self._on_step_end,
+                    max_steps=self.persona.browser_config.max_steps
+                )
+                completed = not self.should_quit
+                final_result = history.final_result() if history else "Unknown"
 
             # Extract actual reproduction steps from browser history
             reproduction_steps = self._extract_reproduction_steps()
@@ -807,9 +1034,9 @@ CRITICAL BROWSER INTERACTION RULES:
                 "issues_detected": self.issues_detected,
                 "final_result": final_result,
                 "thought_history": [e.model_dump() for e in self.thought_history],
-                "reproduction_steps": reproduction_steps,  # NEW: Actual browser actions
-                "action_history": self.action_history,     # NEW: Full action log
-                "video_path": video_path                   # NEW: Video if issues found
+                "reproduction_steps": reproduction_steps,
+                "action_history": self.action_history,
+                "video_path": video_path
             }
 
         except Exception as e:

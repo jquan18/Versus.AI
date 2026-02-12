@@ -32,6 +32,15 @@ function EmotionalStateBadge({ state }: Readonly<{ state?: EmotionalState | null
   );
 }
 
+function getIssueSourceColor(issue?: string): { text: string; bg: string } {
+  if (!issue) return { text: 'text-danger', bg: 'bg-danger' };
+  if (issue.includes('[Visual]')) return { text: 'text-purple-400', bg: 'bg-purple-500/10' };
+  if (issue.includes('[Contrast]') || issue.includes('[Readability]')) return { text: 'text-purple-400', bg: 'bg-purple-500/10' };
+  if (issue.includes('[Performance]') || issue.includes('[FormComplexity]')) return { text: 'text-teal-400', bg: 'bg-teal-500/10' };
+  if (issue.includes('[Privacy]') || issue.includes('[DataExposure]')) return { text: 'text-emerald-400', bg: 'bg-emerald-500/10' };
+  return { text: 'text-danger', bg: 'bg-danger' };
+}
+
 interface LogModalProps {
   open: boolean;
   title: string;
@@ -43,7 +52,6 @@ export default function LogModal({ open, title, entries, onClose }: Readonly<Log
   if (!open) return null;
 
   return (
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in"
       role="dialog"
@@ -52,7 +60,6 @@ export default function LogModal({ open, title, entries, onClose }: Readonly<Log
       onClick={onClose}
       onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
     >
-      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
       <div
         className="bg-background rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-border/60 glow-primary animate-scale-in"
         onClick={(e) => e.stopPropagation()}
@@ -210,12 +217,19 @@ function SummaryCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
 
 /* ─── Step Card ──────────────────────────────────── */
 function StepCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
+  const isVisualIssue = entry.issue_detected?.includes('[Visual]') ?? false;
+  const issueSourceColor = getIssueSourceColor(entry.issue_detected);
+
   return (
     <div className="relative">
       {/* Timeline dot */}
-      <div className="absolute -left-6 top-4 w-3 h-3 rounded-full bg-primary/30 border-2 border-primary/50 z-10" />
+      <div className={`absolute -left-6 top-4 w-3 h-3 rounded-full border-2 z-10 ${
+        isVisualIssue ? 'bg-purple-400/30 border-purple-400/50' : 'bg-primary/30 border-primary/50'
+      }`} />
 
-      <div className="card p-4 transition-all duration-200 hover:border-border">
+      <div className={`card p-4 transition-all duration-200 hover:border-border ${
+        isVisualIssue ? 'border-l-2 border-l-purple-400' : ''
+      }`}>
         {/* Step header */}
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
@@ -282,7 +296,17 @@ function StepCard({ entry }: Readonly<{ entry: AgentThoughtEntry }>) {
         <div className="flex items-center gap-3 mt-2.5 pt-2.5 border-t border-border">
           <MetricPill value={entry.metric_value} />
           {entry.issue_detected && (
-            <span className="text-[11px] text-danger">⚠ {entry.issue_detected}</span>
+            <span className={`text-[11px] inline-flex items-center gap-1 ${issueSourceColor.text}`}>
+              {isVisualIssue ? (
+                <svg aria-hidden="true" className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                </svg>
+              ) : (
+                <span>⚠</span>
+              )}
+              {entry.issue_detected}
+            </span>
           )}
         </div>
       </div>

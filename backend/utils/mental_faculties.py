@@ -125,11 +125,29 @@ def get_faculties_for_archetype(
 ) -> List[MentalFaculty]:
     """Build the faculty list for a given archetype.
 
-    Order matters: ArchetypeAuditor produces pending_issues,
-    IssueDeduplicator consumes them. FrustrationTracker is independent.
+    Per-archetype compositions (SOTA 4.2):
+    - Accessibility: ArchetypeAuditor → ContrastAnalyzer → ReadabilityScorer → IssueDeduplicator → FrustrationTracker
+    - Speed: ArchetypeAuditor → PerformanceBudget → FormComplexityAnalyzer → IssueDeduplicator → FrustrationTracker
+    - Security: ArchetypeAuditor → PrivacyAuditor → DataExposureTracker → IssueDeduplicator → FrustrationTracker
+
+    Order matters: ArchetypeAuditor produces pending_issues + objective_metric,
+    specialized faculties append to pending_issues and blend objective_metric,
+    IssueDeduplicator consumes pending_issues, FrustrationTracker is independent.
     """
-    return [
-        ArchetypeAuditor(strategy),   # 1. Compute metrics + detect issues
-        IssueDeduplicator(),          # 2. Deduplicate issues
-        FrustrationTracker(),         # 3. Track stuck-on-URL frustration
-    ]
+    from backend.utils.specialized_faculties import (
+        ContrastAnalyzer, ReadabilityScorer,
+        PerformanceBudget, FormComplexityAnalyzer,
+        PrivacyAuditor, DataExposureTracker,
+    )
+
+    base_start = [ArchetypeAuditor(strategy)]
+    base_end = [IssueDeduplicator(), FrustrationTracker()]
+
+    archetype_faculties = {
+        "accessibility_focused": [ContrastAnalyzer(), ReadabilityScorer()],
+        "speed_focused": [PerformanceBudget(), FormComplexityAnalyzer()],
+        "security_focused": [PrivacyAuditor(), DataExposureTracker()],
+    }
+
+    specialized = archetype_faculties.get(archetype, [])
+    return base_start + specialized + base_end

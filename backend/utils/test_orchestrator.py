@@ -11,6 +11,7 @@ Coordinates:
 import asyncio
 import logging
 import uuid
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -29,6 +30,7 @@ from backend.utils.network_profiles import get_network_profile, NetworkProfile
 from backend.utils.device_profiles import get_device_profile
 from backend.utils.root_cause_analyzer import RootCauseAnalyzer
 from backend.utils.connection_manager import ConnectionManager
+from backend.utils.evaluation import EvaluationEngine
 
 
 class TestOrchestrator:
@@ -51,6 +53,7 @@ class TestOrchestrator:
         self.connection_manager = connection_manager
         self.llm_factory = LLMFactory()
         self.root_cause_analyzer = RootCauseAnalyzer()
+        self.evaluation_engine = EvaluationEngine()
 
         # LLM client for generating summaries (same as root_cause_analyzer)
         settings = get_settings()
@@ -581,6 +584,14 @@ Respond with ONLY the summary text, no formatting or labels."""
         test_record["competitor_completion_rate"] = competitor_completion_rate
         test_record["root_causes"] = root_causes
 
+        # SOTA 4.4: Run structured evaluation
+        try:
+            eval_metrics = await self.evaluation_engine.evaluate(test_id, valid_results, test_config)
+            test_record["evaluation"] = asdict(eval_metrics)
+        except Exception as e:
+            self.logger.error(f"Evaluation failed: {e}", exc_info=True)
+            test_record["evaluation"] = None
+
         # Broadcast final results
         await self.connection_manager.broadcast({
             "type": "test_complete",
@@ -601,6 +612,7 @@ Respond with ONLY the summary text, no formatting or labels."""
                 }
                 for r in valid_results
             ],
+            "evaluation": test_record.get("evaluation"),
         })
 
     def get_test_status(self, test_id: str) -> Optional[Dict[str, Any]]:

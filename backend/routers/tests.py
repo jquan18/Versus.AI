@@ -233,3 +233,25 @@ async def stop_test(
         "status": "stopped",
         "message": "Test stopped successfully"
     }
+
+
+@router.get("/{test_id}/evaluation", response_model=dict)
+async def get_test_evaluation(
+    test_id: str,
+    orchestrator: TestOrchestrator = Depends(get_orchestrator)
+):
+    """
+    Get structured evaluation metrics for a completed test.
+
+    Returns 5 quantitative metrics measuring test quality.
+    """
+    from backend.utils.evaluation import EvaluationEngine
+
+    engine = EvaluationEngine()
+    result = await engine.get_evaluation(test_id)
+    if not result:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No evaluation found for test {test_id}"
+        )
+    return result

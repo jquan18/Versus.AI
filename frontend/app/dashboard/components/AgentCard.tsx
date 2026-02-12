@@ -60,6 +60,10 @@ export default function AgentCard({
   const border = isTeal ? 'border-teal/40' : 'border-purple/40';
   const accent = isTeal ? 'text-teal' : 'text-purple';
   const dotBg = isTeal ? 'bg-teal' : 'bg-purple';
+
+  // Detect active backend phases from update data
+  const hasVisualIssue = update?.issue_detected?.includes('[Visual]') ?? false;
+  const hasPlanning = update?.compressed_progress?.includes('Plan:') ?? false;
   let glowClass = '';
   if (update?.is_done) {
     glowClass = isTeal ? 'glow-teal' : 'glow-purple';
@@ -85,6 +89,17 @@ export default function AgentCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Phase indicator dots */}
+          {update && !update.is_done && (hasVisualIssue || hasPlanning) && (
+            <span className="inline-flex items-center gap-0.5">
+              {hasVisualIssue && (
+                <span className="w-1.5 h-1.5 rounded-full bg-purple-400" title="Vision analysis active" />
+              )}
+              {hasPlanning && (
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-400" title="Planning active" />
+              )}
+            </span>
+          )}
           {update?.emotional_state && (
             <EmotionalStateBadge state={update.emotional_state} prevState={prevEmotionalState} />
           )}
@@ -149,6 +164,17 @@ export default function AgentCard({
               <span className="opacity-60 mr-1">▸</span>
               {update.thought?.slice(0, 80) || 'Processing...'}
             </div>
+
+            {/* Visual issue badge */}
+            {hasVisualIssue && (
+              <div className="shrink-0 inline-flex items-center gap-1 text-[9px] font-medium bg-purple-500/10 text-purple-400 px-2 py-1 rounded-md border border-purple-500/20">
+                <svg aria-hidden="true" className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                </svg>
+                Visual issue detected
+              </div>
+            )}
 
             {/* Compressed progress — optional */}
             {update.compressed_progress && (

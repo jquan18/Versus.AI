@@ -243,8 +243,12 @@ class PersonaStateManager:
         # 3. Compute temporal adjustment from unresolved issues
         temporal = self._compute_temporal_adjustment(step)
 
-        # 4. Blend signals
-        blended = self.alpha * objective + (1 - self.alpha) * subjective + temporal
+        # 4. Blend signals (SOTA 4.3: include vision score if available)
+        vision = self._faculty_state.get("vision_score", 0.0)
+        if vision > 0:
+            blended = 0.35 * objective + 0.15 * vision + 0.50 * subjective + temporal
+        else:
+            blended = self.alpha * objective + (1 - self.alpha) * subjective + temporal
 
         # 5. Apply momentum smoothing
         if step == 1:

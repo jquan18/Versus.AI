@@ -1,7 +1,17 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import type { TestComplete, AgentUpdate, Persona, RootCause, TestCompleteAgentResult } from '@/app/lib/types';
+import {
+  RadarChart,
+  Radar,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  ResponsiveContainer,
+  Tooltip,
+} from 'recharts';
+import type { TestComplete, AgentUpdate, Persona, RootCause, TestCompleteAgentResult, EvaluationMetrics } from '@/app/lib/types';
+import { EVALUATION_METRICS, getEvalMetricColor } from '@/app/lib/constants';
 import PersonaIcon from './PersonaIcon';
 
 // ============================================
@@ -205,7 +215,12 @@ export default function ResultsScorecard({
         </div>
       </div>
 
-      {/* ── Section 2: Per-Persona Breakdown ── */}
+      {/* ── Section 2: Test Quality Metrics ── */}
+      {testResults.evaluation && (
+        <EvaluationMetricsSection evaluation={testResults.evaluation} />
+      )}
+
+      {/* ── Section 3: Per-Persona Breakdown ── */}
       {Object.keys(personaGroups).length > 0 && (
         <div className="card p-6">
           <h2 className="text-lg font-bold text-text-primary mb-4">Per-Persona Breakdown</h2>
@@ -245,7 +260,7 @@ export default function ResultsScorecard({
         </div>
       )}
 
-      {/* ── Section 3: Root Cause Cards ── */}
+      {/* ── Section 4: Root Cause Cards ── */}
       {sortedRootCauses.length > 0 && (
         <div className="card p-6">
           <div className="flex items-center justify-between mb-4">
@@ -282,6 +297,106 @@ export default function ResultsScorecard({
 // ============================================
 // Sub-components
 // ============================================
+
+function EvaluationMetricsSection({ evaluation }: { evaluation: EvaluationMetrics }) {
+  const metricKeys = Object.keys(EVALUATION_METRICS) as (keyof EvaluationMetrics)[];
+
+  // Prepare radar chart data
+  const radarData = metricKeys.map((key) => ({
+    metric: EVALUATION_METRICS[key].shortLabel,
+    value: Math.round((evaluation[key] ?? 0) * 100),
+    fullMark: 100,
+  }));
+
+  // Weighted overall score
+  const overallScore = Math.round(
+    metricKeys.reduce((sum, key) => sum + (evaluation[key] ?? 0), 0) / metricKeys.length * 100
+  );
+  const overallColor =
+    overallScore >= 60 ? 'text-emerald-400' :
+    overallScore >= 30 ? 'text-yellow-400' :
+    'text-red-400';
+
+  return (
+    <div className="card p-6 animate-fade-in">
+      <div className="flex items-center justify-between mb-5">
+        <h2 className="text-lg font-bold text-text-primary">Test Quality Metrics</h2>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-text-faint">Overall</span>
+          <span className={`text-xl font-black tabular-nums ${overallColor}`}>{overallScore}%</span>
+        </div>
+      </div>
+
+      {/* Metric cards grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+        {metricKeys.map((key) => {
+          const config = EVALUATION_METRICS[key];
+          const value = evaluation[key] ?? 0;
+          const pct = Math.round(value * 100);
+          const colors = getEvalMetricColor(value, config.goodThreshold);
+
+          return (
+            <div
+              key={key}
+              className="group relative bg-surface-active/40 rounded-xl p-3 border border-border/20 hover:border-border/40 hover:bg-surface-active/60 transition-all duration-200 cursor-default"
+              title={config.description}
+            >
+              <div className="text-[10px] font-bold text-text-faint uppercase tracking-wider mb-2">
+                {config.shortLabel}
+              </div>
+              <div className={`text-lg font-black tabular-nums ${colors.text}`}>
+                {pct}%
+              </div>
+              <div className="mt-2 w-full h-1.5 bg-surface-active rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-700 ease-out ${colors.bg}`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              {/* Tooltip on hover */}
+              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-1.5 bg-surface border border-border/40 rounded-lg text-[10px] text-text-secondary whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-10 shadow-lg">
+                {config.description}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Radar chart */}
+      <div className="flex justify-center">
+        <div className="w-full max-w-xs">
+          <ResponsiveContainer width="100%" height={220}>
+            <RadarChart cx="50%" cy="50%" outerRadius="75%" data={radarData}>
+              <PolarGrid stroke="var(--color-border, #27272A)" />
+              <PolarAngleAxis
+                dataKey="metric"
+                tick={{ fill: 'var(--color-text-muted, #71717A)', fontSize: 10 }}
+              />
+              <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
+              <Radar
+                dataKey="value"
+                stroke="#06B6D4"
+                fill="#06B6D4"
+                fillOpacity={0.15}
+                strokeWidth={2}
+              />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: 'var(--color-surface, #18181B)',
+                  border: '1px solid var(--color-border, #27272A)',
+                  borderRadius: '8px',
+                  fontSize: '11px',
+                  color: 'var(--color-text-primary, #FAFAFA)',
+                }}
+                formatter={(value) => [`${value}%`, 'Score']}
+              />
+            </RadarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function AgentResultCell({ result }: { result?: TestCompleteAgentResult }) {
   if (!result) {

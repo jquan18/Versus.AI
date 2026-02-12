@@ -161,6 +161,14 @@ export interface AgentUpdate {
   objective_metric?: number | null;
 }
 
+export interface EvaluationMetrics {
+  completion_rate: number;
+  issue_detection_rate: number;
+  behavioral_diversity: number;
+  metric_consistency: number;
+  persona_distinctiveness: number;
+}
+
 export interface TestComplete {
   type: 'test_complete';
   test_id: string;
@@ -169,6 +177,7 @@ export interface TestComplete {
   competitor_completion_rate: number;
   root_causes: RootCause[];
   agent_results: TestCompleteAgentResult[];
+  evaluation?: EvaluationMetrics | null;
 }
 
 export type WebSocketMessage = AgentUpdate | TestComplete;

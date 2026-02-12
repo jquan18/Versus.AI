@@ -310,11 +310,27 @@ body::before {
   animation: emotion-flash 0.6s ease-out;
 }
 
-/* Emotional state transition flash */
-@keyframes emotion-flash {
-  0% { transform: scale(1.2); filter: brightness(1.5); }
-  100% { transform: scale(1); filter: brightness(1); }
+/* ── Reduced motion ── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .emotion-transition {
+    animation: none;
+  }
 }
-.emotion-transition {
-  animation: emotion-flash 0.6s ease-out;
+
+/* ── Recharts dark theme overrides ── */
+.recharts-polar-grid-concentric-polygon {
+  stroke: var(--color-border, #27272A);
+}
+.recharts-polar-angle-axis-tick-value {
+  fill: var(--color-text-muted, #71717A);
+  font-size: 10px;
 }

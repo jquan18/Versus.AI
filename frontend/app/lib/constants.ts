@@ -99,6 +99,56 @@ export const METRIC_THRESHOLDS: Record<string, MetricThreshold> = {
 } as const;
 
 // ============================================
+// Evaluation Metrics (SOTA test quality)
+// ============================================
+
+export interface EvaluationMetricConfig {
+  label: string;
+  shortLabel: string;
+  description: string;
+  goodThreshold: number;
+}
+
+export const EVALUATION_METRICS: Record<string, EvaluationMetricConfig> = {
+  completion_rate: {
+    label: 'Completion Rate',
+    shortLabel: 'Completion',
+    description: 'Fraction of agents that completed the task without quitting',
+    goodThreshold: 0.6,
+  },
+  issue_detection_rate: {
+    label: 'Issue Detection',
+    shortLabel: 'Detection',
+    description: 'Unique issues found per step taken',
+    goodThreshold: 0.1,
+  },
+  behavioral_diversity: {
+    label: 'Behavioral Diversity',
+    shortLabel: 'Diversity',
+    description: 'How differently each persona behaved (0 = identical, 1 = unique)',
+    goodThreshold: 0.3,
+  },
+  metric_consistency: {
+    label: 'Metric Consistency',
+    shortLabel: 'Consistency',
+    description: 'Correlation between emotional metrics and actual page quality',
+    goodThreshold: 0.4,
+  },
+  persona_distinctiveness: {
+    label: 'Persona Distinctiveness',
+    shortLabel: 'Distinct.',
+    description: 'How different the issue profiles are between personas',
+    goodThreshold: 0.3,
+  },
+} as const;
+
+export function getEvalMetricColor(value: number, goodThreshold: number): { text: string; bg: string } {
+  if (value >= goodThreshold) return { text: 'text-emerald-400', bg: 'bg-emerald-500' };
+  if (value >= goodThreshold * 0.5) return { text: 'text-yellow-400', bg: 'bg-yellow-500' };
+  return { text: 'text-red-400', bg: 'bg-red-500' };
+}
+
+// ============================================
 // Utility Functions
 // ============================================
 
