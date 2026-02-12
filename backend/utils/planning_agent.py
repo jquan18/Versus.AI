@@ -24,7 +24,7 @@ class PlanningAgent:
         archetype: str,
         goal: str,
         llm_client: AsyncOpenAI,
-        model: str = "gpt-4.1-nano",
+        model: str = "gpt-4.1-mini",
     ):
         self.persona_name = persona_name
         self.archetype = archetype

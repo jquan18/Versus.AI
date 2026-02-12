@@ -30,7 +30,7 @@ class ContrastAnalyzer:
             issues.append(f"Found {pc.small_text_count} elements with text smaller than 16px - hard to read")
 
         # Touch target analysis: buttons with very short labels are likely small
-        small_buttons = [b for b in pc.buttons if len(b) < 3]
+        small_buttons = [b for b in pc.buttons if len(b.text) < 3]
         if small_buttons:
             issues.append(f"Found {len(small_buttons)} buttons with very short labels (possibly small touch targets)")
 
@@ -67,12 +67,9 @@ class ReadabilityScorer:
         if pc.headings:
             levels = []
             for h in pc.headings:
-                if h.startswith("h") and ":" in h:
-                    try:
-                        level = int(h[1:h.index(":")])
-                        levels.append(level)
-                    except (ValueError, IndexError):
-                        pass
+                tag = h.tag.upper() if hasattr(h, 'tag') else str(h).upper()
+                if tag.startswith("H") and len(tag) == 2 and tag[1].isdigit():
+                    levels.append(int(tag[1]))
 
             # Check for hierarchy violations (e.g., h3 before h2)
             for i in range(1, len(levels)):

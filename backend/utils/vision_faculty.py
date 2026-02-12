@@ -1,13 +1,14 @@
 """
-Vision-based UX analysis via Gemini Flash.
+Vision-based UX analysis via MaynorAPI (OpenAI-compatible).
 Runs as async Stage 2.5 in the agent pipeline (not inside sync faculty pipeline).
 Papers: Aria-UI, See-Think-Act
 """
-import base64
 import hashlib
 import json
 import logging
 from typing import Optional, Dict, Any
+
+from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ Rules:
 
 
 class VisionFaculty:
-    """Sends screenshots to Gemini Flash for visual UX analysis.
+    """Sends screenshots to MaynorAPI for visual UX analysis.
 
     Cost controls:
     - Runs every 2 steps (not every step)
@@ -39,11 +40,9 @@ class VisionFaculty:
     - Uses try-acquire on semaphore (skip if busy, don't block)
     """
 
-    def __init__(self, google_api_key: str, semaphore=None):
-        from google import genai
-
-        self._client = genai.Client(api_key=google_api_key)
-        self._model = "gemini-2.0-flash"
+    def __init__(self, openai_client: AsyncOpenAI, model: str = "gpt-4.1-nano", semaphore=None):
+        self._client = openai_client
+        self._model = model
         self._prev_hash: Optional[str] = None
         self._semaphore = semaphore
         self._last_result: Optional[Dict[str, Any]] = None
@@ -87,25 +86,32 @@ class VisionFaculty:
             await self._semaphore.acquire()
 
         try:
-            from google.genai import types
-
-            # Strip data URI prefix
-            if ";base64," in screenshot_b64:
-                b64_data = screenshot_b64.split(";base64,", 1)[1]
+            # Ensure data URI format for OpenAI vision API
+            if not screenshot_b64.startswith("data:"):
+                image_url = f"data:image/png;base64,{screenshot_b64}"
             else:
-                b64_data = screenshot_b64
+                image_url = screenshot_b64
 
-            image_bytes = base64.b64decode(b64_data)
-
-            response = await self._client.aio.models.generate_content(
+            response = await self._client.chat.completions.create(
                 model=self._model,
-                contents=[
-                    types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
-                    VISION_PROMPT,
-                ],
+                messages=[{
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": image_url, "detail": "low"},
+                        },
+                        {
+                            "type": "text",
+                            "text": VISION_PROMPT,
+                        },
+                    ],
+                }],
+                temperature=0.1,
+                max_tokens=300,
             )
 
-            result_text = response.text.strip()
+            result_text = response.choices[0].message.content.strip()
             # Handle markdown code blocks
             if result_text.startswith("```"):
                 result_text = result_text.split("```")[1]

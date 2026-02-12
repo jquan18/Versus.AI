@@ -175,19 +175,20 @@ class PersonaAgent:
             except Exception as e:
                 self.logger.warning(f"Embedding memory init failed (non-fatal): {e}")
 
-        # SOTA 4.3: Vision-based UX analysis
+        # SOTA 4.3: Vision-based UX analysis (uses shared MaynorAPI client)
         self.vision_faculty: Optional[VisionFaculty] = None
-        try:
-            _vis_settings = get_settings()
-            google_key = _vis_settings.get_google_api_key()
-            if google_key and _vis_settings.ENABLE_VISION_ANALYSIS:
-                self.vision_faculty = VisionFaculty(
-                    google_api_key=google_key,
-                    semaphore=reflection_semaphore,
-                )
-                self.logger.info(f"Vision faculty initialized for {persona.name}")
-        except Exception as e:
-            self.logger.warning(f"Vision faculty init failed (non-fatal): {e}")
+        if _openai_client:
+            try:
+                _vis_settings = get_settings()
+                if _vis_settings.ENABLE_VISION_ANALYSIS:
+                    self.vision_faculty = VisionFaculty(
+                        openai_client=_openai_client,
+                        model="gpt-4.1-nano",
+                        semaphore=reflection_semaphore,
+                    )
+                    self.logger.info(f"Vision faculty initialized for {persona.name}")
+            except Exception as e:
+                self.logger.warning(f"Vision faculty init failed (non-fatal): {e}")
 
         # SOTA 4.6: Per-site knowledge base
         self.knowledge_base: Optional[KnowledgeBase] = None
@@ -693,9 +694,10 @@ CRITICAL BROWSER INTERACTION RULES:
                     )
                 )
             # Batch score importance every 5 steps
-            asyncio.create_task(
-                self.embedding_memory.batch_score_importance(self.step_count)
-            )
+            if self.step_count % 5 == 0:
+                asyncio.create_task(
+                    self.embedding_memory.batch_score_importance(self.step_count)
+                )
 
         # SOTA 4.6: Record interaction in knowledge base (fire-and-forget)
         if self.knowledge_base:
@@ -961,8 +963,8 @@ CRITICAL BROWSER INTERACTION RULES:
             extend_system_message=self.system_prompt,
             use_vision=True,
             browser_session=self.browser_session,  # Each agent has its own browser
-            llm_timeout=self.persona.browser_config.step_timeout or 120,
-            max_failures=self.persona.browser_config.max_failures or 5,
+            llm_timeout=max(self.persona.browser_config.step_timeout or 120, 60),
+            max_failures=max(self.persona.browser_config.max_failures or 5, 5),
         )
 
         try:
