@@ -10,11 +10,12 @@ Coordinates:
 """
 import asyncio
 import logging
+import tempfile
 import uuid
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from browser_use import Browser
 from openai import AsyncOpenAI
 
@@ -31,6 +32,11 @@ from backend.utils.device_profiles import get_device_profile
 from backend.utils.root_cause_analyzer import RootCauseAnalyzer
 from backend.utils.connection_manager import ConnectionManager
 from backend.utils.evaluation import EvaluationEngine
+from backend.utils.captcha.extension_loader import get_extension_chrome_args, cleanup_extension
+from backend.utils.chrome_launcher import (
+    find_free_port, launch_chrome_and_wait, kill_chrome, cleanup_temp_profile,
+    prepare_profile_with_cookies,
+)
 
 
 class TestOrchestrator:
@@ -72,6 +78,9 @@ class TestOrchestrator:
 
         # Logger
         self.logger = logging.getLogger(__name__)
+
+        # CAPTCHA solver (set from main.py lifespan)
+        self.captcha_solver = None
 
     async def start_test(
         self,
@@ -129,6 +138,7 @@ class TestOrchestrator:
             personas: List of personas to run
         """
         browsers: List[Browser] = []
+        chrome_procs: List[Tuple[Any, str]] = []  # (Popen, temp_profile_dir)
         try:
             self.logger.info(f"Test {test_id}: Creating browsers for agents")
 
@@ -149,36 +159,71 @@ class TestOrchestrator:
             reflection_semaphore = asyncio.Semaphore(2)
 
             # Create tasks for parallel execution
-            # Each agent gets its own Browser instance to avoid tab focus conflicts
+            # Each agent gets its own real Chrome process to bypass Cloudflare fingerprinting
             tasks = []
+
+            # Build extra Chrome args (e.g. CapSolver extension)
+            extra_chrome_args = []
+            if settings.CAPSOLVER_EXTENSION_ENABLED and settings.CAPSOLVER_API_KEY:
+                self.logger.warning(
+                    f"Test {test_id}: CAPSOLVER_EXTENSION_ENABLED=true but the extension "
+                    f"is a non-functional stub with no solving logic. "
+                    f"Set CAPSOLVER_EXTENSION_ENABLED=false in .env to avoid unnecessary Chrome args. "
+                    f"CapSolver API (Layer 2) handles solving instead."
+                )
+                ext_args = get_extension_chrome_args(settings.CAPSOLVER_API_KEY)
+                if ext_args:
+                    extra_chrome_args.extend(ext_args)
+
             for persona in personas:
                 # Create 2 tasks per persona (Deriv + Competitor)
                 for site_url in [test_config.deriv_url, test_config.competitor_url]:
+                    site_url_str = str(site_url)
+
                     # Extract locale for multi-language testing
                     locale = getattr(test_config, 'locale', 'en-US')
-                    lang_code = locale.split('-')[0]  # e.g., 'en' from 'en-US'
 
-                    # Stealth browser config for anti-bot evasion
-                    agent_browser = Browser(
-                        headless=settings.HEADLESS,
-                        disable_security=False,       # Keep security on (disabling raises flags)
-                        deterministic_rendering=False, # DO NOT enable (increases bot detection)
-                        enable_default_extensions=True, # Loads uBlock Origin, ClearURLs, etc.
-                        wait_between_actions=0.5,      # Slower = more human-like (default 0.1)
-                        minimum_wait_page_load_time=1.0,   # Allow more time for throttled pages
-                        wait_for_network_idle_page_load_time=3.0,  # 4G throttling needs longer idle wait
-                        highlight_elements=False,      # Don't highlight (looks robotic)
-                        args=[
-                            '--disable-blink-features=AutomationControlled',
-                            f'--accept-lang={locale},{lang_code}',
-                        ],
-                        **device_profile,  # viewport, user_agent, device_scale_factor
+                    # Launch real Chrome subprocess with unique debug port and temp profile
+                    # Real Chrome bypasses Cloudflare fingerprinting (unlike Playwright Chromium)
+                    port = find_free_port()
+                    temp_profile = tempfile.mkdtemp(prefix="versus_agent_")
+
+                    # Copy real Chrome cookies into temp profile (Cloudflare bypass)
+                    # When cookies are injected, skip custom user_agent so Chrome uses
+                    # its native UA — cf_clearance is tied to the original UA string
+                    cookies_injected = prepare_profile_with_cookies(temp_profile)
+                    agent_ua = None if cookies_injected else device_profile.get("user_agent")
+
+                    self.logger.info(
+                        f"Test {test_id}: Launching real Chrome for {persona.name} on {site_url_str} "
+                        f"(port={port}, headless={settings.HEADLESS}, cookies_injected={cookies_injected}). "
+                        f"CAPTCHA defense: Extension={'ON' if settings.CAPSOLVER_EXTENSION_ENABLED else 'OFF'}, "
+                        f"API=CapSolver+2Captcha fallback."
                     )
+
+                    chrome_proc = await launch_chrome_and_wait(
+                        port=port,
+                        user_data_dir=temp_profile,
+                        headless=settings.HEADLESS,
+                        user_agent=agent_ua,
+                        extra_args=extra_chrome_args if extra_chrome_args else None,
+                    )
+                    chrome_procs.append((chrome_proc, temp_profile))
+
+                    # Connect browser-use to real Chrome via CDP
+                    agent_browser = Browser(
+                        cdp_url=f"http://127.0.0.1:{port}",
+                        wait_between_actions=0.5,
+                        minimum_wait_page_load_time=0.5,
+                        wait_for_network_idle_page_load_time=1.0,
+                        highlight_elements=False,
+                    )
+
                     browsers.append(agent_browser)
                     task = self._run_agent(
                         test_id=test_id,
                         persona=persona,
-                        site_url=str(site_url),  # Convert HttpUrl to str
+                        site_url=site_url_str,
                         network_profile=network_profile,
                         browser_session=agent_browser,
                         ai_instruction=test_config.ai_instruction,
@@ -223,14 +268,30 @@ class TestOrchestrator:
                     self.active_tests[test_id]["status"] = TestStatus.FAILED
                     self.active_tests[test_id]["error"] = str(e)
         finally:
-            # Clean up all agent browsers
+            # Clean up browser-use Browser wrappers
             for i, b in enumerate(browsers):
                 try:
                     await b.kill()
                 except Exception as e:
                     self.logger.error(f"Test {test_id}: Browser {i} cleanup error: {e}", exc_info=True)
             if browsers:
-                self.logger.info(f"Test {test_id}: Closed {len(browsers)} browsers")
+                self.logger.info(f"Test {test_id}: Closed {len(browsers)} browser-use sessions")
+
+            # Kill Chrome subprocesses and remove temp profiles
+            for i, (proc, temp_dir) in enumerate(chrome_procs):
+                try:
+                    kill_chrome(proc)
+                except Exception as e:
+                    self.logger.error(f"Test {test_id}: Chrome process {i} kill error: {e}")
+                try:
+                    cleanup_temp_profile(temp_dir)
+                except Exception as e:
+                    self.logger.warning(f"Test {test_id}: Temp profile cleanup error: {e}")
+            if chrome_procs:
+                self.logger.info(f"Test {test_id}: Killed {len(chrome_procs)} Chrome processes")
+
+            # Clean up CapSolver extension temp files
+            cleanup_extension()
 
     async def _run_batched(
         self,
@@ -277,6 +338,44 @@ class TestOrchestrator:
 
         return all_results
 
+    async def _pre_solve_captcha(self, test_id: str, site_url: str, persona_name: str) -> Optional[dict]:
+        """
+        Pre-solve CAPTCHA for a site before agent starts.
+
+        Returns cookies dict if solved, None otherwise.
+        """
+        if not self.captcha_solver:
+            return None
+
+        settings = get_settings()
+        if not settings.CAPTCHA_PRE_SOLVE:
+            return None
+
+        self.logger.info(f"Test {test_id}: Pre-solving CAPTCHA for {persona_name} on {site_url}")
+
+        try:
+            response = await self.captcha_solver.pre_solve(site_url)
+            if response.success and response.solution:
+                self.logger.info(
+                    f"Test {test_id}: CAPTCHA pre-solved for {persona_name} "
+                    f"by {response.solution.provider_used.value} "
+                    f"in {response.solution.solve_time_seconds:.1f}s "
+                    f"(cost: ${response.solution.cost_usd:.4f})"
+                )
+                return {
+                    "cookies": response.solution.cookies or [],
+                    "user_agent": response.solution.user_agent,
+                    "token": response.solution.token,
+                }
+            else:
+                self.logger.warning(
+                    f"Test {test_id}: CAPTCHA pre-solve failed for {site_url}: {response.error}"
+                )
+        except Exception as e:
+            self.logger.warning(f"Test {test_id}: CAPTCHA pre-solve error: {e}")
+
+        return None
+
     async def _run_agent(
         self,
         test_id: str,
@@ -314,6 +413,21 @@ class TestOrchestrator:
 
         self.logger.info(f"Test {test_id}: Agent {persona.name} starting on {site_url}")
 
+        # Load Google Auth cookies for CAPTCHA bypass (if available)
+        auth_cookies = None
+        settings = get_settings()
+        if settings.GOOGLE_AUTH_ENABLED:
+            from backend.utils.google_auth import GoogleAuthManager
+            auth_cookies = GoogleAuthManager.load_cookies()
+            if auth_cookies:
+                self.logger.info(f"Test {test_id}: Loaded {len(auth_cookies)} auth cookies for {persona.name}")
+
+        # Fire-and-forget pre-solve: agent starts immediately, pre-solve runs in background
+        pre_solve_future = None
+        if self.captcha_solver and settings.CAPTCHA_PRE_SOLVE:
+            self.logger.info(f"Test {test_id}: Launching non-blocking pre-solve for {persona.name} on {site_url}")
+            pre_solve_future = asyncio.ensure_future(self._pre_solve_captcha(test_id, site_url, persona.name))
+
         # Create websocket callback
         async def ws_callback(update: Dict[str, Any]):
             await self.connection_manager.broadcast(update)
@@ -332,6 +446,9 @@ class TestOrchestrator:
             viewport=viewport,
             reflection_semaphore=reflection_semaphore,
             locale=locale,
+            captcha_solver=self.captcha_solver,  # Pass solver for real-time solving
+            pre_solve_future=pre_solve_future,   # Non-blocking: agent waits up to 5s
+            auth_cookies=auth_cookies,           # Google Auth cookies for CAPTCHA bypass
         )
 
         # Store agent instance for graceful stop summary generation

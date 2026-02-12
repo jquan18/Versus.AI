@@ -14,6 +14,15 @@ from backend.utils.connection_manager import ConnectionManager
 from backend.utils.persona_repository import PersonaRepository
 from backend.utils.test_orchestrator import TestOrchestrator
 from backend.routers.tests import init_test_router
+from backend.utils.captcha.solver import CaptchaSolver
+from backend.utils.captcha.providers import (
+    FlareSolverrProvider, BrowserlessStealthProvider,
+    CapSolverProvider, TwoCaptchaProvider, AIVisionProvider,
+    SkyvernProvider,
+)
+from backend.routers.captcha import router as captcha_router, init_captcha_router
+from backend.routers.auth import router as auth_router, init_auth_router
+from backend.utils.google_auth import GoogleAuthManager
 
 # Global connection manager
 manager = ConnectionManager()
@@ -180,6 +189,67 @@ async def lifespan(app: FastAPI):
     init_test_router(orchestrator, repository)
     logger.info("Test orchestrator initialized")
 
+    # Initialize CAPTCHA solver
+    captcha_solver = None
+    if settings.CAPTCHA_BYPASS_ENABLED:
+        captcha_solver = CaptchaSolver()
+
+        if settings.FLARESOLVERR_ENABLED:
+            captcha_solver.register_provider(
+                FlareSolverrProvider(
+                    api_url=settings.FLARESOLVERR_URL,
+                    timeout_ms=settings.FLARESOLVERR_TIMEOUT,
+                )
+            )
+
+        if settings.BROWSERLESS_ENABLED:
+            captcha_solver.register_provider(
+                BrowserlessStealthProvider(
+                    ws_endpoint=settings.BROWSERLESS_WS_URL,
+                    token=settings.BROWSERLESS_TOKEN,
+                )
+            )
+
+        if settings.CAPSOLVER_ENABLED and settings.CAPSOLVER_API_KEY:
+            captcha_solver.register_provider(
+                CapSolverProvider(api_key=settings.CAPSOLVER_API_KEY)
+            )
+
+        if settings.TWO_CAPTCHA_ENABLED and settings.TWO_CAPTCHA_API_KEY:
+            captcha_solver.register_provider(
+                TwoCaptchaProvider(api_key=settings.TWO_CAPTCHA_API_KEY)
+            )
+
+        if settings.AI_VISION_CAPTCHA_ENABLED:
+            # Reuse existing MaynorAPI client for vision
+            from openai import AsyncOpenAI
+            vision_client = AsyncOpenAI(
+                api_key=settings.get_maynor_api_key(),
+                base_url=settings.MAYNOR_BASE_URL + "/v1",
+            ) if settings.get_maynor_api_key() else None
+            if vision_client:
+                captcha_solver.register_provider(AIVisionProvider(llm_client=vision_client))
+
+        if settings.SKYVERN_ENABLED and settings.SKYVERN_API_KEY:
+            captcha_solver.register_provider(
+                SkyvernProvider(
+                    api_key=settings.SKYVERN_API_KEY,
+                    api_url=settings.SKYVERN_API_URL,
+                )
+            )
+
+        init_captcha_router(captcha_solver)
+        logger.info(f"CAPTCHA bypass enabled with {len(captcha_solver._providers)} providers")
+
+    # Pass captcha_solver to orchestrator
+    orchestrator.captcha_solver = captcha_solver
+
+    # Initialize Google Auth manager (pre-login for CAPTCHA bypass)
+    if settings.GOOGLE_AUTH_ENABLED:
+        auth_manager = GoogleAuthManager()
+        init_auth_router(auth_manager)
+        logger.info("Google Auth manager initialized")
+
     yield
 
     # Shutdown
@@ -207,6 +277,8 @@ app.add_middleware(
 app.include_router(personas_router)
 app.include_router(tests_router)
 app.include_router(issues_router)
+app.include_router(captcha_router)
+app.include_router(auth_router)
 
 
 @app.get("/")

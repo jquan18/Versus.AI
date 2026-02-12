@@ -86,6 +86,45 @@ class Settings(BaseSettings):
     ENABLE_PLANNING: bool = True          # Phase 5: Strategic planning agent
     ENABLE_NAVIGATION_CONTROL: bool = False  # Phase 6: Intermittent LLM guidance (experimental)
 
+    # CAPTCHA Bypass Configuration
+    # FlareSolverr (self-hosted Cloudflare solver)
+    FLARESOLVERR_URL: str = "http://localhost:8191/v1"
+    FLARESOLVERR_ENABLED: bool = False
+    FLARESOLVERR_TIMEOUT: int = 60000  # milliseconds
+
+    # Browserless (stealth browser)
+    BROWSERLESS_WS_URL: str = "ws://localhost:3001"
+    BROWSERLESS_TOKEN: str = "chrome_token"
+    BROWSERLESS_ENABLED: bool = False
+
+    # CapSolver (paid API, cheapest)
+    CAPSOLVER_API_KEY: Optional[str] = None
+    CAPSOLVER_ENABLED: bool = False
+    CAPSOLVER_EXTENSION_ENABLED: bool = False  # Auto-load CapSolver Chrome extension
+
+    # 2Captcha (paid API, fallback)
+    TWO_CAPTCHA_API_KEY: Optional[str] = None
+    TWO_CAPTCHA_ENABLED: bool = False
+
+    # AI Vision (uses existing LLM for image CAPTCHAs)
+    AI_VISION_CAPTCHA_ENABLED: bool = False
+
+    # Skyvern Cloud (paid API, CAPTCHA solving via cloud)
+    SKYVERN_API_KEY: Optional[str] = None
+    SKYVERN_ENABLED: bool = False
+    SKYVERN_API_URL: str = "https://api.skyvern.com/api/v1"
+
+    # Master CAPTCHA bypass toggle
+    CAPTCHA_BYPASS_ENABLED: bool = False
+    CAPTCHA_PRE_SOLVE: bool = True  # Pre-solve before agent starts
+    CAPTCHA_MAX_TIMEOUT: int = 300  # Max seconds for solving (must be generous for 2Captcha human fallback)
+
+    # Google Auth (pre-login for CAPTCHA bypass on sites like Exness)
+    GOOGLE_AUTH_ENABLED: bool = False
+    GOOGLE_AUTH_PROFILE_DIR: str = ""  # defaults to backend/data/chrome_auth_profile
+    GOOGLE_AUTH_COOKIES_FILE: str = ""  # defaults to backend/data/auth_cookies.json
+    GOOGLE_AUTH_COOKIE_TTL_HOURS: int = 24
+
     @field_validator('LOG_LEVEL')
     @classmethod
     def validate_log_level(cls, v: str) -> str:

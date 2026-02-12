@@ -36,14 +36,23 @@ class LLMFactory:
         Raises:
             ValueError: If provider not supported or configuration invalid
         """
-        # Use default config if none provided (use MaynorAPI - OpenAI compatible)
+        # Use default config if none provided
+        # Use Gemini as primary (MaynorAPI is heavily rate-limited with 429s)
         if llm_config is None:
             settings = get_settings()
-            llm_config = LLMConfig(
-                provider=LLMProvider.OPENAI,
-                model=settings.DEFAULT_LLM_MODEL,
-                base_url=settings.MAYNOR_BASE_URL + "/v1"
-            )
+            google_key = settings.get_google_api_key()
+            if google_key:
+                llm_config = LLMConfig(
+                    provider=LLMProvider.GOOGLE,
+                    model="gemini-2.0-flash",
+                )
+            else:
+                # Fallback to MaynorAPI if no Google key
+                llm_config = LLMConfig(
+                    provider=LLMProvider.OPENAI,
+                    model=settings.DEFAULT_LLM_MODEL,
+                    base_url=settings.MAYNOR_BASE_URL + "/v1"
+                )
 
         # Decrypt API key if provided
         api_key = None
@@ -104,11 +113,18 @@ class LLMFactory:
 
     def create_default_llm(self):
         """
-        Create default LLM client (MaynorAPI - OpenAI compatible).
+        Create default LLM client (Gemini primary, MaynorAPI fallback).
 
         Returns:
-            ChatOpenAI: Default LLM client via MaynorAPI
+            LLM client instance
         """
+        google_key = self.settings.get_google_api_key()
+        if google_key:
+            return ChatGoogle(
+                model="gemini-2.0-flash",
+                api_key=google_key,
+                temperature=0.7
+            )
         return ChatOpenAI(
             model=self.settings.DEFAULT_LLM_MODEL,
             api_key=self.settings.get_maynor_api_key(),
