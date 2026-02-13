@@ -574,20 +574,19 @@ CRITICAL BROWSER INTERACTION RULES:
         Returns dict with keys: state, current_url, thought, evaluation,
         memory, next_goal, action_text, screenshot_b64.
         """
-        # Get browser state (includes screenshot)
-        # Use timeout to avoid hanging when CDP screenshot capture is slow
-        # (common with network-throttled pages that haven't fully rendered)
+        # Get browser state (without screenshot for stability in CDP-attached Chrome)
+        # Screenshot capture has shown intermittent watchdog timeouts in this environment.
         state = None
         current_url = self.site_url
         try:
             state = await asyncio.wait_for(
-                agent.browser_session.get_browser_state_summary(include_screenshot=True),
+                agent.browser_session.get_browser_state_summary(include_screenshot=False),
                 timeout=10.0,
             )
             if state:
                 current_url = state.url or self.site_url
         except asyncio.TimeoutError:
-            self.logger.warning("Browser state timed out (10s) — retrying without screenshot")
+            self.logger.warning("Browser state timed out (10s) — retrying")
             try:
                 state = await asyncio.wait_for(
                     agent.browser_session.get_browser_state_summary(include_screenshot=False),
@@ -1469,6 +1468,29 @@ CRITICAL BROWSER INTERACTION RULES:
                 "url": ctx["current_url"],
             })
 
+        # Non-Turnstile providers need a valid site key. Skip noisy provider calls
+        # when detection is ambiguous or key extraction failed.
+        from backend.utils.captcha.models import CaptchaType
+        if challenge.captcha_type in {
+            CaptchaType.RECAPTCHA_V2,
+            CaptchaType.RECAPTCHA_V3,
+            CaptchaType.HCAPTCHA,
+        }:
+            site_key = (challenge.site_key or "").strip()
+            if not site_key:
+                self.logger.info(
+                    f"Step {self.step_count}: Skipping {challenge.captcha_type.value} solve "
+                    f"because site_key is missing"
+                )
+                return
+            if challenge.captcha_type in {CaptchaType.RECAPTCHA_V2, CaptchaType.RECAPTCHA_V3}:
+                if not (site_key.startswith("6L") and 30 <= len(site_key) <= 120):
+                    self.logger.info(
+                        f"Step {self.step_count}: Skipping {challenge.captcha_type.value} solve "
+                        f"because detected site_key format is invalid"
+                    )
+                    return
+
         from backend.utils.captcha.models import SolveRequest
         response = await self.captcha_solver.solve(SolveRequest(
             url=ctx["current_url"],
@@ -1570,6 +1592,16 @@ CRITICAL BROWSER INTERACTION RULES:
         # Record start time for time requirement enforcement
         import time
         self._start_time = time.time()
+
+        # If Gemini is primary and Maynor/OpenAI fallback exists, prefer the
+        # fallback as primary to avoid repeated Gemini 429 quota failures.
+        try:
+            from browser_use import ChatGoogle, ChatOpenAI
+            if isinstance(self.llm, ChatGoogle) and isinstance(self.fallback_llm, ChatOpenAI):
+                self.logger.info("Switching primary LLM to MaynorAPI (Gemini kept as fallback)")
+                self.llm, self.fallback_llm = self.fallback_llm, self.llm
+        except Exception:
+            pass
         
         # Create browser-use Agent with persona prompt and stealth config
         agent = Agent(
