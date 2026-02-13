@@ -122,6 +122,7 @@ class ArchetypeAuditor:
 def get_faculties_for_archetype(
     archetype: str,
     strategy: MetricStrategy,
+    locale: str = "en-US",
 ) -> List[MentalFaculty]:
     """Build the faculty list for a given archetype.
 
@@ -139,9 +140,10 @@ def get_faculties_for_archetype(
         PerformanceBudget, FormComplexityAnalyzer,
         PrivacyAuditor, DataExposureTracker,
     )
+    from backend.utils.confusion_detector import ConfusionDetector
 
     base_start = [ArchetypeAuditor(strategy)]
-    base_end = [IssueDeduplicator(), FrustrationTracker()]
+    base_end = [ConfusionDetector(), IssueDeduplicator(), FrustrationTracker()]
 
     archetype_faculties = {
         "accessibility_focused": [ContrastAnalyzer(), ReadabilityScorer()],
@@ -150,4 +152,11 @@ def get_faculties_for_archetype(
     }
 
     specialized = archetype_faculties.get(archetype, [])
-    return base_start + specialized + base_end
+
+    # Add LocaleAuditor for non-English locales
+    locale_faculties = []
+    if locale and locale != "en-US":
+        from backend.utils.locale_faculty import LocaleAuditor
+        locale_faculties = [LocaleAuditor(locale)]
+
+    return base_start + specialized + locale_faculties + base_end

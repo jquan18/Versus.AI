@@ -50,14 +50,16 @@ class TestOrchestrator:
     - 1 WebSocket connection manager for streaming
     """
 
-    def __init__(self, connection_manager: ConnectionManager):
+    def __init__(self, connection_manager: ConnectionManager, slack_notifier=None):
         """
         Initialize test orchestrator.
 
         Args:
             connection_manager: WebSocket connection manager for streaming
+            slack_notifier: Optional SlackNotifier for team-routed alerts
         """
         self.connection_manager = connection_manager
+        self.slack_notifier = slack_notifier
         self.llm_factory = LLMFactory()
         self.root_cause_analyzer = RootCauseAnalyzer()
         self.evaluation_engine = EvaluationEngine()
@@ -448,8 +450,10 @@ class TestOrchestrator:
                 self.logger.info(f"Test {test_id}: Loaded {len(auth_cookies)} auth cookies for {persona.name}")
 
         # Fire-and-forget pre-solve: agent starts immediately, pre-solve runs in background
+        # Skip CAPTCHA for localhost URLs (e.g. CI pipeline local builds)
         pre_solve_future = None
-        if self.captcha_solver and settings.CAPTCHA_PRE_SOLVE:
+        is_localhost = "localhost" in site_url or "127.0.0.1" in site_url
+        if self.captcha_solver and settings.CAPTCHA_PRE_SOLVE and not is_localhost:
             self.logger.info(f"Test {test_id}: Launching non-blocking pre-solve for {persona.name} on {site_url}")
             pre_solve_future = asyncio.ensure_future(self._pre_solve_captcha(test_id, site_url, persona.name))
 
@@ -475,7 +479,14 @@ class TestOrchestrator:
             captcha_solver=self.captcha_solver,  # Pass solver for real-time solving
             pre_solve_future=pre_solve_future,   # Non-blocking: agent waits up to 5s
             auth_cookies=auth_cookies,           # Google Auth cookies for CAPTCHA bypass
+            slack_notifier=self.slack_notifier,  # Real-time Slack alerts
         )
+
+        # Set CI project ID for visual regression (if CI mode)
+        test_record = self.active_tests.get(test_id, {})
+        config = test_record.get("config")
+        if config and hasattr(config, 'ci_project_id') and config.ci_project_id:
+            agent.ci_project_id = config.ci_project_id
 
         # Store agent instance for graceful stop summary generation
         async with self._test_lock:
@@ -723,8 +734,57 @@ Respond with ONLY the summary text, no formatting or labels."""
                     "video_path": result.get("video_path")
                 })
 
-        # Run root cause analysis with test_id for storage
-        root_causes = await self.root_cause_analyzer.analyze_issues(all_issues, test_id=test_id)
+        # Aggregate Sprint 1 monitoring data from all agent results
+        all_network_errors = []
+        merged_perf_summary = None
+        merged_a11y_summary = None
+        for result in valid_results:
+            if result.get("network_summary") and result["network_summary"].get("has_issues"):
+                all_network_errors.extend(result["network_summary"].get("errors", []))
+            if result.get("performance_summary") and result["performance_summary"].get("has_data"):
+                merged_perf_summary = result["performance_summary"]  # Use last non-empty
+            if result.get("accessibility_summary") and result["accessibility_summary"].get("has_issues"):
+                merged_a11y_summary = result["accessibility_summary"]  # Use last non-empty
+
+        # Run root cause analysis with test_id for storage + monitoring context
+        net_profile_str = test_config.network_profile if hasattr(test_config, 'network_profile') else None
+        root_causes = await self.root_cause_analyzer.analyze_issues(
+            all_issues, test_id=test_id, network_profile=net_profile_str,
+            network_errors=all_network_errors if all_network_errors else None,
+            performance_summary=merged_perf_summary,
+            accessibility_summary=merged_a11y_summary,
+        )
+
+        # Auto-generate fix proposals for high-priority issues
+        settings = get_settings()
+        if settings.AUTO_FIX_GENERATION and root_causes:
+            try:
+                from backend.utils.fix_generator import FixGenerator
+                fix_generator = FixGenerator()
+                severity_threshold = {"P0": 0, "P1": 1, "P2": 2}
+                min_sev = severity_threshold.get(settings.AUTO_FIX_MIN_SEVERITY, 1)
+                high_priority = [
+                    rc for rc in root_causes
+                    if severity_threshold.get(rc.severity, 2) <= min_sev
+                ]
+                screenshots_map = self._collect_issue_screenshots(valid_results)
+                fix_proposals = await fix_generator.generate_fixes(
+                    high_priority, test_id, screenshots_map
+                )
+                test_record["fix_proposals"] = [
+                    fp.model_dump(mode="json") for fp in fix_proposals
+                ]
+                await self.connection_manager.broadcast({
+                    "type": "fixes_generated",
+                    "test_id": test_id,
+                    "proposals_count": len(fix_proposals),
+                })
+                self.logger.info(
+                    f"Auto-generated {len(fix_proposals)} fix proposals for test {test_id}"
+                )
+            except Exception as e:
+                self.logger.error(f"Auto fix generation failed: {e}", exc_info=True)
+                test_record["fix_proposals"] = []
 
         # Update test record — preserve STOPPED status if test was stopped early
         if not stopped:
@@ -771,6 +831,30 @@ Respond with ONLY the summary text, no formatting or labels."""
         except Exception as e:
             self.logger.warning(f"Failed to finalize test run {test_id}: {e}")
 
+        # Send Slack alerts for root causes + test summary
+        if self.slack_notifier:
+            screenshots_map = self._collect_issue_screenshots(valid_results)
+            for rc in root_causes:
+                try:
+                    rc_dict = rc.model_dump() if hasattr(rc, 'model_dump') else rc
+                    screenshot = screenshots_map.get(rc_dict.get("root_cause", ""))
+                    await self.slack_notifier.send_issue_alert(
+                        root_cause=rc_dict,
+                        test_id=test_id,
+                        screenshot_b64=screenshot,
+                    )
+                except Exception as e:
+                    self.logger.warning(f"Slack issue alert failed: {e}")
+            try:
+                await self.slack_notifier.send_test_summary(
+                    test_id=test_id,
+                    deriv_rate=deriv_completion_rate,
+                    competitor_rate=competitor_completion_rate,
+                    root_causes=[rc.model_dump() if hasattr(rc, 'model_dump') else rc for rc in root_causes],
+                )
+            except Exception as e:
+                self.logger.warning(f"Slack test summary failed: {e}")
+
         # Broadcast final results
         await self.connection_manager.broadcast({
             "type": "test_complete",
@@ -793,6 +877,20 @@ Respond with ONLY the summary text, no formatting or labels."""
             ],
             "evaluation": test_record.get("evaluation"),
         })
+
+    @staticmethod
+    def _collect_issue_screenshots(agent_results: List[Dict[str, Any]]) -> Dict[str, str]:
+        """Build a mapping of issue text → base64 screenshot from agent results."""
+        screenshots: Dict[str, str] = {}
+        for result in agent_results:
+            if not isinstance(result, dict):
+                continue
+            for entry in result.get("thought_history", []):
+                issue = entry.get("issue_detected")
+                screenshot = entry.get("screenshot")
+                if issue and screenshot:
+                    screenshots[issue] = screenshot
+        return screenshots
 
     def get_test_status(self, test_id: str) -> Optional[Dict[str, Any]]:
         """

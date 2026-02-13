@@ -21,3 +21,5 @@ import backend.mcp.tools.test_tools      # noqa: F401, E402
 import backend.mcp.tools.persona_tools   # noqa: F401, E402
 import backend.mcp.tools.issue_tools     # noqa: F401, E402
 import backend.mcp.tools.system_tools    # noqa: F401, E402
+import backend.mcp.tools.fix_tools       # noqa: F401, E402
+import backend.mcp.tools.ci_tools       # noqa: F401, E402

@@ -119,11 +119,63 @@ class Settings(BaseSettings):
     CAPTCHA_PRE_SOLVE: bool = True  # Pre-solve before agent starts
     CAPTCHA_MAX_TIMEOUT: int = 300  # Max seconds for solving (must be generous for 2Captcha human fallback)
 
+    # GitHub Integration
+    GITHUB_TOKEN: Optional[str] = None
+    GITHUB_REPO: str = ""                    # "user/repo"
+    GITHUB_ISSUES_ENABLED: bool = False
+    GITHUB_PR_ENABLED: bool = False
+
+    # Fix Generation
+    AUTO_FIX_GENERATION: bool = True
+    AUTO_FIX_MIN_SEVERITY: str = "P1"        # Auto-fix P0 and P1
+    FIX_GENERATION_MODEL: str = "gpt-5.2"
+
+    # Slack Integration (live alerting)
+    SLACK_ENABLED: bool = False
+    SLACK_DEFAULT_WEBHOOK_URL: str = ""
+    SLACK_FRONTEND_WEBHOOK_URL: str = ""
+    SLACK_BACKEND_WEBHOOK_URL: str = ""
+    SLACK_UX_WEBHOOK_URL: str = ""
+    SLACK_INFRA_WEBHOOK_URL: str = ""
+    SLACK_MOBILE_WEBHOOK_URL: str = ""
+
     # Google Auth (pre-login for CAPTCHA bypass on sites like Exness)
     GOOGLE_AUTH_ENABLED: bool = False
     GOOGLE_AUTH_PROFILE_DIR: str = ""  # defaults to backend/data/chrome_auth_profile
     GOOGLE_AUTH_COOKIES_FILE: str = ""  # defaults to backend/data/auth_cookies.json
     GOOGLE_AUTH_COOKIE_TTL_HOURS: int = 24
+
+    # Sprint 1: Testing Intelligence
+    ACCESSIBILITY_AUDIT_ENABLED: bool = True
+    NETWORK_MONITOR_ENABLED: bool = True
+    PERFORMANCE_MONITOR_ENABLED: bool = True
+    COMPLETION_VERIFY_ENABLED: bool = True
+
+    # GitHub App (for CI/CD — Sprint 2+)
+    GITHUB_APP_ID: Optional[str] = None
+    GITHUB_APP_PRIVATE_KEY_PATH: Optional[str] = None
+    GITHUB_CLIENT_ID: Optional[str] = None
+    GITHUB_CLIENT_SECRET: Optional[str] = None
+
+    # Public URLs (for ngrok/production)
+    BACKEND_PUBLIC_URL: str = ""     # e.g., https://xxx.ngrok-free.app
+    FRONTEND_URL: str = "http://localhost:3000"
+
+    # JWT Auth (Sprint 2+)
+    JWT_SECRET_KEY: Optional[str] = None
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRY_HOURS: int = 168  # 1 week
+
+    # CI/CD Pipeline (Sprint 2+)
+    CI_BUILD_TIMEOUT: int = 300  # 5 minutes max build time
+    CI_MAX_CONCURRENT_BUILDS: int = 3
+    CI_WORK_DIR: str = ""  # defaults to system temp
+
+    # APK Testing (Sprint 4, optional)
+    APK_TESTING_ENABLED: bool = False
+    ANDROID_HOME: Optional[str] = None
+    APPIUM_HOST: str = "localhost"
+    APPIUM_PORT: int = 4723
 
     @field_validator('LOG_LEVEL')
     @classmethod

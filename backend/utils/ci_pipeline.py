@@ -1,0 +1,474 @@
+"""
+CI Pipeline — Clone → Detect → Build → Serve → Test → Cleanup.
+
+The core CI/CD engine that:
+1. Checks for preview deployments (Vercel/Netlify) first
+2. Falls back to local build if no preview URL
+3. Runs persona agents against the served app
+4. Posts results to GitHub and dashboard
+"""
+import asyncio
+import logging
+import os
+import shutil
+import signal
+import stat
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+from typing import Optional, Dict, Any
+
+import httpx
+
+from backend.config import get_settings
+from backend.supabase_client import supabase
+from backend.utils.framework_detector import FrameworkDetector
+from backend.utils.port_manager import PortManager
+
+logger = logging.getLogger(__name__)
+
+
+class CIPipeline:
+    """Clone → Detect → Build → Serve → Test → Cleanup pipeline."""
+
+    def __init__(self):
+        settings = get_settings()
+        self._build_timeout = settings.CI_BUILD_TIMEOUT
+        self._build_semaphore = asyncio.Semaphore(settings.CI_MAX_CONCURRENT_BUILDS)
+        self._work_base = Path(settings.CI_WORK_DIR) if settings.CI_WORK_DIR else Path(tempfile.gettempdir()) / "versus_ci"
+        self._work_base.mkdir(parents=True, exist_ok=True)
+        self._detector = FrameworkDetector()
+
+    async def run(self, ci_run_id: str, project: dict, github_sha: str) -> Optional[Dict[str, Any]]:
+        """Execute the full CI pipeline.
+
+        Args:
+            ci_run_id: CI run UUID from Supabase.
+            project: Project dict from Supabase.
+            github_sha: Git SHA or ref to build.
+
+        Returns:
+            Test results dict, or None on failure.
+        """
+        self._update_status(ci_run_id, "cloning")
+        build_log_parts = []
+        work_dir = None
+        server_process = None
+        port = None
+
+        try:
+            # Strategy 1: Check for preview deployment
+            preview_url = await self._check_preview_deployment(
+                project["github_repo"], github_sha
+            )
+            if preview_url:
+                build_log_parts.append(f"Found preview deployment: {preview_url}")
+                self._update_status(ci_run_id, "testing", "\n".join(build_log_parts))
+                test_url = f"{preview_url}{project.get('target_path', '/')}"
+                results = await self._run_test(project, test_url, ci_run_id)
+                await self._finalize(ci_run_id, project, results, "\n".join(build_log_parts))
+                return results
+
+            # Strategy 2: Local build
+            async with self._build_semaphore:
+                # 1. Clone
+                work_dir = await self._clone_repo(project["github_repo"], github_sha)
+                build_log_parts.append(f"Cloned {project['github_repo']}@{github_sha[:8]}")
+
+                # 2. Detect framework
+                framework = self._detector.detect_framework(work_dir)
+                pkg_manager = self._detector.detect_package_manager(work_dir)
+                build_log_parts.append(f"Framework: {framework.name}, PM: {pkg_manager.name}")
+
+                if not framework.supported:
+                    error_msg = (
+                        f"Unsupported framework '{framework.name}'. "
+                        f"Currently supports Next.js and Vite."
+                    )
+                    build_log_parts.append(f"ERROR: {error_msg}")
+                    self._update_status(ci_run_id, "failed", "\n".join(build_log_parts), error_msg)
+                    return None
+
+                self._update_status(ci_run_id, "building", "\n".join(build_log_parts))
+
+                # 3. Install dependencies
+                install_log = await self._run_command(
+                    pkg_manager.install_cmd, work_dir, timeout=120
+                )
+                build_log_parts.append(f"Install: {install_log[:500]}")
+
+                # 4. Build (with timeout)
+                if framework.build_command:
+                    build_cmd = project.get("build_command") or f"{pkg_manager.run_cmd} {framework.build_command}"
+                    try:
+                        build_output = await asyncio.wait_for(
+                            self._run_command(build_cmd, work_dir),
+                            timeout=self._build_timeout,
+                        )
+                        build_log_parts.append(f"Build: {build_output[:500]}")
+                    except asyncio.TimeoutError:
+                        error_msg = f"Build timed out after {self._build_timeout}s"
+                        build_log_parts.append(f"ERROR: {error_msg}")
+                        self._update_status(ci_run_id, "failed", "\n".join(build_log_parts), error_msg)
+                        return None
+
+                # 5. Serve on localhost
+                port = await PortManager.acquire()
+                self._update_status(ci_run_id, "serving", "\n".join(build_log_parts))
+
+                server_process = await self._serve(work_dir, framework, port, project, pkg_manager)
+                build_log_parts.append(f"Serving on localhost:{port}")
+
+                # 6. Wait for server ready
+                ready = await self._wait_for_ready(port, timeout=60)
+                if not ready:
+                    error_msg = f"Server failed to start on port {port}"
+                    build_log_parts.append(f"ERROR: {error_msg}")
+                    self._update_status(ci_run_id, "failed", "\n".join(build_log_parts), error_msg)
+                    return None
+
+                # 7. Run test
+                self._update_status(ci_run_id, "testing", "\n".join(build_log_parts))
+                test_url = f"http://localhost:{port}{project.get('target_path', '/')}"
+                build_log_parts.append(f"Testing URL: {test_url}")
+                results = await self._run_test(project, test_url, ci_run_id)
+
+            # 8. Post results
+            await self._finalize(ci_run_id, project, results, "\n".join(build_log_parts))
+            return results
+
+        except Exception as e:
+            error_msg = str(e)[:500]
+            build_log_parts.append(f"FATAL: {error_msg}")
+            self._update_status(ci_run_id, "failed", "\n".join(build_log_parts), error_msg)
+            logger.error(f"CI pipeline error: {e}", exc_info=True)
+            return None
+
+        finally:
+            # Guaranteed cleanup
+            if server_process:
+                self._kill_process(server_process)
+            if port:
+                await PortManager.release(port)
+            if work_dir and work_dir.exists():
+                try:
+                    self._force_rmtree(work_dir)
+                except Exception:
+                    logger.debug(f"Failed to clean up {work_dir}")
+
+    async def _check_preview_deployment(self, repo: str, sha: str) -> Optional[str]:
+        """Check GitHub Deployments API for Vercel/Netlify preview URL."""
+        try:
+            # Get GitHub token from project owner
+            project = supabase.table("projects").select(
+                "user_id"
+            ).eq("github_repo", repo).execute()
+            if not project.data:
+                return None
+
+            user = supabase.table("users").select(
+                "github_access_token"
+            ).eq("id", project.data[0]["user_id"]).execute()
+            if not user.data or not user.data[0].get("github_access_token"):
+                return None
+
+            token = user.data[0]["github_access_token"]
+
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(
+                    f"https://api.github.com/repos/{repo}/deployments",
+                    params={"sha": sha, "per_page": 5},
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/vnd.github.v3+json",
+                    },
+                    timeout=10,
+                )
+                if resp.status_code != 200:
+                    return None
+
+                deployments = resp.json()
+                for dep in deployments:
+                    # Get deployment status (which contains the URL)
+                    statuses_resp = await client.get(
+                        dep["statuses_url"],
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "Accept": "application/vnd.github.v3+json",
+                        },
+                        timeout=10,
+                    )
+                    if statuses_resp.status_code == 200:
+                        statuses = statuses_resp.json()
+                        for s in statuses:
+                            if s.get("state") == "success" and s.get("environment_url"):
+                                return s["environment_url"]
+
+        except Exception as e:
+            logger.debug(f"Preview deployment check failed: {e}")
+
+        return None
+
+    @staticmethod
+    def _force_rmtree(path: Path):
+        """Remove directory tree, handling Windows read-only files (e.g. .git)."""
+        def _on_error(func, fpath, exc_info):
+            # Clear read-only flag and retry
+            try:
+                os.chmod(fpath, stat.S_IWRITE)
+                func(fpath)
+            except Exception:
+                pass
+        shutil.rmtree(path, onerror=_on_error)
+
+    async def _clone_repo(self, repo: str, sha: str) -> Path:
+        """Shallow clone the repository."""
+        # Use UUID to guarantee unique dir (avoids stale leftovers from prior runs)
+        run_id = uuid.uuid4().hex[:8]
+        work_dir = self._work_base / f"{repo.replace('/', '_')}_{run_id}"
+        if work_dir.exists():
+            self._force_rmtree(work_dir)
+
+        # Clone with depth=1 for speed
+        clone_url = f"https://github.com/{repo}.git"
+        # If sha is a branch name (not 40-char hex), clone that branch
+        if len(sha) < 40:
+            clone_cmd = f"git clone --depth 1 --branch {sha} {clone_url} \"{work_dir}\""
+        else:
+            clone_cmd = f"git clone --depth 1 {clone_url} \"{work_dir}\""
+
+        clone_output = await self._run_command(clone_cmd, self._work_base, timeout=120)
+
+        # If SHA is a full commit hash, fetch and checkout
+        if len(sha) == 40:
+            await self._run_command(f"git fetch origin {sha}", work_dir, timeout=60)
+            await self._run_command(f"git checkout {sha}", work_dir, timeout=10)
+
+        # Verify clone worked — raise if package.json missing
+        if not (work_dir / "package.json").exists() and not (work_dir / "index.html").exists():
+            contents = list(work_dir.iterdir()) if work_dir.exists() else []
+            raise RuntimeError(
+                f"Clone failed — no package.json or index.html found. "
+                f"Dir contents: {[f.name for f in contents[:20]]}. "
+                f"Git output: {clone_output[:300]}"
+            )
+
+        return work_dir
+
+    async def _serve(self, work_dir: Path, framework, port: int, project: dict, pkg_manager) -> asyncio.subprocess.Process:
+        """Start a local dev server."""
+        start_cmd = project.get("start_command")
+
+        if start_cmd:
+            cmd = start_cmd
+        elif framework.name == "nextjs":
+            cmd = f"{pkg_manager.run_cmd} start -- -p {port}"
+        elif framework.name == "vite":
+            cmd = f"npx serve {framework.output_dir or 'dist'} -l {port}"
+        elif framework.name == "static":
+            cmd = f"npx serve . -l {port}"
+        else:
+            cmd = f"{pkg_manager.run_cmd} start"
+
+        env = os.environ.copy()
+        env["PORT"] = str(port)
+
+        if sys.platform == "win32":
+            process = await asyncio.create_subprocess_shell(
+                cmd,
+                cwd=str(work_dir),
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        else:
+            process = await asyncio.create_subprocess_shell(
+                cmd,
+                cwd=str(work_dir),
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                preexec_fn=os.setsid,
+            )
+
+        logger.info(f"Server started: PID={process.pid}, port={port}, cmd={cmd}")
+        return process
+
+    async def _wait_for_ready(self, port: int, timeout: int = 60) -> bool:
+        """Wait for the server to respond on the given port."""
+        import time
+        start = time.time()
+        async with httpx.AsyncClient() as client:
+            while time.time() - start < timeout:
+                try:
+                    resp = await client.get(f"http://localhost:{port}/", timeout=3)
+                    if resp.status_code < 500:
+                        logger.info(f"Server ready on port {port} (took {time.time()-start:.1f}s)")
+                        return True
+                except Exception:
+                    pass
+                await asyncio.sleep(1)
+        return False
+
+    async def _run_test(self, project: dict, test_url: str, ci_run_id: str) -> Dict[str, Any]:
+        """Run persona agents against the test URL.
+
+        Uses the existing TestOrchestrator to run the actual test.
+        """
+        from backend import services as svc
+        from backend.models.test_config import TestConfig
+
+        orchestrator = svc.orchestrator
+        if not orchestrator:
+            raise RuntimeError("TestOrchestrator not initialized")
+
+        # Build test config from project settings
+        persona_ids = project.get("enabled_persona_ids") or ["margaret_67_retiree"]
+        competitor_url = project.get("competitor_url") or test_url  # Self-compare if no competitor
+
+        # Resolve the project owner's user_id so the test_run is visible via RLS
+        project_user_id = project.get("user_id")
+
+        config = TestConfig(
+            deriv_url=test_url,
+            competitor_url=competitor_url,
+            network_profile="4G",
+            device_profile="Mobile",
+            enabled_persona_ids=persona_ids,
+            ci_project_id=project.get("id"),  # Enable visual regression
+            user_id=project_user_id,
+        )
+
+        # Load personas from repository
+        persona_repo = svc.persona_repository
+        if not persona_repo:
+            raise RuntimeError("PersonaRepository not initialized")
+
+        all_personas = persona_repo.list_personas(enabled_only=False)
+        personas = [p for p in all_personas if p.id in persona_ids]
+        if not personas:
+            # Fallback: use all enabled personas
+            personas = persona_repo.list_personas(enabled_only=True)
+        if not personas:
+            raise RuntimeError(f"No personas found for IDs: {persona_ids}")
+
+        # Run the test (this is the same path as manual testing from dashboard)
+        test_id = await orchestrator.start_test(config, personas)
+
+        # Link CI run to test
+        supabase.table("ci_runs").update({"test_id": test_id}).eq("id", ci_run_id).execute()
+
+        # Wait for test completion (poll status)
+        # Allow 20 minutes — agents on competitor sites with CAPTCHAs can be slow
+        for _ in range(1200):  # Max 20 minutes
+            test_record = orchestrator.get_test_status(test_id)
+            if test_record and test_record.get("status") in ("completed", "failed", "stopped"):
+                return test_record
+            await asyncio.sleep(1)
+
+        # Timed out — stop the test gracefully so agents clean up
+        logger.warning(f"CI test {test_id} timed out after 20 minutes, stopping")
+        await orchestrator.stop_test(test_id)
+
+        # Give it a moment to finalize after stop
+        await asyncio.sleep(3)
+        test_record = orchestrator.get_test_status(test_id)
+        if test_record and test_record.get("agent_results"):
+            return test_record
+
+        return None  # Signal to _finalize that no results are available
+
+    async def _finalize(self, ci_run_id: str, project: dict, results: Optional[Dict], build_log: str):
+        """Update CI run with results and post to GitHub."""
+        if not results:
+            self._update_status(ci_run_id, "failed", build_log, "No results returned")
+            return
+
+        # Determine final status — only "completed" if we actually have agent results
+        result_status = results.get("status", "")
+        has_results = bool(results.get("agent_results"))
+        if result_status in ("completed", "stopped") and has_results:
+            final_status = "completed"
+        elif result_status == "stopped":
+            final_status = "completed"  # Stopped with partial results is still valid
+        else:
+            final_status = "failed"
+
+        update = {
+            "status": final_status,
+            "build_log": build_log[:10000],
+            "completed_at": "now()",
+        }
+
+        if not has_results and result_status not in ("completed",):
+            update["error_message"] = results.get("error", "Test did not produce results")[:500]
+
+        if results.get("deriv_completion_rate") is not None:
+            update["deriv_completion_rate"] = results["deriv_completion_rate"]
+        if results.get("competitor_completion_rate") is not None:
+            update["competitor_completion_rate"] = results["competitor_completion_rate"]
+        if results.get("root_causes"):
+            root_causes = results["root_causes"]
+            update["root_causes"] = [
+                rc.model_dump() if hasattr(rc, "model_dump") else rc
+                for rc in root_causes
+            ]
+        if results.get("agent_results"):
+            # Store lightweight version (no screenshots)
+            update["agent_results"] = [
+                {k: v for k, v in ar.items() if k != "thought_history"}
+                for ar in results["agent_results"]
+            ]
+
+        supabase.table("ci_runs").update(update).eq("id", ci_run_id).execute()
+
+        # Post results to GitHub PR if applicable
+        try:
+            ci_run = supabase.table("ci_runs").select("*").eq("id", ci_run_id).execute()
+            if ci_run.data:
+                run_data = ci_run.data[0]
+                if run_data.get("github_pr_number"):
+                    from backend.utils.github_ci_reporter import GitHubCIReporter
+                    reporter = GitHubCIReporter()
+                    await reporter.post_pr_comment(
+                        project["github_repo"],
+                        run_data["github_pr_number"],
+                        results,
+                        run_data.get("github_sha", ""),
+                    )
+        except Exception as e:
+            logger.warning(f"GitHub reporting failed: {e}")
+
+    def _update_status(self, ci_run_id: str, status: str, build_log: str = "", error: str = ""):
+        """Update CI run status in Supabase."""
+        update = {"status": status}
+        if build_log:
+            update["build_log"] = build_log[:10000]
+        if error:
+            update["error_message"] = error[:500]
+        supabase.table("ci_runs").update(update).eq("id", ci_run_id).execute()
+
+    def _kill_process(self, process: asyncio.subprocess.Process):
+        """Kill a server process (Windows-safe)."""
+        try:
+            if sys.platform == "win32":
+                os.system(f"taskkill /F /T /PID {process.pid}")
+            else:
+                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+        except Exception as e:
+            logger.debug(f"Process cleanup error: {e}")
+
+    async def _run_command(self, cmd: str, cwd: Path, timeout: int = 300) -> str:
+        """Run a shell command and return stdout."""
+        process = await asyncio.create_subprocess_shell(
+            cmd,
+            cwd=str(cwd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=timeout)
+        output = stdout.decode("utf-8", errors="replace") if stdout else ""
+        if process.returncode != 0:
+            logger.warning(f"Command failed (rc={process.returncode}): {cmd}\n{output[:500]}")
+        return output

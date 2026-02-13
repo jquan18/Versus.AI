@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser, signOut } from '@/lib/auth';
+import { createClient as createBrowserSupabase } from '@/lib/supabase/client';
 
 type TestStatus = 'pending' | 'running' | 'completed' | 'failed' | 'stopped';
 
@@ -101,11 +102,32 @@ function truncateUrl(url: string) {
   }
 }
 
-export default function HistoryClient({ testRuns, error }: HistoryClientProps) {
+export default function HistoryClient({ testRuns: initialRuns, error }: HistoryClientProps) {
   const router = useRouter();
   const { user } = useUser();
   const [filter, setFilter] = useState<'all' | TestStatus>('all');
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [testRuns, setTestRuns] = useState<TestRun[]>(initialRuns);
+
+  // Poll for updates every 5s
+  const refreshRuns = useCallback(async () => {
+    try {
+      const supabase = createBrowserSupabase();
+      const { data } = await supabase
+        .from('test_runs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (data) setTestRuns(data as TestRun[]);
+    } catch {
+      // ignore polling errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const interval = setInterval(refreshRuns, 5000);
+    return () => clearInterval(interval);
+  }, [refreshRuns]);
 
   const filtered = filter === 'all' ? testRuns : testRuns.filter((t) => t.status === filter);
 

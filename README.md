@@ -75,7 +75,86 @@ Versus.AI simulates **real users with distinct personalities** testing your sign
 - **Browser Automation:** [browser-use](https://github.com/browser-use/browser-use) 1.0
 - **AI/LLM:** Google Gemini 3 Flash (via `google-generativeai`)
 - **Browser Engine:** Playwright (Chromium)
+- **MCP Server:** [FastMCP](https://github.com/jlowin/fastmcp) (IDE/Agent integration)
 - **Alerts:** Slack SDK
+
+### Ecosystem Flow: MCP → CI/CD → Dashboard
+
+The three layers of Versus.AI work together as a closed feedback loop:
+
+```
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│  1. MCP SERVER — 27 Tools (IDE / AI Agent Interface)                                  │
+│                                                                                       │
+│  ┌─────────────────┐ ┌─────────────────┐ ┌─────────────────┐ ┌─────────────────────┐  │
+│  │ Test Tools (8)  │ │ CI Tools (5)    │ │ Fix Tools (4)   │ │ Issue Tools (5)     │  │
+│  │ start_test      │ │ connect_repo    │ │ generate_fixes  │ │ list_issues         │  │
+│  │ stop_test       │ │ configure_proj  │ │ list_fixes      │ │ get_issue_trends    │  │
+│  │ get_test_status │ │ trigger_ci_test │ │ create_github   │ │ get_recurring_issues│  │
+│  │ get_test_results│ │ get_ci_runs     │ │   _issue        │ │ search_similar      │  │
+│  │ get_test_eval   │ │ get_ci_results  │ │ create_github   │ │   _issues           │  │
+│  │ get_agent_hist  │ │                 │ │   _pr           │ │ resolve_issue       │  │
+│  │ create_schedule │ │                 │ │                 │ │                     │  │
+│  │ list_schedules  │ │                 │ │                 │ │                     │  │
+│  └────────┬────────┘ └────────┬────────┘ └────────┬────────┘ └──────────┬──────────┘  │
+│                                                                                       │
+│  ┌──────────────────┐ ┌───────────────────┐                                           │
+│  │ Persona Tools (2)│ │ System Tools (2)  │                                           │
+│  │ list_personas    │ │ health_check      │                                           │
+│  │ get_persona      │ │ get_captcha_provs │                                           │
+│  └────────┬─────────┘ └─────────┬─────────┘                                           │
+└───────────┼─────────────────────┼─────────────────────────────────────────────────────┘
+            │                     │
+            ▼                     ▼
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│  2. CI/CD PIPELINE (Automated Testing)                                                │
+│                                                                                       │
+│  GitHub Push/PR ──→ Webhook ──→ Clone ──→ Build ──→ Serve ──→ Test                   │
+│                                                          │                            │
+│                              ┌────────────────────────────┘                            │
+│                              ▼                                                        │
+│                   Persona Agents (browser-use)                                        │
+│                   Margaret, Alex, David, ...                                          │
+│                              │                                                        │
+│                              ▼                                                        │
+│              ┌───────────────┼────────────────┐                                       │
+│              ▼               ▼                ▼                                       │
+│         Root Cause      Fix Proposals    Slack Alerts                                 │
+│         Analysis        (AI-generated)   (per-team)                                  │
+│              │               │                                                        │
+│              ▼               ▼                                                        │
+│         GitHub PR       GitHub Issue/PR                                               │
+│         Comment         (auto-created)                                                │
+└───────────────────────────────────────────────────────────────────────────────────────┘
+            │
+            ▼
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│  3. DASHBOARD (Real-time Monitoring)                                                  │
+│                                                                                       │
+│  ┌─────────────┐  ┌──────────────┐  ┌──────────┐  ┌──────────────┐                   │
+│  │ War Room    │  │ CI Pipeline  │  │ History  │  │ Projects     │                   │
+│  │ Live agents │  │ Build status │  │ All runs │  │ Repo config  │                   │
+│  │ Screenshots │  │ Pass/fail    │  │ Debrief  │  │ Triggers     │                   │
+│  │ Metrics     │  │ Root causes  │  │ Trends   │  │ Manual run   │                   │
+│  └─────────────┘  └──────────────┘  └──────────┘  └──────────────┘                   │
+└───────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**How it fits together:**
+
+1. **MCP Server** exposes **27 tools** across 6 modules that any AI agent or IDE (Cursor, VS Code + Copilot, Claude Code) can call:
+   - **Test Tools** — start/stop tests, get results, schedule recurring runs
+   - **CI Tools** — connect repos, configure projects, trigger CI, view run history
+   - **Fix Tools** — generate AI code fixes, create GitHub issues and PRs
+   - **Issue Tools** — search, filter, and resolve detected UX issues
+   - **Persona Tools** — list and inspect AI test personas
+   - **System Tools** — health checks, CAPTCHA provider status
+
+2. **CI/CD Pipeline** runs automatically on GitHub push/PR via webhooks, or manually via MCP/dashboard. It clones the repo, detects the framework (Next.js, Vite, etc.), builds locally, serves on a dynamic port, and unleashes persona agents to test the signup flow. Results are posted as GitHub PR comments and routed to Slack channels by team.
+
+3. **Dashboard** provides real-time visibility into everything — live agent viewports during tests, CI pipeline status with build logs, historical run trends, and project configuration. Test results from both manual and CI runs appear in the same unified history view.
+
+**The feedback loop:** Developer pushes code → CI tests automatically → Issues posted to PR + Slack → Developer uses MCP to generate fixes → Fixes pushed as new PR → CI tests again.
 
 ---
 
@@ -175,13 +254,25 @@ versus-ai/
 │   ├── main.py                   # Entry point + WebSocket server
 │   ├── config.py                 # Settings management
 │   ├── requirements.txt          # Python dependencies
+│   ├── migrations/               # Database migrations
+│   │   └── 001_cicd_tables.sql   # CI/CD tables (projects, ci_runs, etc.)
 │   ├── routers/                  # API route modules
 │   │   ├── personas.py           # Persona CRUD endpoints
-│   │   └── tests.py              # Test execution endpoints
+│   │   ├── tests.py              # Test execution endpoints
+│   │   ├── ci.py                 # CI/CD webhooks & run management
+│   │   ├── projects.py           # Project CRUD + webhook install
+│   │   ├── auth_github.py        # GitHub OAuth flow
+│   │   └── fixes.py              # Auto-fix suggestions
 │   └── utils/                    # Helper functions
 │       ├── agent_runner.py       # PersonaAgent wrapper (browser-use)
 │       ├── persona_manager.py    # Persona loading/management
 │       ├── test_orchestrator.py  # Parallel agent execution
+│       ├── ci_pipeline.py        # Clone → Build → Serve → Test pipeline
+│       ├── github_integration.py # GitHub API (issues, PRs)
+│       ├── github_ci_reporter.py # Post results to PRs & Check Runs
+│       ├── slack_notifier.py     # Team-routed Slack alerts
+│       ├── auth_middleware.py    # JWT authentication
+│       ├── fix_generator.py      # AI-powered fix suggestions
 │       └── network_profiles.py   # Network throttling configs
 │
 ├── frontend/                     # Next.js Frontend
@@ -189,33 +280,27 @@ versus-ai/
 │   │   ├── layout.tsx            # Root layout
 │   │   ├── page.tsx              # Home page
 │   │   ├── dashboard/
-│   │   │   └── page.tsx          # Main dashboard (war room)
-│   │   ├── components/           # React components
-│   │   │   ├── PersonaCard.tsx
-│   │   │   ├── AgentViewport.tsx # Live agent viewport
-│   │   │   ├── ThoughtBubble.tsx
-│   │   │   ├── MetricGauge.tsx
-│   │   │   ├── PersonaBuilder/   # Custom persona modal
-│   │   │   ├── TestControls/     # URL inputs, network selector
-│   │   │   ├── Scorecard.tsx     # Final comparison results
-│   │   │   └── WebSocketProvider.tsx
-│   │   ├── hooks/                # Custom React hooks
-│   │   │   ├── useWebSocket.ts
-│   │   │   ├── usePersonas.ts
-│   │   │   └── useTestRunner.ts
+│   │   │   ├── page.tsx          # Main dashboard (war room)
+│   │   │   └── components/
+│   │   │       └── CIPipelineView.tsx  # CI pipeline visualization
+│   │   ├── projects/
+│   │   │   ├── page.tsx          # Project list + connect repo
+│   │   │   └── [id]/page.tsx     # Project detail + CI run history
+│   │   ├── history/
+│   │   │   └── page.tsx          # Test run history
+│   │   ├── auth/github/
+│   │   │   └── page.tsx          # GitHub OAuth callback handler
 │   │   └── lib/                  # Utilities
 │   │       ├── api.ts            # FastAPI client functions
 │   │       ├── types.ts          # TypeScript interfaces
 │   │       └── constants.ts
+│   ├── lib/
+│   │   ├── auth.ts               # JWT auth hooks
+│   │   └── supabase/             # Supabase client setup
 │   ├── public/                   # Static assets
 │   ├── tailwind.config.ts
 │   ├── next.config.ts
 │   └── package.json
-│
-├── tests/                        # Test suite
-│   ├── test_persona_builder.py
-│   ├── test_agent_runner.py
-│   └── test_memory_usage.py
 │
 ├── docs/                         # Documentation
 │   └── plans/
@@ -365,6 +450,18 @@ GAPS DETECTED:
 - `PATCH /api/issues/{id}/resolve` - Mark an issue as resolved
 - `PATCH /api/issues/{id}/reopen` - Reopen a resolved issue
 
+### CI/CD & Projects
+- `GET /api/auth/github` - Start GitHub OAuth flow
+- `GET /api/auth/github/callback` - OAuth callback
+- `POST /api/projects` - Create project + install webhook
+- `GET /api/projects` - List user's projects
+- `GET /api/projects/{id}` - Get project details
+- `PATCH /api/projects/{id}` - Update project settings
+- `DELETE /api/projects/{id}` - Delete project + remove webhook
+- `POST /api/webhooks/github` - GitHub webhook receiver
+- `GET /api/ci/runs` - List CI runs (filter by `project_id`)
+- `POST /api/ci/trigger` - Manually trigger a CI run
+
 ### WebSocket
 - `WS /ws` - Real-time agent updates
 
@@ -407,6 +504,152 @@ GAPS DETECTED:
 
 ---
 
+## 🔄 CI/CD Automation
+
+Versus.AI can automatically test your signup flow on every push, pull request, or release via GitHub webhooks.
+
+### How It Works
+
+```
+GitHub Push/PR ──→ Webhook ──→ Versus.AI Backend
+                                    │
+                          ┌─────────┴─────────┐
+                          │  CI Pipeline       │
+                          │  1. Clone repo     │
+                          │  2. Detect framework│
+                          │  3. Install & Build │
+                          │  4. Serve locally   │
+                          │  5. Run personas    │
+                          │  6. Report results  │
+                          └─────────┬─────────┘
+                                    │
+                    ┌───────────────┼───────────────┐
+                    ▼               ▼               ▼
+              GitHub PR        Slack Alert      Dashboard
+              Comment          (per-team)       CI View
+```
+
+### Setup Guide
+
+#### Step 1: Create a GitHub OAuth App
+
+1. Go to [GitHub Developer Settings](https://github.com/settings/developers)
+2. Click **"New OAuth App"**
+3. Fill in:
+   - **Application name:** `Versus.AI`
+   - **Homepage URL:** `http://localhost:3000`
+   - **Authorization callback URL:** `http://localhost:8000/api/auth/github/callback`
+4. Copy the **Client ID** and generate a **Client Secret**
+
+#### Step 2: Generate a JWT Secret
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+#### Step 3: Configure Environment Variables
+
+Add to your `backend/.env`:
+
+```bash
+# GitHub OAuth (required)
+GITHUB_CLIENT_ID=your_client_id
+GITHUB_CLIENT_SECRET=your_client_secret
+
+# JWT Auth (required)
+JWT_SECRET_KEY=your_generated_secret
+JWT_ALGORITHM=HS256
+JWT_EXPIRY_HOURS=168
+
+# CI Pipeline (optional, defaults shown)
+CI_BUILD_TIMEOUT=300          # Max build time in seconds
+CI_MAX_CONCURRENT_BUILDS=3    # Parallel build limit
+
+# Public URL for webhooks (required if not localhost)
+BACKEND_PUBLIC_URL=https://your-domain.com
+FRONTEND_URL=http://localhost:3000
+```
+
+#### Step 4: Run Database Migration
+
+Execute the migration in your Supabase SQL editor:
+
+```bash
+# The migration file is at:
+# backend/migrations/001_cicd_tables.sql
+```
+
+This creates the `users`, `projects`, `ci_runs`, and `visual_baselines` tables with Row Level Security.
+
+#### Step 5: Expose Your Backend (for Webhooks)
+
+GitHub needs to reach your backend. For local development use [ngrok](https://ngrok.com/):
+
+```bash
+ngrok http 8000
+```
+
+Then set `BACKEND_PUBLIC_URL=https://xxxx.ngrok-free.app` in your `.env`.
+
+#### Step 6: Connect a Repository
+
+1. Open http://localhost:3000/projects
+2. Sign in with GitHub (OAuth)
+3. Click **"Connect Repo"**
+4. Enter the repository (e.g. `your-org/your-app`) and target path (e.g. `/signup`)
+5. A webhook is automatically installed on your GitHub repo
+
+#### Step 7: Configure Triggers
+
+On the project detail page, configure which events trigger tests:
+- **Push** — test on push to specific branches (default: `main`, `master`)
+- **Pull Request** — test on PR opened/updated
+- **Release** — test on new releases
+
+You can also manually trigger a test from the project detail page by entering a branch name or commit SHA.
+
+### Slack Notifications (Optional)
+
+To receive real-time alerts routed to team-specific channels:
+
+```bash
+# Enable Slack
+SLACK_ENABLED=true
+SLACK_DEFAULT_WEBHOOK_URL=https://hooks.slack.com/services/T.../B.../xxx
+
+# Team-specific channels (optional)
+SLACK_FRONTEND_WEBHOOK_URL=https://hooks.slack.com/services/...
+SLACK_BACKEND_WEBHOOK_URL=https://hooks.slack.com/services/...
+SLACK_UX_WEBHOOK_URL=https://hooks.slack.com/services/...
+SLACK_INFRA_WEBHOOK_URL=https://hooks.slack.com/services/...
+SLACK_MOBILE_WEBHOOK_URL=https://hooks.slack.com/services/...
+```
+
+Issues are automatically classified by severity (P0/P1/P2) and routed to the correct team channel.
+
+### GitHub PR Comments
+
+When a CI run is triggered by a pull request, Versus.AI automatically posts a comment on the PR with:
+- Completion rates (your app vs competitor)
+- Per-persona results and issues detected
+- Critical issues (P0) and high priority issues (P1)
+- Visual regressions (if baselines exist)
+
+### CI/CD API Endpoints
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/webhooks/github` | GitHub webhook receiver |
+| `GET /api/projects` | List user's projects |
+| `POST /api/projects` | Create project + install webhook |
+| `PATCH /api/projects/{id}` | Update project settings |
+| `DELETE /api/projects/{id}` | Delete project + remove webhook |
+| `GET /api/ci/runs?project_id=...` | List CI runs for a project |
+| `POST /api/ci/trigger` | Manually trigger a CI run |
+| `GET /api/auth/github` | Start GitHub OAuth flow |
+
+---
+
 ## 🚧 Roadmap
 
 ### v4.1 (Current)
@@ -415,18 +658,20 @@ GAPS DETECTED:
 - [x] 3 default personas
 - [x] Custom persona builder
 - [x] Real-time streaming
+- [x] CI/CD pipeline with GitHub webhooks
+- [x] GitHub PR comments with test results
+- [x] Slack team-routed alerts
+- [x] Visual regression detection
 
 ### v4.2 (Next Sprint)
 - [ ] Video replay recording
 - [ ] A/B test comparison mode
-- [ ] Historical test database
 - [ ] Performance metrics dashboard
 - [ ] Email alerts (in addition to Slack)
 
 ### v4.3 (Future)
 - [ ] Multi-language persona support
 - [ ] Mobile app testing (React Native/Flutter)
-- [ ] Integration with CI/CD pipelines
 - [ ] Plugin system for custom analyzers
 
 ---

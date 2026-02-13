@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from backend.config import get_settings
-from backend.routers import personas_router, tests_router, issues_router
+from backend.routers import personas_router, tests_router, issues_router, fixes_router
 from backend.utils.connection_manager import ConnectionManager
 from backend.utils.persona_repository import PersonaRepository
 from backend.utils.test_orchestrator import TestOrchestrator
@@ -21,7 +21,11 @@ from backend.utils.captcha.providers import (
     SkyvernProvider,
 )
 from backend.routers.captcha import router as captcha_router, init_captcha_router
+from backend.routers.fixes import init_fixes_router
 from backend.routers.auth import router as auth_router, init_auth_router
+from backend.routers.auth_github import router as auth_github_router
+from backend.routers.projects import router as projects_router
+from backend.routers.ci import router as ci_router
 from backend.utils.google_auth import GoogleAuthManager
 
 # Global connection manager
@@ -339,9 +343,17 @@ async def lifespan(app: FastAPI):
     if loaded_count > 0:
         logger.info(f"Loaded {loaded_count} default personas")
 
+    # Initialize Slack notifier
+    slack_notifier = None
+    if settings.SLACK_ENABLED:
+        from backend.utils.slack_notifier import SlackNotifier
+        slack_notifier = SlackNotifier(websocket_broadcast=manager.broadcast)
+        logger.info("Slack notifier initialized")
+
     # Initialize test orchestrator
-    orchestrator = TestOrchestrator(manager)
+    orchestrator = TestOrchestrator(manager, slack_notifier=slack_notifier)
     init_test_router(orchestrator, repository)
+    init_fixes_router(orchestrator)
     logger.info("Test orchestrator initialized")
 
     # Initialize CAPTCHA solver
@@ -433,10 +445,14 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Add CORS middleware (allow all origins for development)
+# Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify exact origins
+    allow_origins=[
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -446,8 +462,12 @@ app.add_middleware(
 app.include_router(personas_router)
 app.include_router(tests_router)
 app.include_router(issues_router)
+app.include_router(fixes_router)
 app.include_router(captcha_router)
 app.include_router(auth_router)
+app.include_router(auth_github_router)
+app.include_router(projects_router)
+app.include_router(ci_router)
 
 # Mount MCP (Model Context Protocol) server for AI agent access
 from backend.mcp import mcp_http_app

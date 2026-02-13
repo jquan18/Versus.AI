@@ -191,6 +191,64 @@ export const apiClient = {
 };
 
 // ============================================
+// CI/CD API (Sprint 2+)
+// ============================================
+
+export async function getCurrentUser() {
+  const response = await fetch(`${API_BASE_URL}/api/auth/me`, { credentials: 'include' });
+  return handleResponse<import('./types').UserInfo>(response);
+}
+
+export async function getProjects() {
+  const response = await fetch(`${API_BASE_URL}/api/projects`, { credentials: 'include' });
+  return handleResponse<import('./types').Project[]>(response);
+}
+
+export async function createProject(data: {
+  github_repo: string;
+  target_path?: string;
+  name?: string;
+  competitor_url?: string;
+}) {
+  const response = await fetch(`${API_BASE_URL}/api/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(data),
+  });
+  return handleResponse<import('./types').Project>(response);
+}
+
+export async function getProjectRuns(projectId: string, limit = 20) {
+  const response = await fetch(
+    `${API_BASE_URL}/api/projects/${projectId}/runs?limit=${limit}`,
+    { credentials: 'include' },
+  );
+  return handleResponse<import('./types').CIRun[]>(response);
+}
+
+export async function getCIRunResults(projectId: string, runId: string) {
+  const response = await fetch(
+    `${API_BASE_URL}/api/projects/${projectId}/runs/${runId}`,
+    { credentials: 'include' },
+  );
+  return handleResponse<import('./types').CIRun>(response);
+}
+
+export async function triggerCITest(projectId: string, ref = 'main') {
+  const response = await fetch(
+    `${API_BASE_URL}/api/projects/${projectId}/trigger`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ ref }),
+    },
+  );
+  return handleResponse<import('./types').CIRun>(response);
+}
+
+// ============================================
 // Re-export types for convenience
 // ============================================
 export type { APIError };

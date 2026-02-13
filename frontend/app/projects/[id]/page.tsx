@@ -1,0 +1,323 @@
+'use client';
+
+import { useEffect, useState, useCallback } from 'react';
+import { useParams } from 'next/navigation';
+import type { Project, CIRun } from '../../lib/types';
+import { getProjectRuns, triggerCITest } from '../../lib/api';
+import { API_BASE_URL } from '../../lib/constants';
+
+const STATUS_COLORS: Record<string, string> = {
+  queued: 'bg-yellow-500/20 text-yellow-400',
+  cloning: 'bg-blue-500/20 text-blue-400',
+  building: 'bg-blue-500/20 text-blue-400',
+  serving: 'bg-blue-500/20 text-blue-400',
+  testing: 'bg-purple-500/20 text-purple-400',
+  completed: 'bg-green-500/20 text-green-400',
+  failed: 'bg-red-500/20 text-red-400',
+};
+
+const STATUS_ICONS: Record<string, string> = {
+  queued: '⏳',
+  cloning: '📥',
+  building: '🔨',
+  serving: '🌐',
+  testing: '🧪',
+  completed: '✅',
+  failed: '❌',
+};
+
+export default function ProjectDetailPage() {
+  const params = useParams();
+  const projectId = params?.id as string;
+
+  const [project, setProject] = useState<Project | null>(null);
+  const [runs, setRuns] = useState<CIRun[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [triggering, setTriggering] = useState(false);
+  const [triggerRef, setTriggerRef] = useState('main');
+  const [expandedRun, setExpandedRun] = useState<string | null>(null);
+
+  const loadRuns = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const data = await getProjectRuns(projectId);
+      setRuns(data);
+    } catch {
+      // ignore
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    async function load() {
+      try {
+        const resp = await fetch(`${API_BASE_URL}/api/projects/${projectId}`, {
+          credentials: 'include',
+        });
+        if (resp.ok) {
+          setProject(await resp.json());
+        }
+        await loadRuns();
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+
+    // Poll for updates every 5s when there are active runs
+    const interval = setInterval(loadRuns, 5000);
+    return () => clearInterval(interval);
+  }, [projectId, loadRuns]);
+
+  async function handleTrigger() {
+    setTriggering(true);
+    try {
+      await triggerCITest(projectId, triggerRef);
+      await loadRuns();
+    } catch (err) {
+      alert(`Failed to trigger: ${err}`);
+    } finally {
+      setTriggering(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-950 flex items-center justify-center">
+        <div className="text-gray-400">Loading...</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-950 text-white">
+      {/* Header */}
+      <header className="border-b border-gray-800 px-6 py-4 flex items-center justify-between">
+        <div className="flex items-center gap-4">
+          <a href="/projects" className="text-gray-400 hover:text-white">
+            &larr; Projects
+          </a>
+          <span className="text-gray-700">|</span>
+          <h1 className="text-xl font-bold">{project?.name || 'Project'}</h1>
+          <span className="text-sm text-gray-500">{project?.github_repo}</span>
+        </div>
+        <a href="/dashboard" className="text-gray-400 hover:text-white text-sm">
+          Live Testing
+        </a>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-6 py-8">
+        {/* Trigger section */}
+        <div className="flex items-center gap-3 mb-8 p-4 bg-gray-900 border border-gray-800 rounded-lg">
+          <span className="text-sm text-gray-400">Manual trigger:</span>
+          <input
+            type="text"
+            value={triggerRef}
+            onChange={(e) => setTriggerRef(e.target.value)}
+            placeholder="branch or SHA"
+            className="px-3 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm text-white w-48"
+          />
+          <button
+            onClick={handleTrigger}
+            disabled={triggering}
+            className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-sm font-medium disabled:opacity-50"
+          >
+            {triggering ? 'Triggering...' : 'Run Test'}
+          </button>
+        </div>
+
+        {/* Pipeline history */}
+        <h2 className="text-lg font-semibold mb-4">Pipeline History</h2>
+
+        {runs.length === 0 ? (
+          <div className="text-center py-12 text-gray-500">
+            No CI runs yet. Push to your repo or trigger manually.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {runs.map((run) => (
+              <div key={run.id} className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+                {/* Run header */}
+                <button
+                  onClick={() => setExpandedRun(expandedRun === run.id ? null : run.id)}
+                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-800/50 transition"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className={`px-2 py-0.5 rounded text-xs font-mono ${STATUS_COLORS[run.status] || 'bg-gray-700 text-gray-400'}`}>
+                      {STATUS_ICONS[run.status] || '?'} {run.status}
+                    </span>
+                    <span className="font-mono text-sm text-gray-300">
+                      {run.github_sha?.slice(0, 8) || '—'}
+                    </span>
+                    <span className="text-sm text-gray-500">
+                      {run.github_ref?.replace('refs/heads/', '').replace('refs/tags/', '') || '—'}
+                    </span>
+                    {run.github_event && (
+                      <span className="text-xs text-gray-600 bg-gray-800 px-2 py-0.5 rounded">
+                        {run.github_event}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-4 text-sm">
+                    {run.deriv_completion_rate != null && (
+                      <span className={run.deriv_completion_rate > 0.5 ? 'text-green-400' : 'text-red-400'}>
+                        {(run.deriv_completion_rate * 100).toFixed(0)}% completion
+                      </span>
+                    )}
+                    <span className="text-gray-600 text-xs">
+                      {run.started_at ? new Date(run.started_at).toLocaleString() : ''}
+                    </span>
+                    <svg
+                      className={`w-4 h-4 text-gray-500 transition ${expandedRun === run.id ? 'rotate-180' : ''}`}
+                      fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </div>
+                </button>
+
+                {/* Expanded details */}
+                {expandedRun === run.id && (
+                  <div className="px-4 pb-4 border-t border-gray-800">
+                    {/* Pipeline progress bar */}
+                    <div className="flex items-center gap-1 my-3">
+                      {['queued', 'cloning', 'building', 'testing', 'completed'].map((step) => {
+                        const isActive = run.status === step;
+                        const isPast = ['queued', 'cloning', 'building', 'serving', 'testing', 'completed']
+                          .indexOf(run.status) >= ['queued', 'cloning', 'building', 'testing', 'completed'].indexOf(step);
+                        const isFailed = run.status === 'failed';
+                        return (
+                          <div
+                            key={step}
+                            className={`flex-1 h-2 rounded-full ${
+                              isFailed ? 'bg-red-500/30' :
+                              isActive ? 'bg-blue-500 animate-pulse' :
+                              isPast ? 'bg-green-500' : 'bg-gray-800'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="flex justify-between text-[10px] text-gray-600 font-mono mt-1 px-1">
+                      {['queued', 'cloning', 'building', 'testing', 'completed'].map((step) => (
+                        <span key={step}>{step}</span>
+                      ))}
+                    </div>
+
+                    {/* Error message */}
+                    {run.error_message && (
+                      <div className="mt-2 p-2 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-sm">
+                        {run.error_message}
+                      </div>
+                    )}
+
+                    {/* Completion rates */}
+                    {(run.deriv_completion_rate != null || run.competitor_completion_rate != null) && (
+                      <div className="mt-3 flex items-center gap-6 p-3 bg-gray-800/50 rounded-lg">
+                        <div>
+                          <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">Your App</p>
+                          <p className={`text-2xl font-mono font-bold ${(run.deriv_completion_rate ?? 0) > 0.5 ? 'text-green-400' : 'text-red-400'}`}>
+                            {((run.deriv_completion_rate ?? 0) * 100).toFixed(0)}%
+                          </p>
+                        </div>
+                        {run.competitor_completion_rate != null && (
+                          <>
+                            <span className="text-gray-600 text-sm">vs</span>
+                            <div>
+                              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">Competitor</p>
+                              <p className={`text-2xl font-mono font-bold ${(run.competitor_completion_rate ?? 0) > 0.5 ? 'text-green-400' : 'text-red-400'}`}>
+                                {((run.competitor_completion_rate ?? 0) * 100).toFixed(0)}%
+                              </p>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Agent results */}
+                    {run.agent_results && run.agent_results.length > 0 && (
+                      <div className="mt-3">
+                        <h4 className="text-sm font-medium text-gray-400 mb-2">Agent Results:</h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {run.agent_results.map((agent, i) => (
+                            <div key={i} className="p-3 bg-gray-800 border border-gray-700 rounded-lg">
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-sm font-bold text-gray-200">{agent.persona}</span>
+                                <span className={`text-[10px] font-mono ${agent.completed ? 'text-green-400' : 'text-red-400'}`}>
+                                  {agent.completed ? 'COMPLETED' : 'QUIT'}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-gray-500 font-mono truncate mb-1">{agent.site}</p>
+                              <div className="flex items-center gap-3 text-[10px] font-mono text-gray-400">
+                                <span>{agent.steps_taken} steps</span>
+                                <span>metric: {agent.final_metric_value}/10</span>
+                              </div>
+                              {agent.issues_detected && agent.issues_detected.length > 0 && (
+                                <div className="mt-2 space-y-0.5">
+                                  {agent.issues_detected.slice(0, 2).map((issue, j) => (
+                                    <p key={j} className="text-[10px] text-red-400/80 truncate">{issue}</p>
+                                  ))}
+                                  {agent.issues_detected.length > 2 && (
+                                    <p className="text-[10px] text-gray-500">+{agent.issues_detected.length - 2} more</p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Root causes */}
+                    {run.root_causes && run.root_causes.length > 0 && (
+                      <div className="mt-3">
+                        <h4 className="text-sm font-medium text-gray-400 mb-2">Issues Found:</h4>
+                        {run.root_causes.map((rc, i) => (
+                          <div key={i} className="text-sm flex items-start gap-2 mb-1">
+                            <span className={`px-1.5 py-0.5 rounded text-xs font-bold ${
+                              rc.severity === 'P0' ? 'bg-red-500/20 text-red-400' :
+                              rc.severity === 'P1' ? 'bg-orange-500/20 text-orange-400' :
+                              'bg-gray-700 text-gray-400'
+                            }`}>
+                              {rc.severity}
+                            </span>
+                            <span className="text-gray-300">{rc.root_cause}</span>
+                            <span className="text-gray-600">({rc.team})</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Build log toggle */}
+                    {run.build_log && (
+                      <details className="mt-3">
+                        <summary className="text-sm text-gray-500 cursor-pointer hover:text-gray-300">
+                          Build log
+                        </summary>
+                        <pre className="mt-1 p-2 bg-gray-800 rounded text-xs text-gray-400 overflow-x-auto max-h-48">
+                          {run.build_log}
+                        </pre>
+                      </details>
+                    )}
+
+                    {/* View full results link */}
+                    {run.test_id && (run.status === 'completed' || run.status === 'testing') && (
+                      <a
+                        href={`/history?run=${run.test_id}`}
+                        className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded text-sm font-medium transition"
+                      >
+                        View Full Results
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                        </svg>
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import ProjectSelector from './ProjectSelector';
 
 interface HeaderProps {
   wsConnected: boolean;
@@ -9,9 +10,19 @@ interface HeaderProps {
   testStopping: boolean;
   userEmail?: string | null;
   onSignOut?: () => void;
+  selectedProjectId?: string | null;
+  onProjectSelect?: (projectId: string | null) => void;
 }
 
-export default function Header({ wsConnected, testRunning, testStopping, userEmail, onSignOut }: HeaderProps) {
+export default function Header({
+  wsConnected,
+  testRunning,
+  testStopping,
+  userEmail,
+  onSignOut,
+  selectedProjectId = null,
+  onProjectSelect,
+}: HeaderProps) {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -25,6 +36,7 @@ export default function Header({ wsConnected, testRunning, testStopping, userEma
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
+
 
   return (
     <header className="sticky top-0 z-40 border-b border-primary/20 bg-surface-darker/90 backdrop-blur-md">
@@ -45,6 +57,17 @@ export default function Header({ wsConnected, testRunning, testStopping, userEma
               Autonomous Mission Control
             </p>
           </div>
+
+          {/* Divider */}
+          <div className="h-8 w-px bg-primary/20" />
+
+          {/* Project Selector */}
+          {onProjectSelect && (
+            <ProjectSelector
+              selectedProjectId={selectedProjectId ?? null}
+              onSelect={onProjectSelect}
+            />
+          )}
         </div>
 
         {/* Right: Status + Actions */}
@@ -98,6 +121,14 @@ export default function Header({ wsConnected, testRunning, testStopping, userEma
 
           {/* Action buttons */}
           <div className="flex items-center gap-3">
+            <a
+              href="/projects"
+              className="w-11 h-11 rounded-lg bg-surface-dark/60 border border-primary/10 flex items-center justify-center text-text-muted hover:text-primary hover:border-primary/30 transition-colors cursor-pointer"
+              aria-label="CI/CD Projects"
+              title="CI/CD Projects"
+            >
+              <span className="material-icons text-lg">rocket_launch</span>
+            </a>
             <button
               onClick={() => router.push('/history')}
               className="w-11 h-11 rounded-lg bg-surface-dark/60 border border-primary/10 flex items-center justify-center text-text-muted hover:text-primary hover:border-primary/30 transition-colors cursor-pointer"
