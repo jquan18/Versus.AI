@@ -86,6 +86,12 @@ class Settings(BaseSettings):
     ENABLE_PLANNING: bool = True          # Phase 5: Strategic planning agent
     ENABLE_NAVIGATION_CONTROL: bool = False  # Phase 6: Intermittent LLM guidance (experimental)
 
+    # Flow-managed runtime (PlanningFlow direct cutover)
+    FLOW_MANAGED_RUNTIME: bool = True
+    FLOW_MAX_ACTIONS_PER_STEP: int = 4
+    FLOW_STEP_TIMEOUT_SEC: int = 120
+    FLOW_PERSISTENCE_ENABLED: bool = True
+
     # CAPTCHA Bypass Configuration
     # FlareSolverr (self-hosted Cloudflare solver)
     FLARESOLVERR_URL: str = "http://localhost:8191/v1"

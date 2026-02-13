@@ -19,7 +19,9 @@ import os
 import random
 import re
 import shutil
+import time
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Optional, Callable, Dict, Any, List
 from browser_use import Agent, Browser
@@ -44,6 +46,19 @@ from backend.utils.network_monitor import NetworkMonitor
 from backend.utils.performance_monitor import PerformanceMonitor
 from backend.utils.accessibility_auditor import AccessibilityAuditor
 from backend.utils.completion_verifier import CompletionVerifier
+from backend.utils.flow import (
+    FlowPersistenceRepository,
+    FlowRunRequest,
+    PlanningFlow,
+    PersonaStateDelta,
+    PersonaStateSnapshot,
+    StepExecutionRequest,
+    StepExecutionResult,
+    TaskStateDelta,
+    TaskStateSnapshot,
+    ToolResult,
+)
+from backend.utils.flow.stores import EvidenceStore
 
 class ObservableAgent(Agent):
     """
@@ -167,6 +182,9 @@ class PersonaAgent:
         self._last_issue_index = 0  # Tracks last read position in deduplicated_issues
         self.should_quit = False
         self._throttling_applied = False
+        self._flow_managed = False
+        self._flow_step_text: Optional[str] = None
+        self._flow_agent: Optional[ObservableAgent] = None
 
         # Time requirement enforcement (for instructions like "browse for 2 minutes")
         self._start_time = None  # Set when run() starts
@@ -558,9 +576,10 @@ CRITICAL BROWSER INTERACTION RULES:
                 if kb_entries:
                     kb_ctx = self.knowledge_base.format_knowledge_for_prompt(kb_entries)
 
-                # SOTA 4.5: Planning — generate/inject plan
+                # SOTA 4.5: Planning — generate/inject plan.
+                # Split-brain prevention: disabled in flow-managed mode.
                 plan_ctx = ""
-                if self.planning_agent:
+                if self.planning_agent and not self._flow_managed:
                     try:
                         if self.planning_agent.should_replan(self.step_count):
                             progress = self.state_manager.get_compressed_progress()
@@ -583,6 +602,12 @@ CRITICAL BROWSER INTERACTION RULES:
                     plan_ctx = plan_ctx[:300]
 
                 parts = [self._base_task]
+                if self._flow_managed and self._flow_step_text:
+                    parts.append(
+                        f"--- Flow Step Directive ---\n"
+                        f"Execute this bounded step now: {self._flow_step_text}\n"
+                        f"Do not replan globally. Follow this step and report outcome."
+                    )
                 if memory_ctx:
                     parts.append(memory_ctx)
                 if kb_ctx:
@@ -1333,9 +1358,9 @@ CRITICAL BROWSER INTERACTION RULES:
         elif result.verdict == ReflectionVerdict.CHANGE_STRATEGY:
             # Reset repeated actions to break the loop
             self.state_manager.memory.repeated_actions.clear()
-            if self.planning_agent:
+            if self.planning_agent and not self._flow_managed:
                 self.planning_agent.trigger_replan()
-            if self.navigation_controller:
+            if self.navigation_controller and not self._flow_managed:
                 self.navigation_controller.force_llm_next_step()
 
         elif result.verdict == ReflectionVerdict.ADJUST_METRIC:
@@ -1823,6 +1848,317 @@ CRITICAL BROWSER INTERACTION RULES:
         except Exception as e:
             self.logger.warning(f"Token injection for {captcha_type.value} failed: {e}")
 
+    def _is_flow_managed_enabled(self) -> bool:
+        """Feature flag for PlanningFlow-managed runtime."""
+        settings = get_settings()
+        return bool(getattr(settings, "FLOW_MANAGED_RUNTIME", False))
+
+    def _build_observable_agent(self) -> ObservableAgent:
+        """Create a browser-use observable agent with current runtime settings."""
+        agent = ObservableAgent(
+            task=self.task,
+            llm=self.llm,
+            fallback_llm=self.fallback_llm,
+            extend_system_message=self.system_prompt,
+            use_vision=True,
+            browser_session=self.browser_session,
+            llm_timeout=max(self.persona.browser_config.step_timeout or 120, 120),
+            max_failures=max(self.persona.browser_config.max_failures or 8, 8),
+        )
+        agent.register_error_callback = self._on_step_error
+        return agent
+
+    async def _safe_browser_state(self, agent: Agent):
+        """Best-effort state summary for flow receipts."""
+        try:
+            return await asyncio.wait_for(
+                agent.browser_session.get_browser_state_summary(include_screenshot=False),
+                timeout=5.0,
+            )
+        except Exception:
+            return None
+
+    def _build_semantic_observation_fingerprint(self, url: str, state=None) -> str:
+        """Generate a semantic page fingerprint resilient to minor visual noise."""
+        from urllib.parse import urlsplit
+
+        split = urlsplit(url or self.site_url)
+        normalized_path = re.sub(r"/\d+", "/:id", split.path or "/")
+        title = ""
+        if state and hasattr(state, "title"):
+            title = state.title or ""
+
+        form_count = 0
+        button_count = 0
+        link_count = 0
+        if self._last_page_context:
+            form_count = len(self._last_page_context.form_fields)
+            button_count = len(self._last_page_context.buttons)
+            link_count = len(self._last_page_context.links)
+
+        payload = (
+            f"url={split.scheme}://{split.netloc}{normalized_path}"
+            f"|q={bool(split.query)}"
+            f"|title={title[:80]}"
+            f"|forms={form_count}|buttons={button_count}|links={link_count}"
+        )
+        return f"obs_{sha256(payload.encode('utf-8')).hexdigest()[:16]}"
+
+    def _build_persona_snapshot(self, run_id: str) -> PersonaStateSnapshot:
+        emotional = self.state_manager.emotional_state.value if self.state_manager else "calm"
+        unresolved_count = len(self.state_manager.memory.unresolved_issues) if self.state_manager else 0
+        progress = self.state_manager.get_compressed_progress() if self.state_manager else ""
+        return PersonaStateSnapshot(
+            run_id=run_id,
+            version=0,
+            metric_name=self.persona.metric_name,
+            metric_value=float(self.current_metric_value),
+            emotional_state=emotional,
+            unresolved_issue_count=unresolved_count,
+            compressed_progress=progress,
+        )
+
+    def _build_task_snapshot(self, run_id: str, goal: str) -> TaskStateSnapshot:
+        current_url = self._previous_url or self.site_url
+        obs_hash = self._build_semantic_observation_fingerprint(current_url)
+        return TaskStateSnapshot(
+            run_id=run_id,
+            version=0,
+            current_goal=goal,
+            step_cursor="step-0",
+            current_url=current_url,
+            observation_hash=obs_hash,
+            completed_subgoals=(),
+            blocked_reason=None,
+        )
+
+    async def _execute_flow_step(self, request: StepExecutionRequest) -> StepExecutionResult:
+        """Flow adapter: execute one bounded browser step and return deltas + receipt."""
+        if not self._flow_agent:
+            raise RuntimeError("Flow agent is not initialized")
+
+        agent = self._flow_agent
+        issues_before = len(self.issues_detected)
+        started = time.perf_counter()
+
+        before_state = await self._safe_browser_state(agent)
+        before_url = (before_state.url if before_state and getattr(before_state, "url", None) else (self._previous_url or self.site_url))
+        before_hash = self._build_semantic_observation_fingerprint(before_url, before_state)
+
+        tool_status = "ok"
+        error_code = None
+        error_message = None
+        refusal = None
+        run_status = "continue"
+        step_status = "in_progress"
+        summary = "Step executed"
+
+        self._flow_step_text = request.step_text
+        try:
+            await asyncio.wait_for(self._on_step_start(agent), timeout=request.step_timeout_sec)
+            await asyncio.wait_for(agent.step(), timeout=request.step_timeout_sec)
+            await asyncio.wait_for(self._on_step_end(agent), timeout=request.step_timeout_sec)
+        except asyncio.TimeoutError:
+            tool_status = "error"
+            error_code = "step_timeout"
+            error_message = f"step exceeded timeout={request.step_timeout_sec}s"
+            run_status = "terminated_abandoned"
+            step_status = "abandoned"
+            summary = error_message
+        except Exception as exc:
+            tool_status = "error"
+            error_code = "step_execution_error"
+            error_message = str(exc)
+            run_status = "terminated_error"
+            step_status = "failed"
+            summary = f"step execution error: {exc}"
+        finally:
+            self._flow_step_text = None
+
+        after_state = await self._safe_browser_state(agent)
+        after_url = (after_state.url if after_state and getattr(after_state, "url", None) else (self._previous_url or before_url))
+        after_hash = self._build_semantic_observation_fingerprint(after_url, after_state)
+        page_changed = before_url != after_url
+        latency_ms = int((time.perf_counter() - started) * 1000)
+
+        new_issues = self.issues_detected[issues_before:]
+        evidence_bundle_id = None
+        if new_issues and hasattr(self, "_flow_evidence_store"):
+            evidence_bundle_id = self._flow_evidence_store.create_bundle(
+                run_id=request.run_id,
+                step_id=request.step_id,
+                issue_tags=list(new_issues),
+                artifact_refs=[after_url],
+                policy_trace_id=request.safety_trace_id,
+            )
+
+        if self.should_quit and run_status == "continue":
+            tool_status = "refusal"
+            run_status = "terminated_refusal"
+            step_status = "refused"
+            summary = "Persona refusal: quit threshold reached"
+            refusal = {
+                "refusal_type": "rage_quit",
+                "reason": "Persona metric exceeded quit threshold",
+                "metric_name": self.persona.metric_name,
+                "metric_value": float(self.current_metric_value),
+                "threshold": float(self.persona.quit_threshold),
+                "terminal": True,
+                "refusal_channel": "SimulatedRefusal",
+            }
+        elif getattr(agent.state, "is_done", False) and run_status == "continue":
+            step_status = "completed"
+            run_status = "completed"
+            summary = "Agent reported done"
+
+        emotional_state = self.state_manager.emotional_state.value if self.state_manager else request.persona_state.emotional_state
+        persona_delta = PersonaStateDelta(
+            base_version=request.persona_state.version,
+            metric_after=float(self.current_metric_value),
+            emotional_state_after=emotional_state,
+            new_issues=list(new_issues),
+            repeated_actions=dict(self.state_manager.memory.repeated_actions) if self.state_manager else {},
+            should_quit=self.should_quit,
+            quit_reason="Exceeded quit threshold" if self.should_quit else None,
+        )
+        task_delta = TaskStateDelta(
+            base_version=request.task_state.version,
+            next_step_cursor=request.step_id,
+            goal_progress_delta=1.0 / max(1, self.persona.browser_config.max_steps),
+            completed_subgoals_add=[request.step_text] if step_status == "completed" else [],
+            blocked_reason_after=error_message,
+            requires_replan=before_hash != after_hash,
+        )
+
+        safety_check = {
+            "decision": request.safety_decision,
+            "policy_id": request.safety_policy_id,
+            "rationale": request.safety_rationale,
+            "confidence": 1.0,
+            "trace_id": request.safety_trace_id,
+        }
+        tool_result = ToolResult(
+            run_id=request.run_id,
+            plan_id=request.plan_id,
+            step_id=request.step_id,
+            action_index=0,
+            tool_call_id=f"tc_{request.step_id}_{self.step_count}",
+            tool_name="browser.step",
+            status=tool_status,
+            output=None,
+            error_code=error_code,
+            error_message=error_message,
+            refusal=refusal,
+            safety_check=safety_check,
+            page_before_url=before_url,
+            page_after_url=after_url,
+            page_changed=page_changed,
+            observation_before_hash=before_hash,
+            observation_after_hash=after_hash,
+            latency_ms=latency_ms,
+            timestamp_utc=datetime.utcnow().isoformat() + "Z",
+            metric_delta=float(self.current_metric_value) - float(request.persona_state.metric_value),
+            issue_tags=list(new_issues),
+            issue_evidence_bundle_id=evidence_bundle_id,
+            requires_replan=before_hash != after_hash,
+        )
+
+        return StepExecutionResult(
+            run_id=request.run_id,
+            step_id=request.step_id,
+            plan_step_status=step_status,
+            run_status=run_status,
+            summary=summary,
+            tool_results=[tool_result],
+            persona_delta=persona_delta,
+            task_delta=task_delta,
+            replan_required=task_delta.requires_replan,
+            replan_hint="Observation fingerprint drift detected" if task_delta.requires_replan else None,
+        )
+
+    async def _run_with_flow_runtime(self) -> Dict[str, Any]:
+        """Run agent through PlanningFlow while preserving legacy result schema."""
+        settings = get_settings()
+        goal_text = self.ai_instruction or "Complete the signup process"
+        run_id = f"{self.test_id}:{self.persona.id}:{abs(hash(self.site_url)) % 100000}"
+
+        agent = self._build_observable_agent()
+        persistence = None
+        if bool(getattr(settings, "FLOW_PERSISTENCE_ENABLED", True)):
+            try:
+                persistence = FlowPersistenceRepository()
+            except Exception as exc:
+                self.logger.warning(f"Flow persistence init failed, using in-memory only: {exc}")
+
+        flow = PlanningFlow(
+            evidence_store=EvidenceStore(),
+            persistence=persistence,
+        )
+        self._flow_evidence_store = flow.evidence_store
+        self._flow_agent = agent
+        self._flow_managed = True
+
+        try:
+            flow_result = await flow.run(
+                FlowRunRequest(
+                    run_id=run_id,
+                    goal=goal_text,
+                    plan_steps=[goal_text],
+                    persona_state=self._build_persona_snapshot(run_id),
+                    task_state=self._build_task_snapshot(run_id, goal_text),
+                    max_steps=self.persona.browser_config.max_steps,
+                    test_id=self.test_id,
+                    persona=self.persona.name,
+                    site=self.site_url,
+                    max_actions_per_step=max(1, int(getattr(settings, "FLOW_MAX_ACTIONS_PER_STEP", 4))),
+                    step_timeout_sec=max(1, int(getattr(settings, "FLOW_STEP_TIMEOUT_SEC", 120))),
+                ),
+                execute_step=self._execute_flow_step,
+            )
+
+            completed = flow_result.run_status == "completed"
+            if flow_result.run_status == "terminated_refusal":
+                quit_reason = "Exceeded quit threshold"
+            elif flow_result.run_status == "terminated_policy_block":
+                quit_reason = "Policy blocked action"
+            elif flow_result.run_status == "terminated_confirmation_required":
+                quit_reason = "Confirmation required"
+            elif flow_result.run_status == "terminated_abandoned":
+                quit_reason = "Exceeded step budget"
+            elif flow_result.run_status == "terminated_error":
+                quit_reason = flow_result.summary
+            else:
+                quit_reason = None
+
+            final_result = flow_result.summary
+            reproduction_steps = self._extract_reproduction_steps()
+            video_path = await self._handle_video_recording(has_issues=len(self.issues_detected) > 0 or not completed)
+
+            await self._broadcast_summary(
+                final_result=final_result,
+                completed=completed,
+                quit_reason=quit_reason,
+                error=None if completed else quit_reason,
+            )
+
+            return {
+                "persona": self.persona.name,
+                "site": self.site_url,
+                "completed": completed,
+                "quit_reason": quit_reason,
+                "steps_taken": self.step_count,
+                "final_metric_value": self.current_metric_value,
+                "issues_detected": self.issues_detected,
+                "final_result": final_result,
+                "thought_history": [e.model_dump() for e in self.thought_history],
+                "reproduction_steps": reproduction_steps,
+                "action_history": self.action_history,
+                "video_path": video_path,
+            }
+        finally:
+            self._flow_managed = False
+            self._flow_agent = None
+
     async def run(self) -> Dict[str, Any]:
         """
         Run the persona agent through the target flow.
@@ -1832,7 +2168,6 @@ CRITICAL BROWSER INTERACTION RULES:
             reproduction_steps, and video_path if issues were found)
         """
         # Record start time for time requirement enforcement
-        import time
         self._start_time = time.time()
 
         # If Gemini is primary and Maynor/OpenAI fallback exists, prefer the
@@ -1844,20 +2179,12 @@ CRITICAL BROWSER INTERACTION RULES:
                 self.llm, self.fallback_llm = self.fallback_llm, self.llm
         except Exception:
             pass
-        # Create browser-use Agent with persona prompt and stealth config
-        # Create browser-use Agent with persona prompt and stealth config
-        agent = ObservableAgent(
-            task=self.task,
-            llm=self.llm,
-            fallback_llm=self.fallback_llm,  # Gemini fallback for rate limiting
-            extend_system_message=self.system_prompt,
-            use_vision=True,
-            browser_session=self.browser_session,  # Each agent has its own browser
-            llm_timeout=max(self.persona.browser_config.step_timeout or 120, 120),  # Increased minimum from 60 to 120 for real-world LLM latency
-            max_failures=max(self.persona.browser_config.max_failures or 8, 8),  # Increased minimum from 5 to 8 for more resilience
-        )
-        # Register the error callback
-        agent.register_error_callback = self._on_step_error
+
+        if self._is_flow_managed_enabled():
+            return await self._run_with_flow_runtime()
+
+        # Legacy runtime path
+        agent = self._build_observable_agent()
 
         try:
             if self.navigation_controller:
