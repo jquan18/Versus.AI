@@ -29,7 +29,7 @@ export default function SimulatedViewport({
 }: SimulatedViewportProps) {
   return (
     <div
-      className={`relative aspect-[9/16] bg-black rounded overflow-hidden shadow-inner ${
+      className={`relative aspect-[393/852] bg-black rounded overflow-hidden shadow-inner ${
         isCritical ? 'border border-danger/40' : 'border border-slate-700'
       }`}
     >
@@ -38,7 +38,7 @@ export default function SimulatedViewport({
         <img
           src={screenshot}
           alt="Agent viewport"
-          className="w-full h-full object-cover opacity-80"
+          className="w-full h-full object-contain object-top opacity-80"
         />
       ) : (
         <div className="absolute inset-0 flex items-center justify-center">

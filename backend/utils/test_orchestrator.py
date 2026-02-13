@@ -217,6 +217,8 @@ class TestOrchestrator:
                         minimum_wait_page_load_time=0.5,
                         wait_for_network_idle_page_load_time=1.0,
                         highlight_elements=False,
+                        viewport=device_profile.get("viewport"),
+                        device_scale_factor=device_profile.get("device_scale_factor"),
                     )
 
                     browsers.append(agent_browser)
