@@ -5,7 +5,7 @@ import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
-import type { Persona, AgentUpdate, TestConfig, TestComplete, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState } from '@/app/lib/types';
+import type { Persona, AgentUpdate, TestConfig, TestComplete, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState, SlackAlertSent } from '@/app/lib/types';
 
 import {
   Header,
@@ -17,7 +17,9 @@ import {
   PostBattleDebrief,
   LogModal,
   RecruitModal,
+  SlackAlertToast,
 } from './components';
+import type { SlackToast } from './components';
 
 
 
@@ -55,6 +57,7 @@ export default function Dashboard() {
   const [networkProfile, setNetworkProfile] = useState<NetworkProfile>('4G');
   const [deviceProfile, setDeviceProfile] = useState<DeviceProfile>('Mobile');
   const [aiInstruction, setAiInstruction] = useState('Complete the signup/registration process on the website');
+  const [locale, setLocale] = useState('en-US');
 
   // ── Log modal ──
   const [logModalOpen, setLogModalOpen] = useState(false);
@@ -63,6 +66,10 @@ export default function Dashboard() {
 
   // ── Recruit modal ──
   const [recruitModalOpen, setRecruitModalOpen] = useState(false);
+
+  // ── Slack alert toasts ──
+  const [slackToasts, setSlackToasts] = useState<SlackToast[]>([]);
+  const slackToastIdRef = useRef(0);
 
   // ── Elapsed timer ──
   const [elapsed, setElapsed] = useState(0);
@@ -169,6 +176,19 @@ export default function Dashboard() {
               return updated;
             });
           }
+        } else if (message.type === 'slack_alert_sent') {
+          const alertMsg = message as SlackAlertSent;
+          const toastId = ++slackToastIdRef.current;
+          setSlackToasts((prev) => [
+            ...prev.slice(-4),
+            {
+              id: toastId,
+              channel: alertMsg.channel,
+              severity: alertMsg.severity,
+              team: alertMsg.team,
+              timestamp: alertMsg.timestamp,
+            },
+          ]);
         } else if (message.type === 'test_complete') {
           setTestRunning(false);
           setTestStopping(false);
@@ -238,6 +258,7 @@ export default function Dashboard() {
       enabled_persona_ids: enabledPersonaIds,
       ai_instruction: aiInstruction.trim(),
       user_id: user?.id,
+      locale,
     };
 
     try {
@@ -352,6 +373,8 @@ export default function Dashboard() {
                   deviceProfile={deviceProfile}
                   aiInstruction={aiInstruction}
                   onAiInstructionChange={setAiInstruction}
+                  locale={locale}
+                  onLocaleChange={setLocale}
                   disabled={testRunning}
                 />
               </div>
@@ -436,6 +459,12 @@ export default function Dashboard() {
         open={recruitModalOpen}
         onClose={() => setRecruitModalOpen(false)}
         onPersonasSaved={handlePersonasSaved}
+      />
+
+      {/* ── Slack Alert Toasts ── */}
+      <SlackAlertToast
+        toasts={slackToasts}
+        onDismiss={(id) => setSlackToasts((prev) => prev.filter((t) => t.id !== id))}
       />
     </div>
   );

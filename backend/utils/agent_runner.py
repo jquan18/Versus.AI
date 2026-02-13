@@ -38,6 +38,12 @@ from backend.utils.vision_faculty import VisionFaculty
 from backend.utils.knowledge_base import KnowledgeBase
 from backend.utils.planning_agent import PlanningAgent
 from backend.utils.navigation_controller import NavigationController
+from backend.utils.exit_diagnosis import ExitDiagnoser
+from backend.utils.mobile_behaviors import MobileBehaviorSimulator
+from backend.utils.network_monitor import NetworkMonitor
+from backend.utils.performance_monitor import PerformanceMonitor
+from backend.utils.accessibility_auditor import AccessibilityAuditor
+from backend.utils.completion_verifier import CompletionVerifier
 
 class ObservableAgent(Agent):
     """
@@ -96,6 +102,7 @@ class PersonaAgent:
         pre_solve_data: Optional[Dict[str, Any]] = None,  # pre-solved cookies/tokens (legacy)
         pre_solve_future: Optional[asyncio.Future] = None,  # non-blocking pre-solve future
         auth_cookies: Optional[List[Dict]] = None,  # Google Auth cookies for CAPTCHA bypass
+        slack_notifier=None,  # SlackNotifier for real-time alerts
     ):
         """
         Initialize PersonaAgent.
@@ -135,6 +142,23 @@ class PersonaAgent:
         self.pre_solve_future = pre_solve_future
         self.auth_cookies = auth_cookies
         self._captcha_applied = False
+        self.slack_notifier = slack_notifier
+        self.ci_project_id: Optional[str] = None  # Set by CI pipeline for visual regression
+
+        # Mobile behavior simulator (only for mobile viewports)
+        self.mobile_simulator: Optional[MobileBehaviorSimulator] = None
+        if viewport and viewport.get("width", 1024) < 500:
+            self.mobile_simulator = MobileBehaviorSimulator(
+                persona_age=persona.age,
+                device_width=viewport.get("width", 393),
+                device_height=viewport.get("height", 852),
+            )
+
+        # Sprint 1: Network/Performance/Accessibility monitors
+        self.network_monitor: Optional[NetworkMonitor] = None
+        self.performance_monitor: Optional[PerformanceMonitor] = None
+        self.accessibility_auditor: Optional[AccessibilityAuditor] = None
+        self._monitors_attached = False
 
         # Tracking state
         self.current_metric_value = 0  # Starts at 0, increases with frustration
@@ -171,7 +195,7 @@ class PersonaAgent:
 
         # Phase 2: Persona state manager with injected metric strategy + faculties
         strategy = get_strategy(persona.archetype)
-        faculties = get_faculties_for_archetype(persona.archetype, strategy)
+        faculties = get_faculties_for_archetype(persona.archetype, strategy, locale=locale)
         self.state_manager = PersonaStateManager(
             persona_name=persona.name,
             persona_age=persona.age,
@@ -858,7 +882,10 @@ CRITICAL BROWSER INTERACTION RULES:
         # Check quit threshold
         if self.current_metric_value >= self.persona.quit_threshold:
             self.should_quit = True
-            agent.pause()
+            try:
+                agent.pause()
+            except (UnicodeEncodeError, OSError):
+                pass  # Windows cp1252 can't print emoji from browser_use
 
         # Accumulate thought history entry WITHOUT screenshot (prevents OOM)
         thought_entry = AgentThoughtEntry(
@@ -900,6 +927,42 @@ CRITICAL BROWSER INTERACTION RULES:
             except Exception as e:
                 self.logger.error(f"Step {self.step_count}: WebSocket broadcast error: {e}")
 
+        # Send real-time Slack alert when issue detected
+        if issue_detected and self.slack_notifier:
+            try:
+                asyncio.create_task(
+                    self.slack_notifier.send_realtime_issue(
+                        persona_name=self.persona.name,
+                        site_url=self.site_url,
+                        issue=issue_detected,
+                        step=self.step_count,
+                        screenshot_b64=screenshot_b64[:100] if screenshot_b64 else None,
+                        emotional_state=emotional_state.value if emotional_state else None,
+                        metric_value=self.current_metric_value,
+                    )
+                )
+            except Exception as e:
+                self.logger.debug(f"Real-time Slack alert failed: {e}")
+
+        # Visual regression check (CI mode only, every 3rd step to limit storage)
+        if self.ci_project_id and screenshot_b64 and self.step_count % 3 == 1:
+            try:
+                from backend.utils.visual_regression import check_and_compare
+                vr_diff = await check_and_compare(
+                    project_id=self.ci_project_id,
+                    persona_name=self.persona.name,
+                    step_number=self.step_count,
+                    current_screenshot_b64=screenshot_b64,
+                    page_url=current_url,
+                )
+                if vr_diff and vr_diff.has_regression:
+                    self.issues_detected.append(
+                        f"Visual regression at step {self.step_count} "
+                        f"(distance={vr_diff.hamming_distance}): {current_url}"
+                    )
+            except Exception as e:
+                self.logger.debug(f"Visual regression check failed: {e}")
+
         # Save screenshot to disk for GIF stitching (before freeing memory)
         if self.enable_recording and screenshot_b64:
             self._save_screenshot_to_disk(screenshot_b64)
@@ -936,6 +999,15 @@ CRITICAL BROWSER INTERACTION RULES:
         # Simulate human-like mouse movement via CDP
         await self._simulate_mouse_movement(agent)
 
+        # Mobile fumble: accidental scroll simulation
+        if self.mobile_simulator:
+            try:
+                page = await agent.browser_session.get_current_page()
+                if page:
+                    await self.mobile_simulator.simulate_accidental_scroll(page)
+            except Exception as e:
+                self.logger.debug(f"Mobile scroll simulation skipped: {e}")
+
         # Apply network throttling on first step (browser is now started)
         if not self._throttling_applied and self.network_profile and self.browser_session:
             self._throttling_applied = True
@@ -944,6 +1016,11 @@ CRITICAL BROWSER INTERACTION RULES:
         # Apply auth + pre-solve cookies on first step
         if self.step_count == 1:
             await self._apply_startup_cookies(agent)
+
+        # Attach Sprint 1 monitors on first step (browser is now available)
+        if not self._monitors_attached:
+            self._monitors_attached = True
+            await self._attach_monitors(agent)
 
         settings = get_settings()
 
@@ -998,6 +1075,9 @@ CRITICAL BROWSER INTERACTION RULES:
             )
         except Exception as e:
             self.logger.error(f"Stage 3 (metrics) failed: {e}", exc_info=True)
+
+        # Stage 3.5: Collect Sprint 1 monitor data (network errors, perf, a11y)
+        await self._collect_monitor_data(agent, ctx["current_url"])
 
         # Fire-and-forget stores (bounded by _ff_semaphore)
         if self.embedding_memory:
@@ -1266,6 +1346,100 @@ CRITICAL BROWSER INTERACTION RULES:
             self.should_quit = True
             self.logger.info(f"Reflection triggered quit: {result.reason}")
 
+    async def _attach_monitors(self, agent: Agent) -> None:
+        """Attach Sprint 1 monitoring (network, performance, accessibility) on first step."""
+        settings = get_settings()
+        try:
+            page = await agent.browser_session.get_current_page()
+            if not page:
+                return
+
+            # Network monitor (CDP-based)
+            if settings.NETWORK_MONITOR_ENABLED:
+                try:
+                    self.network_monitor = NetworkMonitor()
+                    if await self.network_monitor.attach(page):
+                        self.logger.info("NetworkMonitor attached")
+                    else:
+                        self.network_monitor = None
+                except Exception as e:
+                    self.logger.warning(f"NetworkMonitor attach failed: {e}")
+                    self.network_monitor = None
+
+            # Performance monitor (JS injection)
+            if settings.PERFORMANCE_MONITOR_ENABLED:
+                try:
+                    net_profile = self.network_profile.value if self.network_profile else "4G"
+                    self.performance_monitor = PerformanceMonitor(network_profile=net_profile)
+                    if await self.performance_monitor.inject(page):
+                        self.logger.info(f"PerformanceMonitor injected (profile: {net_profile})")
+                    else:
+                        self.performance_monitor = None
+                except Exception as e:
+                    self.logger.warning(f"PerformanceMonitor inject failed: {e}")
+                    self.performance_monitor = None
+
+            # Accessibility auditor (axe-core injection — deferred until first audit)
+            if settings.ACCESSIBILITY_AUDIT_ENABLED:
+                try:
+                    self.accessibility_auditor = AccessibilityAuditor()
+                    self.logger.info("AccessibilityAuditor initialized (axe-core loads on first audit)")
+                except Exception as e:
+                    self.logger.warning(f"AccessibilityAuditor init failed: {e}")
+                    self.accessibility_auditor = None
+
+        except Exception as e:
+            self.logger.warning(f"Monitor attachment failed: {e}")
+
+    async def _collect_monitor_data(self, agent: Agent, current_url: str) -> None:
+        """Collect data from Sprint 1 monitors and emit issues into the agent pipeline."""
+        try:
+            page = await agent.browser_session.get_current_page()
+            if not page:
+                return
+
+            # Performance metrics (collect every step, check thresholds)
+            if self.performance_monitor:
+                try:
+                    # Re-inject observer if page navigated (observer lost on navigation)
+                    await self.performance_monitor.inject(page)
+                    metrics = await self.performance_monitor.collect(
+                        page, step=self.step_count, url=current_url
+                    )
+                    perf_issues = self.performance_monitor.check_thresholds(metrics)
+                    for pi in perf_issues:
+                        issue_text = pi.to_issue_text()
+                        if issue_text not in self.issues_detected:
+                            self.issues_detected.append(issue_text)
+                            self.logger.info(f"Performance issue: {issue_text}")
+                except Exception as e:
+                    self.logger.debug(f"Performance collection failed: {e}")
+
+            # Network errors (captured continuously by CDP listener, just emit new ones)
+            if self.network_monitor:
+                try:
+                    new_issues = self.network_monitor.get_issues()
+                    for issue_text in new_issues:
+                        if issue_text not in self.issues_detected:
+                            self.issues_detected.append(issue_text)
+                except Exception as e:
+                    self.logger.debug(f"Network issue collection failed: {e}")
+
+            # Accessibility audit (run every 5 steps to avoid overhead)
+            if self.accessibility_auditor and self.step_count % 5 == 0:
+                try:
+                    violations = await self.accessibility_auditor.audit(page)
+                    for v in violations:
+                        issue_text = v.to_issue_text()
+                        if issue_text not in self.issues_detected:
+                            self.issues_detected.append(issue_text)
+                            self.logger.info(f"Accessibility issue: {issue_text}")
+                except Exception as e:
+                    self.logger.debug(f"Accessibility audit failed: {e}")
+
+        except Exception as e:
+            self.logger.debug(f"Monitor data collection failed: {e}")
+
     async def _apply_startup_cookies(self, agent: Agent) -> None:
         """Apply auth cookies and pre-solved CAPTCHA cookies at agent startup.
 
@@ -1291,6 +1465,23 @@ CRITICAL BROWSER INTERACTION RULES:
         except Exception as e:
             self.logger.warning(f"Failed to get CDP session for cookie injection: {e}")
             return
+
+        # --- Phase 0: Set browser locale via CDP ---
+        if self.locale and self.locale != "en-US":
+            try:
+                await cdp_client.send_raw(
+                    "Emulation.setLocaleOverride",
+                    {"locale": self.locale},
+                    session_id=session_id,
+                )
+                await cdp_client.send_raw(
+                    "Network.setExtraHTTPHeaders",
+                    {"headers": {"Accept-Language": self.locale}},
+                    session_id=session_id,
+                )
+                self.logger.info(f"Browser locale set to {self.locale} via CDP")
+            except Exception as locale_err:
+                self.logger.debug(f"Locale override failed (non-critical): {locale_err}")
 
         # --- Phase 1: Inject auth cookies (Google login state) ---
         if self.auth_cookies:
@@ -1719,6 +1910,60 @@ CRITICAL BROWSER INTERACTION RULES:
             # Handle video recording based on issues detected
             video_path = await self._handle_video_recording(has_issues=len(self.issues_detected) > 0)
 
+            # Gather Sprint 1 monitoring summaries
+            network_errors_list = self.network_monitor.get_errors_as_dicts() if self.network_monitor else []
+            network_summary = self.network_monitor.get_summary() if self.network_monitor else None
+            perf_summary = self.performance_monitor.get_summary() if self.performance_monitor else None
+            a11y_summary = self.accessibility_auditor.get_summary() if self.accessibility_auditor else None
+
+            # Run exit diagnosis if agent quit early
+            exit_diagnosis = None
+            if self.should_quit or not completed:
+                try:
+                    diagnoser = ExitDiagnoser()
+                    confusion_data = self.state_manager._faculty_state.get("confusion_data")
+                    net_profile = self.network_profile.value if self.network_profile else None
+                    exit_diagnosis = diagnoser.diagnose(
+                        thought_history=[e.model_dump() for e in self.thought_history],
+                        action_history=self.action_history,
+                        confusion_data=confusion_data,
+                        network_profile=net_profile,
+                        network_errors=network_errors_list,
+                    ).to_dict()
+                    self.logger.info(
+                        f"Exit diagnosis: {exit_diagnosis['primary_category']} "
+                        f"(confidence={exit_diagnosis['confidence']})"
+                    )
+                except Exception as diag_err:
+                    self.logger.warning(f"Exit diagnosis failed: {diag_err}")
+
+            # Completion verification (Feature 20)
+            completion_result = None
+            settings = get_settings()
+            if settings.COMPLETION_VERIFY_ENABLED:
+                try:
+                    verifier = CompletionVerifier()
+                    final_url = self.action_history[-1].get("url", "") if self.action_history else ""
+                    completion_result = verifier.verify(
+                        thought_history=[e.model_dump() for e in self.thought_history],
+                        action_history=self.action_history,
+                        initial_url=self.site_url,
+                        final_url=final_url,
+                        network_errors=network_errors_list,
+                        agent_completed=completed,
+                        agent_quit=self.should_quit,
+                    ).to_dict()
+                    self.logger.info(
+                        f"Completion: {completion_result['final_state']} "
+                        f"(confidence={completion_result['confidence']})"
+                    )
+                except Exception as cv_err:
+                    self.logger.warning(f"Completion verification failed: {cv_err}")
+
+            # Detach monitors
+            if self.network_monitor:
+                await self.network_monitor.detach()
+
             # Create and broadcast summary
             await self._broadcast_summary(
                 final_result=final_result or "Agent completed",
@@ -1739,7 +1984,12 @@ CRITICAL BROWSER INTERACTION RULES:
                 "thought_history": [e.model_dump() for e in self.thought_history],
                 "reproduction_steps": reproduction_steps,
                 "action_history": self.action_history,
-                "video_path": video_path
+                "video_path": video_path,
+                "exit_diagnosis": exit_diagnosis,
+                "completion_verification": completion_result,
+                "network_summary": network_summary,
+                "performance_summary": perf_summary,
+                "accessibility_summary": a11y_summary,
             }
 
         except Exception as e:
@@ -1748,6 +1998,13 @@ CRITICAL BROWSER INTERACTION RULES:
             # For errors, always try to save video for debugging
             video_path = await self._handle_video_recording(has_issues=True)
             reproduction_steps = self._extract_reproduction_steps()
+
+            # Gather monitoring data even on error
+            network_summary = self.network_monitor.get_summary() if self.network_monitor else None
+            perf_summary = self.performance_monitor.get_summary() if self.performance_monitor else None
+            a11y_summary = self.accessibility_auditor.get_summary() if self.accessibility_auditor else None
+            if self.network_monitor:
+                await self.network_monitor.detach()
 
             # Create and broadcast error summary (protected to avoid masking original error)
             try:
@@ -1760,7 +2017,6 @@ CRITICAL BROWSER INTERACTION RULES:
             except Exception as broadcast_err:
                 self.logger.error(f"Failed to broadcast error summary: {broadcast_err}")
 
-
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
@@ -1772,7 +2028,10 @@ CRITICAL BROWSER INTERACTION RULES:
                 "thought_history": [e.model_dump() for e in self.thought_history],
                 "reproduction_steps": reproduction_steps,
                 "action_history": self.action_history,
-                "video_path": video_path
+                "video_path": video_path,
+                "network_summary": network_summary,
+                "performance_summary": perf_summary,
+                "accessibility_summary": a11y_summary,
             }
 
     async def _broadcast_summary(

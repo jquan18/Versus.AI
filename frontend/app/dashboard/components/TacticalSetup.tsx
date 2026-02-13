@@ -2,7 +2,7 @@
 
 import React from 'react';
 import PanelCard from './PanelCard';
-import { NETWORK_PROFILES, DEVICE_PROFILES } from '../../lib/constants';
+import { NETWORK_PROFILES, DEVICE_PROFILES, LOCALE_PROFILES } from '../../lib/constants';
 import type { NetworkProfile, DeviceProfile } from '../../lib/types';
 
 interface TacticalSetupProps {
@@ -16,6 +16,8 @@ interface TacticalSetupProps {
   onDeviceProfileChange: (profile: DeviceProfile) => void;
   aiInstruction: string;
   onAiInstructionChange: (instruction: string) => void;
+  locale?: string;
+  onLocaleChange?: (locale: string) => void;
   disabled?: boolean;
 }
 
@@ -76,6 +78,8 @@ export default function TacticalSetup({
   onDeviceProfileChange,
   aiInstruction,
   onAiInstructionChange,
+  locale = 'en-US',
+  onLocaleChange,
   disabled = false,
 }: TacticalSetupProps) {
   return (
@@ -137,6 +141,30 @@ export default function TacticalSetup({
               {DEVICE_PROFILES.map((d) => (
                 <option key={d.value} value={d.value}>
                   {d.label} — {d.description}
+                </option>
+              ))}
+            </select>
+            <span className="material-icons absolute right-3 top-1/2 -translate-y-1/2 text-text-faint text-sm pointer-events-none">
+              expand_more
+            </span>
+          </div>
+        </div>
+
+        {/* Locale / Language */}
+        <div className="space-y-2">
+          <label className="text-[10px] font-mono uppercase tracking-widest text-text-faint">
+            Locale / Language
+          </label>
+          <div className="relative">
+            <select
+              value={locale}
+              onChange={(e) => onLocaleChange?.(e.target.value)}
+              disabled={disabled}
+              className="w-full bg-surface-darker border border-slate-700 rounded p-3 text-sm text-white focus:outline-none focus:border-primary appearance-none cursor-pointer disabled:opacity-50"
+            >
+              {LOCALE_PROFILES.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label} — {l.description}
                 </option>
               ))}
             </select>

@@ -1,0 +1,229 @@
+"""
+GitHub Integration — creates Issues and Pull Requests from fix proposals.
+
+Uses PyGithub to interact with the target repository (e.g. a demo site repo).
+"""
+import base64
+import logging
+import uuid
+from typing import Optional
+
+from github import Github, GithubException
+
+from backend.config import get_settings
+from backend.models.fix_models import FixProposal
+
+
+class GitHubIntegrator:
+    """Creates GitHub Issues and PRs from FixProposal objects."""
+
+    def __init__(self, token: Optional[str] = None, repo: Optional[str] = None):
+        settings = get_settings()
+        self.token = token or settings.GITHUB_TOKEN
+        self.repo_name = repo or settings.GITHUB_REPO
+        self.logger = logging.getLogger(__name__)
+
+        if not self.token:
+            raise ValueError("GITHUB_TOKEN must be set for GitHub integration")
+        if not self.repo_name:
+            raise ValueError("GITHUB_REPO must be set (e.g. 'user/repo')")
+
+        self.gh = Github(self.token)
+        self.repo = self.gh.get_repo(self.repo_name)
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    def create_issue(
+        self, fix_proposal: FixProposal, include_screenshots: bool = False
+    ) -> str:
+        """Create a GitHub Issue from a fix proposal.
+
+        Returns:
+            The issue URL.
+        """
+        title = f"[Versus.AI] {fix_proposal.severity}: {fix_proposal.issue_text[:80]}"
+        body = self._build_issue_body(fix_proposal)
+
+        try:
+            issue = self.repo.create_issue(
+                title=title,
+                body=body,
+                labels=self._get_labels(fix_proposal),
+            )
+            self.logger.info(f"Created GitHub issue #{issue.number}: {issue.html_url}")
+            return issue.html_url
+        except GithubException as e:
+            self.logger.error(f"GitHub issue creation failed: {e}")
+            raise
+
+    def create_pr(self, fix_proposal: FixProposal) -> str:
+        """Create a GitHub Pull Request that applies the code fixes.
+
+        Creates a branch, commits file changes, and opens a PR.
+
+        Returns:
+            The PR URL.
+        """
+        branch_name = f"fix/{fix_proposal.proposal_id.lower()}"
+        default_branch = self.repo.default_branch
+
+        try:
+            # Get base branch SHA
+            base_ref = self.repo.get_git_ref(f"heads/{default_branch}")
+            base_sha = base_ref.object.sha
+
+            # Create branch
+            self.repo.create_git_ref(ref=f"refs/heads/{branch_name}", sha=base_sha)
+            self.logger.info(f"Created branch {branch_name}")
+
+            # Apply each code fix as a file change
+            for fix in fix_proposal.code_fixes:
+                self._apply_fix_to_branch(branch_name, fix_proposal, fix)
+
+            # Open PR
+            title = f"fix: {fix_proposal.issue_text[:70]}"
+            body = self._build_pr_body(fix_proposal)
+
+            pr = self.repo.create_pull(
+                title=title,
+                body=body,
+                head=branch_name,
+                base=default_branch,
+            )
+            self.logger.info(f"Created PR #{pr.number}: {pr.html_url}")
+            return pr.html_url
+
+        except GithubException as e:
+            self.logger.error(f"GitHub PR creation failed: {e}")
+            raise
+
+    # ------------------------------------------------------------------
+    # Body builders
+    # ------------------------------------------------------------------
+
+    def _build_issue_body(self, fp: FixProposal) -> str:
+        sections = [
+            "## Summary",
+            fp.issue_text,
+            "",
+            "## Details",
+            f"- **Component:** {fp.affected_component}",
+            f"- **Severity:** {fp.severity}",
+            f"- **Test ID:** `{fp.test_id}`",
+            f"- **Proposal ID:** `{fp.proposal_id}`",
+            "",
+        ]
+
+        if fp.verification_steps:
+            sections.append("## Reproduction / Verification Steps")
+            for i, step in enumerate(fp.verification_steps, 1):
+                sections.append(f"{i}. {step}")
+            sections.append("")
+
+        if fp.code_fixes:
+            sections.append("## Proposed Fix")
+            for fix in fp.code_fixes:
+                sections.append(f"### `{fix.file_path}`")
+                sections.append(f"**Before:**")
+                sections.append(f"```{fix.language}")
+                sections.append(fix.code_before)
+                sections.append("```")
+                sections.append(f"**After:**")
+                sections.append(f"```{fix.language}")
+                sections.append(fix.code_after)
+                sections.append("```")
+                sections.append(f"> {fix.explanation}")
+                sections.append("")
+
+        sections.append("---")
+        sections.append("*Generated by Versus.AI — AI-Powered UX Testing*")
+        return "\n".join(sections)
+
+    def _build_pr_body(self, fp: FixProposal) -> str:
+        fixes_summary = ", ".join(f"`{f.file_path}`" for f in fp.code_fixes)
+        sections = [
+            "## Summary",
+            f"- **Issue:** {fp.issue_text}",
+            f"- **Severity:** {fp.severity}",
+            f"- **Component:** {fp.affected_component}",
+            f"- **Files changed:** {fixes_summary}",
+            "",
+            "## Changes",
+        ]
+
+        for fix in fp.code_fixes:
+            sections.append(f"### `{fix.file_path}`")
+            sections.append(fix.explanation)
+            sections.append(f"```diff")
+            for line in fix.code_before.splitlines():
+                sections.append(f"- {line}")
+            for line in fix.code_after.splitlines():
+                sections.append(f"+ {line}")
+            sections.append("```")
+            sections.append("")
+
+        if fp.verification_steps:
+            sections.append("## Verification")
+            for step in fp.verification_steps:
+                sections.append(f"- [ ] {step}")
+            sections.append("")
+
+        sections.append("---")
+        sections.append("*Generated by Versus.AI — AI-Powered UX Testing*")
+        return "\n".join(sections)
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _apply_fix_to_branch(self, branch: str, fp: FixProposal, fix):
+        """Create or update a file on the given branch."""
+        from backend.models.fix_models import CodeFix
+
+        path = fix.file_path
+        message = f"fix({fp.affected_component}): {fix.explanation[:72]}"
+
+        try:
+            # File exists — update it
+            contents = self.repo.get_contents(path, ref=branch)
+            self.repo.update_file(
+                path=path,
+                message=message,
+                content=fix.code_after,
+                sha=contents.sha,
+                branch=branch,
+            )
+        except GithubException:
+            # File doesn't exist — create it
+            self.repo.create_file(
+                path=path,
+                message=message,
+                content=fix.code_after,
+                branch=branch,
+            )
+
+    @staticmethod
+    def _get_labels(fp: FixProposal) -> list[str]:
+        labels = ["versus-ai", "auto-fix"]
+        severity_map = {"P0": "critical", "P1": "high", "P2": "medium"}
+        label = severity_map.get(fp.severity)
+        if label:
+            labels.append(label)
+        return labels
+
+    def _upload_screenshot(self, image_b64: str, filename: str) -> str:
+        """Upload a screenshot to the repo and return its raw URL."""
+        path = f".versus-ai/screenshots/{filename}"
+        try:
+            self.repo.create_file(
+                path=path,
+                message=f"Add screenshot {filename}",
+                content=base64.b64decode(image_b64),
+                branch=self.repo.default_branch,
+            )
+            return f"https://raw.githubusercontent.com/{self.repo_name}/{self.repo.default_branch}/{path}"
+        except GithubException as e:
+            self.logger.warning(f"Screenshot upload failed: {e}")
+            return ""

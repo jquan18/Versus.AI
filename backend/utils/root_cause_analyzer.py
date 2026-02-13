@@ -54,7 +54,11 @@ class RootCauseAnalyzer:
     async def analyze_issues(
         self,
         issues: List[Dict[str, Any]],
-        test_id: Optional[str] = None
+        test_id: Optional[str] = None,
+        network_profile: Optional[str] = None,
+        network_errors: Optional[List[Dict[str, Any]]] = None,
+        performance_summary: Optional[Dict[str, Any]] = None,
+        accessibility_summary: Optional[Dict[str, Any]] = None,
     ) -> List[RootCause]:
         """
         Analyze detected issues and generate root cause reports with historical context.
@@ -70,20 +74,76 @@ class RootCauseAnalyzer:
         if not issues:
             return []
 
+        # Annotate issues with network attribution if profile provided
+        if network_profile:
+            from backend.utils.network_diagnostics import NetworkDiagnostics
+            net_diag = NetworkDiagnostics()
+            issues = net_diag.annotate_issues(issues, network_profile)
+
         # Group issues by similarity
         grouped_issues = self._group_similar_issues(issues)
+
+        # Build supplemental context from monitoring data
+        monitoring_context = self._build_monitoring_context(
+            network_errors, performance_summary, accessibility_summary
+        )
 
         # Analyze each unique issue
         root_causes = []
         for issue_group in grouped_issues:
             try:
-                root_cause = await self._analyze_single_issue(issue_group, test_id)
+                root_cause = await self._analyze_single_issue(
+                    issue_group, test_id, network_profile, monitoring_context
+                )
                 if root_cause:
                     root_causes.append(root_cause)
             except Exception as e:
                 self.logger.error(f"Error analyzing issue: {e}", exc_info=True)
 
         return root_causes
+
+    def _build_monitoring_context(
+        self,
+        network_errors: Optional[List[Dict[str, Any]]] = None,
+        performance_summary: Optional[Dict[str, Any]] = None,
+        accessibility_summary: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Build supplemental context from Sprint 1 monitoring data."""
+        parts = []
+
+        if network_errors:
+            lines = ["NETWORK ERRORS DETECTED:"]
+            for err in network_errors[:10]:
+                status = err.get("status", 0)
+                url = err.get("url", "?")[:80]
+                error_text = err.get("error_text", "")
+                if status > 0:
+                    lines.append(f"  - HTTP {status} on {url}")
+                elif error_text:
+                    lines.append(f"  - {error_text} on {url}")
+            parts.append("\n".join(lines))
+
+        if performance_summary and performance_summary.get("has_data"):
+            worst = performance_summary.get("worst_metrics", {})
+            profile = performance_summary.get("network_profile", "4G")
+            thresholds = performance_summary.get("thresholds", {})
+            lines = [f"PERFORMANCE METRICS (network: {profile}):"]
+            for metric, value in worst.items():
+                threshold = thresholds.get(metric, "N/A")
+                unit = "ms" if metric != "CLS" else ""
+                exceeded = value > threshold if isinstance(threshold, (int, float)) else False
+                flag = " ⚠ EXCEEDED" if exceeded else ""
+                lines.append(f"  - {metric}: {value}{unit} (threshold: {threshold}{unit}){flag}")
+            parts.append("\n".join(lines))
+
+        if accessibility_summary and accessibility_summary.get("has_issues"):
+            violations = accessibility_summary.get("violations", [])
+            lines = [f"ACCESSIBILITY VIOLATIONS ({accessibility_summary.get('total_violations', 0)} total):"]
+            for v in violations[:5]:
+                lines.append(f"  - [{v.get('impact', '?')}] {v.get('help', v.get('description', ''))}")
+            parts.append("\n".join(lines))
+
+        return "\n\n".join(parts)
 
     def _group_similar_issues(self, issues: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
         """
@@ -185,7 +245,9 @@ class RootCauseAnalyzer:
     async def _analyze_single_issue(
         self,
         issue_group: List[Dict[str, Any]],
-        test_id: Optional[str] = None
+        test_id: Optional[str] = None,
+        network_profile: Optional[str] = None,
+        monitoring_context: str = "",
     ) -> RootCause:
         """
         Analyze a single issue group and generate root cause with historical context.
@@ -203,9 +265,10 @@ class RootCauseAnalyzer:
         affected_personas = [i.get("persona", "") for i in issue_group]
         affected_sites = list(set([i.get("site", "") for i in issue_group]))
 
-        # Get actual reproduction steps and video from agent results
+        # Get actual reproduction steps, video, and exit diagnosis from agent results
         actual_reproduction_steps = representative.get("reproduction_steps", [])
         video_path = representative.get("video_path")
+        exit_diagnosis = representative.get("exit_diagnosis")
 
         # Find similar historical issues
         related_issues = await self._find_similar_historical_issues(issue_text, test_id)
@@ -239,7 +302,13 @@ AFFECTED PERSONAS:
 AFFECTED SITES:
 {', '.join(affected_sites)}
 
+{f"NETWORK CONDITION: {network_profile} — slowness on Slow3G/3G may be expected, not a bug. Only flag performance issues that exceed 3x typical load time for the profile." if network_profile else ""}
+
 {historical_context}
+
+{f"EXIT DIAGNOSIS:" + chr(10) + f"Category: {exit_diagnosis.get('primary_category', 'N/A')}" + chr(10) + f"Confidence: {exit_diagnosis.get('confidence', 0):.0%}" + chr(10) + f"Blocker: {exit_diagnosis.get('blocker_description', 'N/A')}" + chr(10) + f"Evidence: {', '.join(exit_diagnosis.get('evidence', []))}" if exit_diagnosis else ""}
+
+{monitoring_context}
 
 PROVIDE YOUR ANALYSIS IN THIS EXACT JSON FORMAT:
 {{

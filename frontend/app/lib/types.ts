@@ -53,6 +53,7 @@ export interface TestConfig {
   enabled_persona_ids: string[];
   ai_instruction?: string;
   user_id?: string;
+  locale?: string;
 }
 
 export interface AgentResult {
@@ -181,4 +182,86 @@ export interface TestComplete {
   evaluation?: EvaluationMetrics | null;
 }
 
-export type WebSocketMessage = AgentUpdate | TestComplete;
+export interface SlackAlertSent {
+  type: 'slack_alert_sent';
+  channel: string;
+  severity: string;
+  team: string;
+  timestamp: number;
+}
+
+export type WebSocketMessage = AgentUpdate | TestComplete | SlackAlertSent;
+
+// ============================================
+// Fix Proposal Types
+// ============================================
+
+export interface CodeFix {
+  file_path: string;
+  language: string;
+  code_before: string;
+  code_after: string;
+  explanation: string;
+}
+
+export interface FixProposal {
+  proposal_id: string;
+  test_id: string;
+  issue_id: string;
+  issue_text: string;
+  severity: Severity;
+  affected_component: string;
+  code_fixes: CodeFix[];
+  verification_steps: string[];
+  github_issue_url?: string | null;
+  github_pr_url?: string | null;
+  created_at: string;
+}
+
+// ============================================
+// CI/CD Types (Sprint 2+)
+// ============================================
+
+export type CIRunStatus = 'queued' | 'cloning' | 'building' | 'serving' | 'testing' | 'completed' | 'failed';
+
+export interface Project {
+  id: string;
+  name: string;
+  github_repo: string;
+  target_path: string;
+  competitor_url?: string | null;
+  build_command?: string | null;
+  start_command?: string | null;
+  enabled_persona_ids?: string[] | null;
+  trigger_on_push: boolean;
+  trigger_on_pr: boolean;
+  trigger_on_release: boolean;
+  trigger_branches?: string[] | null;
+  created_at?: string;
+}
+
+export interface CIRun {
+  id: string;
+  project_id: string;
+  test_id?: string | null;
+  github_event?: string | null;
+  github_ref?: string | null;
+  github_sha?: string | null;
+  github_pr_number?: number | null;
+  status: CIRunStatus;
+  build_log?: string | null;
+  deriv_completion_rate?: number | null;
+  competitor_completion_rate?: number | null;
+  root_causes?: RootCause[] | null;
+  agent_results?: AgentResult[] | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  error_message?: string | null;
+}
+
+export interface UserInfo {
+  id: string;
+  github_username: string;
+  github_avatar_url?: string | null;
+  email?: string | null;
+}

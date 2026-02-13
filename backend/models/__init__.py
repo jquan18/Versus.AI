@@ -13,6 +13,7 @@ from .test_config import (
     RootCause,
     RelatedIssue
 )
+from .fix_models import CodeFix, FixProposal
 
 
 __all__ = [
@@ -28,5 +29,7 @@ __all__ = [
     "NetworkProfile",
     "RootCause",
     "RelatedIssue",
+    "CodeFix",
+    "FixProposal",
 ]
 

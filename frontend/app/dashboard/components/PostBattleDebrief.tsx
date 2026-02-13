@@ -1,8 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import type { TestComplete, Severity } from '../../lib/types';
+import type { TestComplete, Severity, FixProposal } from '../../lib/types';
+import { API_BASE_URL } from '../../lib/constants';
 import RadarScoreChart from './RadarScoreChart';
 import PersonaDropoff from './PersonaDropoff';
 import ActionableInsights from './ActionableInsights';
@@ -23,6 +24,47 @@ export default function PostBattleDebrief({ results, onNewMission }: PostBattleD
   const derivScore = Math.round(results.deriv_completion_rate * 100);
   const compScore = Math.round(results.competitor_completion_rate * 100);
   const isVictory = derivScore >= compScore;
+
+  // Fix proposals state — try to load existing proposals on mount
+  const [fixProposals, setFixProposals] = useState<FixProposal[]>([]);
+  const [allFixesStatus, setAllFixesStatus] = useState<'idle' | 'generating' | 'done'>('idle');
+
+  useEffect(() => {
+    // Check if fixes were already auto-generated
+    fetch(`${API_BASE_URL}/api/fixes/${results.test_id}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.proposals && data.proposals.length > 0) {
+          setFixProposals(data.proposals);
+          setAllFixesStatus('done');
+        }
+      })
+      .catch(() => {});
+  }, [results.test_id]);
+
+  async function handleGenerateAllFixes() {
+    setAllFixesStatus('generating');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/fixes/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ test_id: results.test_id }),
+      });
+      const data = await res.json();
+      if (data.proposals) {
+        setFixProposals(data.proposals);
+      }
+      setAllFixesStatus('done');
+    } catch {
+      setAllFixesStatus('idle');
+    }
+  }
+
+  function findProposalForInsight(rootCause: string, component: string): FixProposal | null {
+    return fixProposals.find(
+      (p) => p.affected_component === component || p.issue_text === rootCause,
+    ) ?? null;
+  }
 
   // Compute radar scores from evaluation or use defaults
   const eval_ = results.evaluation;
@@ -151,11 +193,34 @@ export default function PostBattleDebrief({ results, onNewMission }: PostBattleD
         {/* Section: Actionable Insights */}
         {results.root_causes.length > 0 && (
           <div>
-            <div className="flex items-center gap-2 mb-6">
-              <span className="material-icons text-primary/70">lightbulb</span>
-              <h2 className="text-white font-bold tracking-wide uppercase text-sm">
-                Actionable Insights
-              </h2>
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center gap-2">
+                <span className="material-icons text-primary/70">lightbulb</span>
+                <h2 className="text-white font-bold tracking-wide uppercase text-sm">
+                  Actionable Insights
+                </h2>
+              </div>
+              {allFixesStatus === 'idle' && (
+                <button
+                  onClick={handleGenerateAllFixes}
+                  className="bg-primary/10 border border-primary/30 text-primary text-[10px] font-mono font-bold px-4 py-1.5 rounded cursor-pointer hover:bg-primary/20 transition-colors uppercase tracking-wider flex items-center gap-2"
+                >
+                  <span className="material-icons text-sm">auto_fix_high</span>
+                  Generate All Fixes
+                </button>
+              )}
+              {allFixesStatus === 'generating' && (
+                <span className="text-[10px] font-mono text-primary/60 flex items-center gap-2">
+                  <span className="material-icons text-sm animate-spin">autorenew</span>
+                  Generating fixes for all issues...
+                </span>
+              )}
+              {allFixesStatus === 'done' && fixProposals.length > 0 && (
+                <span className="text-[10px] font-mono text-success flex items-center gap-2">
+                  <span className="material-icons text-sm">check_circle</span>
+                  {fixProposals.length} fix{fixProposals.length > 1 ? 'es' : ''} ready
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {results.root_causes.map((rc, i) => (
@@ -168,6 +233,8 @@ export default function PostBattleDebrief({ results, onNewMission }: PostBattleD
                   suggestedFix={rc.suggested_fix}
                   occurrenceCount={rc.occurrence_count}
                   isRecurring={rc.is_recurring}
+                  testId={results.test_id}
+                  fixProposal={findProposalForInsight(rc.root_cause, rc.affected_component)}
                 />
               ))}
             </div>

@@ -38,6 +38,29 @@ export const DEVICE_PROFILES: DeviceProfileOption[] = [
 ] as const;
 
 // ============================================
+// Locale Profiles
+// ============================================
+
+export interface LocaleProfileOption {
+  value: string;
+  label: string;
+  description: string;
+}
+
+export const LOCALE_PROFILES: LocaleProfileOption[] = [
+  { value: 'en-US', label: 'English (US)', description: 'Default' },
+  { value: 'zh-CN', label: 'Chinese (Simplified)', description: 'Mandarin' },
+  { value: 'ar-SA', label: 'Arabic', description: 'RTL layout' },
+  { value: 'pt-BR', label: 'Portuguese (Brazil)', description: 'Latin America' },
+  { value: 'ms-MY', label: 'Malay', description: 'Southeast Asia' },
+  { value: 'ja-JP', label: 'Japanese', description: 'East Asia' },
+  { value: 'de-DE', label: 'German', description: 'Europe' },
+  { value: 'fr-FR', label: 'French', description: 'Europe' },
+  { value: 'es-ES', label: 'Spanish', description: 'Europe/LatAm' },
+  { value: 'ko-KR', label: 'Korean', description: 'East Asia' },
+] as const;
+
+// ============================================
 // Archetype Styling
 // ============================================
 

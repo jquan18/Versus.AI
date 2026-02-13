@@ -26,6 +26,14 @@ export { default as PersonaDropoff } from './PersonaDropoff';
 export { default as ActionableInsights } from './ActionableInsights';
 export { default as PostBattleDebrief } from './PostBattleDebrief';
 
+// ── Notifications ──
+export { default as SlackAlertToast } from './SlackAlertToast';
+export type { SlackToast } from './SlackAlertToast';
+
+// ── CI/CD ──
+export { default as ProjectSelector } from './ProjectSelector';
+export { default as CIPipelineView } from './CIPipelineView';
+
 // ── Modals ──
 export { default as LogModal } from './LogModal';
 export { default as RecruitModal } from './RecruitModal';
