@@ -83,54 +83,72 @@ Versus.AI simulates **real users with distinct personalities** testing your sign
 The three layers of Versus.AI work together as a closed feedback loop:
 
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│  1. MCP SERVER (IDE / AI Agent Interface)                            │
-│  ┌──────────────┐ ┌───────────────┐ ┌────────────┐ ┌─────────────┐  │
-│  │ Test Tools   │ │ CI Tools      │ │ Fix Tools  │ │ Issue Tools │  │
-│  │ start_test   │ │ connect_repo  │ │ gen_fixes  │ │ list_issues │  │
-│  │ stop_test    │ │ configure_prj │ │ create_pr  │ │ search      │  │
-│  │ get_results  │ │ trigger_ci    │ │ create_iss │ │ resolve     │  │
-│  └──────┬───────┘ └───────┬───────┘ └─────┬──────┘ └──────┬──────┘  │
-└─────────┼─────────────────┼───────────────┼────────────────┼─────────┘
-          │                 │               │                │
-          ▼                 ▼               ▼                ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  2. CI/CD PIPELINE (Automated Testing)                               │
-│                                                                      │
-│  GitHub Push/PR ──→ Webhook ──→ Clone ──→ Build ──→ Serve ──→ Test  │
-│                                                          │           │
-│                              ┌────────────────────────────┘           │
-│                              ▼                                       │
-│                   Persona Agents (browser-use)                       │
-│                   Margaret, Alex, David, ...                         │
-│                              │                                       │
-│                              ▼                                       │
-│              ┌───────────────┼────────────────┐                      │
-│              ▼               ▼                ▼                      │
-│         Root Cause      Fix Proposals    Slack Alerts                │
-│         Analysis        (AI-generated)   (per-team)                 │
-│              │               │                                       │
-│              ▼               ▼                                       │
-│         GitHub PR       GitHub Issue/PR                              │
-│         Comment         (auto-created)                               │
-└──────────────────────────────────────────────────────────────────────┘
-          │
-          ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  3. DASHBOARD (Real-time Monitoring)                                 │
-│                                                                      │
-│  ┌─────────────┐  ┌──────────────┐  ┌──────────┐  ┌──────────────┐  │
-│  │ War Room    │  │ CI Pipeline  │  │ History  │  │ Projects     │  │
-│  │ Live agents │  │ Build status │  │ All runs │  │ Repo config  │  │
-│  │ Screenshots │  │ Pass/fail    │  │ Debrief  │  │ Triggers     │  │
-│  │ Metrics     │  │ Root causes  │  │ Trends   │  │ Manual run   │  │
-│  └─────────────┘  └──────────────┘  └──────────┘  └──────────────┘  │
-└──────────────────────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│  1. MCP SERVER — 27 Tools (IDE / AI Agent Interface)                                  │
+│                                                                                       │
+│  ┌─────────────────┐ ┌─────────────────┐ ┌─────────────────┐ ┌─────────────────────┐  │
+│  │ Test Tools (8)  │ │ CI Tools (5)    │ │ Fix Tools (4)   │ │ Issue Tools (5)     │  │
+│  │ start_test      │ │ connect_repo    │ │ generate_fixes  │ │ list_issues         │  │
+│  │ stop_test       │ │ configure_proj  │ │ list_fixes      │ │ get_issue_trends    │  │
+│  │ get_test_status │ │ trigger_ci_test │ │ create_github   │ │ get_recurring_issues│  │
+│  │ get_test_results│ │ get_ci_runs     │ │   _issue        │ │ search_similar      │  │
+│  │ get_test_eval   │ │ get_ci_results  │ │ create_github   │ │   _issues           │  │
+│  │ get_agent_hist  │ │                 │ │   _pr           │ │ resolve_issue       │  │
+│  │ create_schedule │ │                 │ │                 │ │                     │  │
+│  │ list_schedules  │ │                 │ │                 │ │                     │  │
+│  └────────┬────────┘ └────────┬────────┘ └────────┬────────┘ └──────────┬──────────┘  │
+│                                                                                       │
+│  ┌──────────────────┐ ┌───────────────────┐                                           │
+│  │ Persona Tools (2)│ │ System Tools (2)  │                                           │
+│  │ list_personas    │ │ health_check      │                                           │
+│  │ get_persona      │ │ get_captcha_provs │                                           │
+│  └────────┬─────────┘ └─────────┬─────────┘                                           │
+└───────────┼─────────────────────┼─────────────────────────────────────────────────────┘
+            │                     │
+            ▼                     ▼
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│  2. CI/CD PIPELINE (Automated Testing)                                                │
+│                                                                                       │
+│  GitHub Push/PR ──→ Webhook ──→ Clone ──→ Build ──→ Serve ──→ Test                   │
+│                                                          │                            │
+│                              ┌────────────────────────────┘                            │
+│                              ▼                                                        │
+│                   Persona Agents (browser-use)                                        │
+│                   Margaret, Alex, David, ...                                          │
+│                              │                                                        │
+│                              ▼                                                        │
+│              ┌───────────────┼────────────────┐                                       │
+│              ▼               ▼                ▼                                       │
+│         Root Cause      Fix Proposals    Slack Alerts                                 │
+│         Analysis        (AI-generated)   (per-team)                                  │
+│              │               │                                                        │
+│              ▼               ▼                                                        │
+│         GitHub PR       GitHub Issue/PR                                               │
+│         Comment         (auto-created)                                                │
+└───────────────────────────────────────────────────────────────────────────────────────┘
+            │
+            ▼
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│  3. DASHBOARD (Real-time Monitoring)                                                  │
+│                                                                                       │
+│  ┌─────────────┐  ┌──────────────┐  ┌──────────┐  ┌──────────────┐                   │
+│  │ War Room    │  │ CI Pipeline  │  │ History  │  │ Projects     │                   │
+│  │ Live agents │  │ Build status │  │ All runs │  │ Repo config  │                   │
+│  │ Screenshots │  │ Pass/fail    │  │ Debrief  │  │ Triggers     │                   │
+│  │ Metrics     │  │ Root causes  │  │ Trends   │  │ Manual run   │                   │
+│  └─────────────┘  └──────────────┘  └──────────┘  └──────────────┘                   │
+└───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **How it fits together:**
 
-1. **MCP Server** exposes 17+ tools that any AI agent or IDE (Cursor, VS Code + Copilot, Claude Code) can call. Developers can `connect_repo`, `trigger_ci`, `generate_fixes`, and `create_github_pr` — all from their editor.
+1. **MCP Server** exposes **27 tools** across 6 modules that any AI agent or IDE (Cursor, VS Code + Copilot, Claude Code) can call:
+   - **Test Tools** — start/stop tests, get results, schedule recurring runs
+   - **CI Tools** — connect repos, configure projects, trigger CI, view run history
+   - **Fix Tools** — generate AI code fixes, create GitHub issues and PRs
+   - **Issue Tools** — search, filter, and resolve detected UX issues
+   - **Persona Tools** — list and inspect AI test personas
+   - **System Tools** — health checks, CAPTCHA provider status
 
 2. **CI/CD Pipeline** runs automatically on GitHub push/PR via webhooks, or manually via MCP/dashboard. It clones the repo, detects the framework (Next.js, Vite, etc.), builds locally, serves on a dynamic port, and unleashes persona agents to test the signup flow. Results are posted as GitHub PR comments and routed to Slack channels by team.
 
