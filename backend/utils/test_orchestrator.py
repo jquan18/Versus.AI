@@ -374,9 +374,14 @@ class TestOrchestrator:
                     "token": response.solution.token,
                 }
             else:
-                self.logger.warning(
-                    f"Test {test_id}: CAPTCHA pre-solve failed for {site_url}: {response.error}"
-                )
+                if response.error and response.error.startswith("Skipped pre-solve:"):
+                    self.logger.info(
+                        f"Test {test_id}: {response.error} for {site_url}"
+                    )
+                else:
+                    self.logger.warning(
+                        f"Test {test_id}: CAPTCHA pre-solve failed for {site_url}: {response.error}"
+                    )
         except Exception as e:
             self.logger.warning(f"Test {test_id}: CAPTCHA pre-solve error: {e}")
 
