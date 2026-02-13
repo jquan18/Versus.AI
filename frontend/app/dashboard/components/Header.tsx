@@ -1,14 +1,31 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 
 interface HeaderProps {
   wsConnected: boolean;
   testRunning: boolean;
   testStopping: boolean;
+  userEmail?: string | null;
+  onSignOut?: () => void;
 }
 
-export default function Header({ wsConnected, testRunning, testStopping }: HeaderProps) {
+export default function Header({ wsConnected, testRunning, testStopping, userEmail, onSignOut }: HeaderProps) {
+  const router = useRouter();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
+
   return (
     <header className="sticky top-0 z-40 border-b border-primary/20 bg-surface-darker/90 backdrop-blur-md">
       {/* Top glow line */}
@@ -82,10 +99,12 @@ export default function Header({ wsConnected, testRunning, testStopping }: Heade
           {/* Action buttons */}
           <div className="flex items-center gap-3">
             <button
+              onClick={() => router.push('/history')}
               className="w-11 h-11 rounded-lg bg-surface-dark/60 border border-primary/10 flex items-center justify-center text-text-muted hover:text-primary hover:border-primary/30 transition-colors cursor-pointer"
-              aria-label="Notifications"
+              aria-label="History"
+              title="Mission History"
             >
-              <span className="material-icons text-lg">notifications</span>
+              <span className="material-icons text-lg">history</span>
             </button>
             <button
               className="w-11 h-11 rounded-lg bg-surface-dark/60 border border-primary/10 flex items-center justify-center text-text-muted hover:text-primary hover:border-primary/30 transition-colors cursor-pointer"
@@ -93,8 +112,49 @@ export default function Header({ wsConnected, testRunning, testStopping }: Heade
             >
               <span className="material-icons text-lg">tune</span>
             </button>
-            <div className="w-8 h-8 rounded-full bg-slate-700 border border-slate-600 flex items-center justify-center">
-              <span className="material-icons text-text-muted text-sm">person</span>
+
+            {/* User dropdown */}
+            <div className="relative" ref={menuRef}>
+              <button
+                onClick={() => setMenuOpen(!menuOpen)}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-dark/60 border border-primary/10 hover:border-primary/30 transition-colors cursor-pointer"
+              >
+                <div className="w-6 h-6 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center">
+                  <span className="material-icons text-primary text-xs">person</span>
+                </div>
+                {userEmail && (
+                  <span className="font-mono text-[10px] text-text-muted max-w-[120px] truncate hidden sm:inline">
+                    {userEmail}
+                  </span>
+                )}
+                <span className="material-icons text-text-faint text-sm">expand_more</span>
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 top-full mt-2 w-48 bg-surface-dark border border-primary/20 rounded-lg shadow-lg overflow-hidden z-50">
+                  {userEmail && (
+                    <div className="px-4 py-2 border-b border-primary/10">
+                      <p className="font-mono text-[10px] text-text-faint truncate">{userEmail}</p>
+                    </div>
+                  )}
+                  <button
+                    onClick={() => { setMenuOpen(false); router.push('/history'); }}
+                    className="w-full px-4 py-2.5 text-left font-mono text-xs text-text-muted hover:text-primary hover:bg-primary/5 transition-colors flex items-center gap-2"
+                  >
+                    <span className="material-icons text-sm">history</span>
+                    Mission History
+                  </button>
+                  {onSignOut && (
+                    <button
+                      onClick={() => { setMenuOpen(false); onSignOut(); }}
+                      className="w-full px-4 py-2.5 text-left font-mono text-xs text-text-muted hover:text-danger hover:bg-danger/5 transition-colors flex items-center gap-2 border-t border-primary/10"
+                    >
+                      <span className="material-icons text-sm">logout</span>
+                      Sign Out
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

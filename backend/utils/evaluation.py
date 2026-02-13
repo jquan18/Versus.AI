@@ -33,6 +33,7 @@ class EvaluationEngine:
         test_id: str,
         agent_results: List[Dict[str, Any]],
         test_config: Any,
+        user_id: Optional[str] = None,
     ) -> EvaluationMetrics:
         """Compute all 5 metrics and store in Supabase.
 
@@ -60,7 +61,7 @@ class EvaluationEngine:
 
         # Store in Supabase
         try:
-            self._supabase.table("evaluation_results").upsert({
+            upsert_data = {
                 "test_id": test_id,
                 "completion_rate": metrics.completion_rate,
                 "issue_detection_rate": metrics.issue_detection_rate,
@@ -68,7 +69,12 @@ class EvaluationEngine:
                 "metric_consistency": metrics.metric_consistency,
                 "persona_distinctiveness": metrics.persona_distinctiveness,
                 "metrics_json": asdict(metrics),
-            }, on_conflict="test_id").execute()
+            }
+            if user_id:
+                upsert_data["user_id"] = user_id
+            self._supabase.table("evaluation_results").upsert(
+                upsert_data, on_conflict="test_id"
+            ).execute()
         except Exception as e:
             logger.warning(f"Failed to store evaluation results: {e}")
 

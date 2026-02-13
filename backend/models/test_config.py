@@ -37,6 +37,7 @@ class TestConfig(BaseModel):
         None,
         description="Custom AI instruction override. Defaults to signup flow testing if not provided."
     )
+    user_id: Optional[str] = Field(None, description="Authenticated user ID from Supabase Auth")
 
     model_config = ConfigDict(
         use_enum_values=True,

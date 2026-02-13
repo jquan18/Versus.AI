@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { useRouter } from 'next/navigation';
 import type { TestComplete, Severity } from '../../lib/types';
 import RadarScoreChart from './RadarScoreChart';
 import PersonaDropoff from './PersonaDropoff';
@@ -18,6 +19,7 @@ function inferSeverity(issues: string[]): Severity {
 }
 
 export default function PostBattleDebrief({ results, onNewMission }: PostBattleDebriefProps) {
+  const router = useRouter();
   const derivScore = Math.round(results.deriv_completion_rate * 100);
   const compScore = Math.round(results.competitor_completion_rate * 100);
   const isVictory = derivScore >= compScore;
@@ -57,12 +59,20 @@ export default function PostBattleDebrief({ results, onNewMission }: PostBattleD
               </span>
             )}
           </div>
-          <button
-            onClick={onNewMission}
-            className="bg-primary/10 border border-primary/30 text-primary text-xs font-mono font-bold px-4 py-2 rounded cursor-pointer hover:bg-primary/20 transition-colors uppercase tracking-wider"
-          >
-            New Mission
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => router.push('/history')}
+              className="bg-surface-dark border border-primary/20 text-text-muted text-xs font-mono font-bold px-4 py-2 rounded cursor-pointer hover:text-primary hover:border-primary/40 transition-colors uppercase tracking-wider"
+            >
+              View History
+            </button>
+            <button
+              onClick={onNewMission}
+              className="bg-primary/10 border border-primary/30 text-primary text-xs font-mono font-bold px-4 py-2 rounded cursor-pointer hover:bg-primary/20 transition-colors uppercase tracking-wider"
+            >
+              New Mission
+            </button>
+          </div>
         </div>
       </div>
 
