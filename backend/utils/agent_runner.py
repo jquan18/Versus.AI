@@ -90,6 +90,8 @@ class PersonaAgent:
             auth_cookies: Pre-extracted Google Auth cookies for CAPTCHA bypass
         """
         self.persona = persona
+        # Logger
+        self.logger = logging.getLogger(f"{__name__}.{persona.name}")
         self.site_url = site_url
         self.llm = llm
         self.websocket_callback = websocket_callback
@@ -115,7 +117,7 @@ class PersonaAgent:
         self._last_issue_index = 0  # Tracks last read position in deduplicated_issues
         self.should_quit = False
         self._throttling_applied = False
-        
+
         # Time requirement enforcement (for instructions like "browse for 2 minutes")
         self._start_time = None  # Set when run() starts
         self._required_duration_seconds = self._extract_time_requirement(ai_instruction) if ai_instruction else None
@@ -181,7 +183,7 @@ class PersonaAgent:
                 f"- Report any locale-specific UX issues (e.g., RTL layout issues for Arabic, "
                 f"date/currency format mismatches).\n"
             )
-        
+
         # Add strict JSON output formatting rule (reinforces browser-use's internal instructions)
         self.system_prompt += (
             "\n\n[CRITICAL OUTPUT FORMAT RULE]\n"
@@ -194,8 +196,7 @@ class PersonaAgent:
         self._base_task = self._build_task_description()
         self.task = self._base_task
 
-        # Logger
-        self.logger = logging.getLogger(f"{__name__}.{persona.name}")
+
 
         # SOTA: Shared AsyncOpenAI client for embedding memory, KB, and planning
         _openai_client: Optional[Any] = None
@@ -287,20 +288,20 @@ class PersonaAgent:
     def _extract_time_requirement(self, instruction: str) -> Optional[int]:
         """
         Extract time requirement from instruction (e.g., "browse for 2 minutes").
-        
+
         Returns:
             Number of seconds required, or None if no time requirement found
         """
         if not instruction:
             return None
-        
+
         import re
         instruction_lower = instruction.lower()
-        
+
         # Match patterns like "2 minutes", "5 mins", "30 seconds", "1 minute"
         minute_match = re.search(r'(\d+)\s*(minute|minutes|mins?)', instruction_lower)
         second_match = re.search(r'(\d+)\s*(second|seconds|secs?)', instruction_lower)
-        
+
         if minute_match:
             minutes = int(minute_match.group(1))
             self.logger.info(f"Detected time requirement: {minutes} minutes ({minutes * 60} seconds)")
@@ -309,7 +310,7 @@ class PersonaAgent:
             seconds = int(second_match.group(1))
             self.logger.info(f"Detected time requirement: {seconds} seconds")
             return seconds
-        
+
         return None
 
     def _create_fallback_llm(self):
@@ -434,7 +435,7 @@ CRITICAL BROWSER INTERACTION RULES:
                 import time
                 elapsed = time.time() - self._start_time
                 remaining = self._required_duration_seconds - elapsed
-                
+
                 if remaining > 0 and self.step_count > 0:
                     # Still need more time - inject reminder into task context
                     time_reminder = (
@@ -448,7 +449,7 @@ CRITICAL BROWSER INTERACTION RULES:
                     agent.message_manager.task = time_reminder + agent.message_manager.task
                 elif remaining <= 0 and self.step_count > 0:
                     self.logger.info(f"Time requirement met: {int(elapsed)}s elapsed (required: {self._required_duration_seconds}s)")
-            
+
 
             settings = get_settings()
             if settings.ENABLE_STATE_MANAGER and self.step_count > 0:
@@ -1570,7 +1571,7 @@ CRITICAL BROWSER INTERACTION RULES:
         # Record start time for time requirement enforcement
         import time
         self._start_time = time.time()
-        
+
         # Create browser-use Agent with persona prompt and stealth config
         agent = Agent(
             task=self.task,

@@ -13,7 +13,7 @@ import logging
 import tempfile
 import uuid
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 from browser_use import Browser
@@ -106,7 +106,7 @@ class TestOrchestrator:
             test_record = {
                 "test_id": test_id,
                 "status": TestStatus.RUNNING,
-                "started_at": datetime.utcnow(),
+                "started_at": datetime.now(timezone.utc),
                 "config": test_config,
                 "personas": personas,
                 "agent_results": [],
@@ -276,7 +276,7 @@ class TestOrchestrator:
             async with self._test_lock:
                 if test_id in self.active_tests:
                     self.active_tests[test_id]["status"] = TestStatus.STOPPED
-                    self.active_tests[test_id]["stopped_at"] = datetime.utcnow()
+                    self.active_tests[test_id]["stopped_at"] = datetime.now(timezone.utc)
 
             # Collect partial results from stored agent instances
             await self._generate_stop_summaries(test_id)
@@ -724,7 +724,7 @@ Respond with ONLY the summary text, no formatting or labels."""
         # Update test record — preserve STOPPED status if test was stopped early
         if not stopped:
             test_record["status"] = TestStatus.COMPLETED
-        test_record["completed_at"] = datetime.utcnow()
+        test_record["completed_at"] = datetime.now(timezone.utc)
         test_record["agent_results"] = valid_results
         test_record["deriv_completion_rate"] = deriv_completion_rate
         test_record["competitor_completion_rate"] = competitor_completion_rate

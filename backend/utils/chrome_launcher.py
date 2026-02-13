@@ -39,10 +39,18 @@ def find_chrome_binary() -> Optional[str]:
     elif sys.platform == "darwin":
         candidates.append("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
     else:
-        candidates.extend(["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium-browser"])
+        # Linux / Unix
+        candidates.extend([
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/snap/bin/chromium",
+            "/usr/local/bin/chrome",
+        ])
 
     for path in candidates:
-        if os.path.isfile(path):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
     return None
 
@@ -348,10 +356,14 @@ def launch_chrome(
     """
     chrome_path = find_chrome_binary()
     if not chrome_path:
-        raise RuntimeError(
-            "Could not find Google Chrome. Please install it. "
-            "Expected locations: Program Files\\Google\\Chrome\\Application\\chrome.exe"
-        )
+        if sys.platform == "win32":
+            msg = "Could not find Google Chrome. Expected: Program Files\\Google\\Chrome\\Application\\chrome.exe"
+        elif sys.platform == "darwin":
+            msg = "Could not find Google Chrome. Expected: /Applications/Google Chrome.app"
+        else:
+            msg = "Could not find Google Chrome or Chromium. Please install it (e.g. 'sudo apt install chromium-browser' or 'sudo request_install chrome')."
+
+        raise RuntimeError(msg)
 
     args = [
         chrome_path,
