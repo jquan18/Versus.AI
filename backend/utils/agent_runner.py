@@ -39,6 +39,32 @@ from backend.utils.knowledge_base import KnowledgeBase
 from backend.utils.planning_agent import PlanningAgent
 from backend.utils.navigation_controller import NavigationController
 
+class ObservableAgent(Agent):
+    """
+    Subclass of browser_use.Agent that exposes a callback for step errors.
+    This allows us to broadcast LLM parsing failures and other exceptions to the frontend
+    instead of failing silently or leaving the UI stuck.
+    """
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.register_error_callback: Optional[Callable[[Exception], None]] = None
+
+    async def _handle_step_error(self, error: Exception) -> None:
+        # Call original handler (logging + retry logic)
+        await super()._handle_step_error(error)
+
+        # Invoke our custom callback to notify frontend
+        if self.register_error_callback:
+            try:
+                if asyncio.iscoroutinefunction(self.register_error_callback):
+                    await self.register_error_callback(self, error)
+                else:
+                    self.register_error_callback(self, error)
+            except Exception as e:
+                # Don't let callback failure crash the agent
+                print(f"Error in register_error_callback: {e}")
+
+
 # Directory for storing recordings
 RECORDINGS_DIR = Path(__file__).parent.parent / "recordings"
 RECORDINGS_DIR.mkdir(exist_ok=True)
@@ -566,6 +592,30 @@ CRITICAL BROWSER INTERACTION RULES:
             await self._on_step_end_impl(agent)
         except Exception as e:
             self.logger.error(f"Step {self.step_count} callback error: {e}", exc_info=True)
+
+    async def _on_step_error(self, agent: Agent, error: Exception):
+        """Callback for when a step fails (e.g., LLM validation error)."""
+        self.logger.error(f"Step {self.step_count} failed with error: {error}")
+
+        # Broadcast error update to frontend so it doesn't get stuck
+        try:
+            # Create a synthetic thought entry for the error
+            await self._broadcast_update(
+                agent=agent,
+                current_url=self._previous_url or self.site_url,
+                thought=f"Error encountered: {str(error)}",
+                evaluation="Error",
+                memory="Error encountered",
+                next_goal="Retry step",
+                action_text="Error",
+                screenshot_b64="", # Skip screenshot for error
+                issue_detected=f"Agent Error: {str(error)}",
+                emotional_state=EmotionalState.FRUSTRATED,
+                parsed_metric=self.current_metric_value
+            )
+        except Exception as e:
+            self.logger.error(f"Failed to broadcast error update: {e}")
+
 
     # ── Pipeline Stage: Capture browser state ──
 
@@ -1604,7 +1654,8 @@ CRITICAL BROWSER INTERACTION RULES:
         except Exception:
             pass
         # Create browser-use Agent with persona prompt and stealth config
-        agent = Agent(
+        # Create browser-use Agent with persona prompt and stealth config
+        agent = ObservableAgent(
             task=self.task,
             llm=self.llm,
             fallback_llm=self.fallback_llm,  # Gemini fallback for rate limiting
@@ -1614,6 +1665,8 @@ CRITICAL BROWSER INTERACTION RULES:
             llm_timeout=max(self.persona.browser_config.step_timeout or 120, 120),  # Increased minimum from 60 to 120 for real-world LLM latency
             max_failures=max(self.persona.browser_config.max_failures or 8, 8),  # Increased minimum from 5 to 8 for more resilience
         )
+        # Register the error callback
+        agent.register_error_callback = self._on_step_error
 
         try:
             if self.navigation_controller:

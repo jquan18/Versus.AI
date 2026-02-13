@@ -102,3 +102,4 @@ AGENTS.md
 .ralph-tui/
 tasks/
 .gitattributes
+.codex/
