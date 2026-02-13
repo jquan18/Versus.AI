@@ -32,6 +32,15 @@ class CaptchaDetector:
     def __init__(self):
         self.logger = logging.getLogger(__name__)
 
+    @staticmethod
+    def _is_valid_recaptcha_site_key(site_key: str) -> bool:
+        """Basic sanity check for reCAPTCHA site keys."""
+        if not site_key:
+            return False
+        key = site_key.strip()
+        # reCAPTCHA site keys typically begin with 6L and are long tokens
+        return key.startswith("6L") and 30 <= len(key) <= 120
+
     def detect_from_html(self, html: str, url: str) -> Optional[CaptchaChallenge]:
         """Detect CAPTCHA type from page HTML."""
         captcha_type = self._identify_type(html, url)
@@ -63,9 +72,9 @@ class CaptchaDetector:
         if "recaptcha/api.js?render=" in html and "render=explicit" not in html:
             return CaptchaType.RECAPTCHA_V3
 
-        # reCAPTCHA v2
+        # reCAPTCHA v2 (tightened markers to avoid script-only false positives)
         if any(m in html_lower for m in [
-            "g-recaptcha", "recaptcha/api.js", "www.google.com/recaptcha"
+            "g-recaptcha", "grecaptcha.render", "g-recaptcha-response", "recaptcha-anchor"
         ]):
             return CaptchaType.RECAPTCHA_V2
 
@@ -95,15 +104,21 @@ class CaptchaDetector:
         if captcha_type in {CaptchaType.RECAPTCHA_V2, CaptchaType.RECAPTCHA_V3}:
             match = re.search(r'data-sitekey=["\']([^"\']+)', html)
             if match:
-                return match.group(1)
-            match = re.search(r'render=([a-zA-Z0-9_-]{40})', html)
+                candidate = match.group(1)
+                if self._is_valid_recaptcha_site_key(candidate):
+                    return candidate
+            match = re.search(r'render=([a-zA-Z0-9_-]{30,120})', html)
             if match:
-                return match.group(1)
+                candidate = match.group(1)
+                if self._is_valid_recaptcha_site_key(candidate):
+                    return candidate
 
         elif captcha_type == CaptchaType.HCAPTCHA:
             match = re.search(r'data-sitekey=["\']([^"\']+)', html)
             if match:
-                return match.group(1)
+                candidate = match.group(1)
+                if 20 <= len(candidate) <= 200:
+                    return candidate
 
         elif captcha_type in {CaptchaType.CLOUDFLARE_TURNSTILE, CaptchaType.CLOUDFLARE_CHALLENGE}:
             # Method 1: data-sitekey attribute

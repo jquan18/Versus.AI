@@ -40,7 +40,7 @@ export default function LogTerminal({
   }, [entries]);
 
   return (
-    <div className="bg-black/40 rounded border border-slate-700 p-3 font-mono text-xs relative overflow-hidden flex-1">
+    <div className="bg-black/40 rounded border border-slate-700 p-3 font-mono text-xs relative overflow-hidden flex-1 break-words">
       {/* Top glow bar */}
       <div
         className={`absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent ${GLOW_COLORS[glowColor]} to-transparent`}

@@ -266,6 +266,45 @@ def _patch_openai_json_parsing():
         return False
 
 
+def _patch_browser_use_screenshot_capture():
+    """
+    Monkey patch browser_use BrowserSession.get_browser_state_summary to avoid
+    screenshot capture in state reads.
+
+    Rationale:
+    - In CDP-attached real Chrome sessions, ScreenshotWatchdog can intermittently
+      time out and spam TimeoutError traces, even when the agent can continue.
+    - We prioritize stable state extraction over screenshot-based observability.
+    """
+    logger = logging.getLogger(__name__)
+    try:
+        from browser_use.browser.session import BrowserSession
+
+        _original_get_state = BrowserSession.get_browser_state_summary
+
+        async def _patched_get_browser_state_summary(
+            self,
+            include_screenshot: bool = True,
+            cached: bool = False,
+            include_recent_events: bool = False,
+        ):
+            # Force screenshot off to avoid ScreenshotWatchdog timeout failures.
+            return await _original_get_state(
+                self,
+                include_screenshot=False,
+                cached=cached,
+                include_recent_events=include_recent_events,
+            )
+
+        BrowserSession.get_browser_state_summary = _patched_get_browser_state_summary
+        logger.info("Applied browser_use screenshot timeout safety patch")
+        return True
+
+    except Exception as e:
+        logger.warning(f"Could not patch browser_use screenshot capture: {e}")
+        return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -290,6 +329,9 @@ async def lifespan(app: FastAPI):
     
     # Patch browser_use OpenAI JSON parsing to handle trailing characters from MaynorAPI
     _patch_openai_json_parsing()
+
+    # Patch browser_use screenshot state capture to avoid watchdog timeout exceptions
+    _patch_browser_use_screenshot_capture()
 
     # Load default personas if table is empty
     repository = PersonaRepository()

@@ -28,7 +28,7 @@ function thoughtHistoryToLogEntries(update: AgentUpdate): LogEntry[] {
     else if (entry.metric_value > 6) severity = 'danger';
     else if (entry.metric_value > 3) severity = 'info';
     return {
-      text: entry.thought?.slice(0, 120) || entry.action || 'Processing...',
+      text: entry.thought || entry.action || 'Processing...',
       severity,
     };
   });
@@ -129,7 +129,7 @@ export default function LiveBattleFeed({
       </div>
 
       {/* Bottom floating pill */}
-      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 bg-surface-dark/90 backdrop-blur-md border border-slate-700 rounded-full px-4 py-2 flex items-center gap-4 shadow-2xl z-30">
+      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-surface-dark/90 backdrop-blur-md border border-slate-700 rounded-full px-4 py-2 flex items-center gap-4 shadow-2xl z-30">
         <span className="text-[10px] text-text-muted uppercase tracking-widest">
           Active Region
         </span>

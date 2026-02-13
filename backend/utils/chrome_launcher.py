@@ -223,20 +223,11 @@ def prepare_profile_with_cookies(temp_dir: str) -> bool:
             logger.warning("Cannot copy cookies: Chrome User Data dir not found")
             return False
 
-        # Determine which profile folder to copy from
-        profile_name = get_active_profile_name(user_data_dir)
-        profile_dir = user_data_dir / profile_name
-
         # Verify essential source files exist
         local_state_src = user_data_dir / "Local State"
-        cookies_src = profile_dir / "Network" / "Cookies"
 
         if not local_state_src.is_file():
             logger.warning(f"Local State not found at {local_state_src}")
-            return False
-
-        if not cookies_src.is_file():
-            logger.warning(f"Cookies DB not found at {cookies_src} (profile={profile_name})")
             return False
 
         # Destination paths — agent Chrome always uses "Default" as its profile
@@ -251,14 +242,63 @@ def prepare_profile_with_cookies(temp_dir: str) -> bool:
             return False
 
         # 2. Copy cookies (SQLite DB) — essential
-        dest_cookies = dest_network_dir / "Cookies"
-        if not _copy_sqlite_safe(cookies_src, dest_cookies):
-            logger.warning("Failed to copy Cookies DB — no cookies to inject")
+        #    Try active profile first, then fall back to other profiles.
+        active_profile_name = get_active_profile_name(user_data_dir)
+        profile_candidates = [active_profile_name]
+        try:
+            for entry in user_data_dir.iterdir():
+                if not entry.is_dir():
+                    continue
+                if entry.name == "Default" or entry.name.startswith("Profile "):
+                    if entry.name not in profile_candidates:
+                        profile_candidates.append(entry.name)
+        except Exception:
+            pass
+
+        profile_name = ""
+        profile_dir = None
+        cookies_src = None
+        copied_cookie_db = False
+        attempted_profiles = []
+
+        for candidate in profile_candidates:
+            candidate_dir = user_data_dir / candidate
+            # Modern Chrome path
+            candidate_cookies = candidate_dir / "Network" / "Cookies"
+            # Legacy fallback path
+            if not candidate_cookies.is_file():
+                legacy_cookies = candidate_dir / "Cookies"
+                if legacy_cookies.is_file():
+                    candidate_cookies = legacy_cookies
+
+            if not candidate_cookies.is_file():
+                continue
+
+            attempted_profiles.append(candidate)
+            dest_cookies = dest_network_dir / "Cookies"
+            if _copy_sqlite_safe(candidate_cookies, dest_cookies):
+                profile_name = candidate
+                profile_dir = candidate_dir
+                cookies_src = candidate_cookies
+                copied_cookie_db = True
+                break
+
+        if not copied_cookie_db or not profile_dir or not cookies_src:
+            if attempted_profiles:
+                logger.warning(
+                    "Failed to copy Cookies DB from Chrome profiles "
+                    f"{attempted_profiles} — no cookies to inject"
+                )
+            else:
+                logger.warning("No Chrome profile with a Cookies DB was found")
             return False
 
-        journal_src = profile_dir / "Network" / "Cookies-journal"
-        if journal_src.is_file():
-            _copy_file_safe(journal_src, dest_network_dir / "Cookies-journal")
+        dest_cookies = dest_network_dir / "Cookies"
+        cookie_parent_dir = cookies_src.parent
+        for cookie_aux in ["Cookies-journal", "Cookies-wal", "Cookies-shm"]:
+            aux_src = cookie_parent_dir / cookie_aux
+            if aux_src.is_file():
+                _copy_file_safe(aux_src, dest_network_dir / cookie_aux)
 
         # 3. Copy profile-level files that affect browser fingerprint
         #    These are small (<200KB each) and help Cloudflare recognize

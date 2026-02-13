@@ -263,9 +263,25 @@ class CaptchaSolver:
         fast or not at all. The agent's runtime CAPTCHA handler will catch
         anything missed.
         """
+        requested_type = captcha_type or CaptchaType.CLOUDFLARE_CHALLENGE
+
+        # URL-only pre-solve has no site key. For Cloudflare/Turnstile this
+        # usually causes provider-side validation errors (e.g. websiteKey required).
+        # Skip early and let runtime page-aware solving handle it.
+        if requested_type in {CaptchaType.CLOUDFLARE_CHALLENGE, CaptchaType.CLOUDFLARE_TURNSTILE}:
+            return SolveResponse(
+                success=False,
+                attempts=[],
+                total_time_seconds=0.0,
+                error=(
+                    "Skipped pre-solve: Cloudflare site key is unavailable before page load; "
+                    "runtime solver will handle it"
+                ),
+            )
+
         return await self.solve(SolveRequest(
             url=url,
-            captcha_type=captcha_type or CaptchaType.CLOUDFLARE_CHALLENGE,
+            captcha_type=requested_type,
             pre_solve=True,
             max_timeout_seconds=30,  # Fast timeout — agent starts immediately anyway
         ))
