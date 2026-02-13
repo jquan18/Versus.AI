@@ -52,6 +52,7 @@ export interface TestConfig {
   device_profile?: DeviceProfile;
   enabled_persona_ids: string[];
   ai_instruction?: string;
+  user_id?: string;
 }
 
 export interface AgentResult {

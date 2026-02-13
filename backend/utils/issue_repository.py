@@ -49,7 +49,8 @@ class IssueRepository:
         affected_component: str,
         suggested_fix: str,
         reproduction_steps: Optional[List[str]] = None,
-        video_path: Optional[str] = None
+        video_path: Optional[str] = None,
+        user_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Store a new issue in the historical database.
@@ -86,6 +87,7 @@ class IssueRepository:
             "suggested_fix": suggested_fix,
             "reproduction_steps": reproduction_steps or [],  # NEW: Actual browser actions
             "video_url": video_path,                          # NEW: Video for debugging
+            "user_id": user_id,
             "created_at": datetime.utcnow().isoformat(),
             "resolved_at": None,
             "resolution_notes": None,

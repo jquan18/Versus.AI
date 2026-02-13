@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
+import { useUser, signOut } from '@/lib/auth';
 import type { Persona, AgentUpdate, TestConfig, TestComplete, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState } from '@/app/lib/types';
 
 import {
@@ -25,6 +26,9 @@ import {
 // ============================================
 
 export default function Dashboard() {
+  // ── Auth ──
+  const { user } = useUser();
+
   // ── Personas ──
   const [personas, setPersonas] = useState<Persona[]>([]);
 
@@ -233,6 +237,7 @@ export default function Dashboard() {
       device_profile: deviceProfile,
       enabled_persona_ids: enabledPersonaIds,
       ai_instruction: aiInstruction.trim(),
+      user_id: user?.id,
     };
 
     try {
@@ -326,7 +331,7 @@ export default function Dashboard() {
     <div className="h-screen flex flex-col bg-background text-text-primary overflow-hidden">
       {/* Header — always visible except during debrief (PostBattleDebrief has its own) */}
       {view !== 'debrief' && (
-        <Header wsConnected={wsConnected} testRunning={testRunning} testStopping={testStopping} />
+        <Header wsConnected={wsConnected} testRunning={testRunning} testStopping={testStopping} userEmail={user?.email} onSignOut={signOut} />
       )}
 
       {/* ── Mission Control Setup ── */}

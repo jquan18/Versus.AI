@@ -160,6 +160,12 @@ function TopNav() {
             SYSTEM: ONLINE
           </div>
           <button
+            onClick={() => router.push("/login")}
+            className="font-mono text-xs uppercase tracking-wider px-4 py-2 text-text-muted hover:text-primary transition-colors"
+          >
+            SIGN IN
+          </button>
+          <button
             onClick={() => router.push("/dashboard")}
             className="font-mono text-xs uppercase tracking-wider px-4 py-2 border border-primary/30 text-primary rounded-lg hover:bg-primary/10 transition-colors"
           >

@@ -32,6 +32,7 @@ from backend.utils.device_profiles import get_device_profile
 from backend.utils.root_cause_analyzer import RootCauseAnalyzer
 from backend.utils.connection_manager import ConnectionManager
 from backend.utils.evaluation import EvaluationEngine
+from backend.utils.test_run_repository import TestRunRepository
 from backend.utils.captcha.extension_loader import get_extension_chrome_args, cleanup_extension
 from backend.utils.chrome_launcher import (
     find_free_port, launch_chrome_and_wait, kill_chrome, cleanup_temp_profile,
@@ -60,6 +61,7 @@ class TestOrchestrator:
         self.llm_factory = LLMFactory()
         self.root_cause_analyzer = RootCauseAnalyzer()
         self.evaluation_engine = EvaluationEngine()
+        self.test_run_repository = TestRunRepository()
 
         # LLM client for generating summaries (same as root_cause_analyzer)
         settings = get_settings()
@@ -111,6 +113,17 @@ class TestOrchestrator:
                 "task_handle": None  # Will store asyncio.Task for cancellation
             }
             self.active_tests[test_id] = test_record
+
+        # Persist test run to Supabase
+        try:
+            config_dict = test_config.model_dump()
+            config_dict["deriv_url"] = str(test_config.deriv_url)
+            config_dict["competitor_url"] = str(test_config.competitor_url)
+            await self.test_run_repository.create_test_run(
+                test_id, config_dict, user_id=test_config.user_id
+            )
+        except Exception as e:
+            self.logger.warning(f"Failed to persist test run {test_id}: {e}")
 
         # Start test execution in background and store task handle
         task = asyncio.create_task(self._run_test(test_id, test_config, personas))
@@ -719,11 +732,39 @@ Respond with ONLY the summary text, no formatting or labels."""
 
         # SOTA 4.4: Run structured evaluation
         try:
-            eval_metrics = await self.evaluation_engine.evaluate(test_id, valid_results, test_config)
+            eval_metrics = await self.evaluation_engine.evaluate(
+                test_id, valid_results, test_config,
+                user_id=test_config.user_id if hasattr(test_config, 'user_id') else None,
+            )
             test_record["evaluation"] = asdict(eval_metrics)
         except Exception as e:
             self.logger.error(f"Evaluation failed: {e}", exc_info=True)
             test_record["evaluation"] = None
+
+        # Persist final results to Supabase
+        try:
+            await self.test_run_repository.finalize_test_run(test_id, {
+                "status": "stopped" if stopped else "completed",
+                "deriv_completion_rate": deriv_completion_rate,
+                "competitor_completion_rate": competitor_completion_rate,
+                "agent_results": [
+                    {
+                        "persona": r.get("persona"),
+                        "site": r.get("site"),
+                        "completed": r.get("completed", False),
+                        "quit_reason": r.get("quit_reason"),
+                        "steps_taken": r.get("steps_taken", 0),
+                        "final_metric_value": r.get("final_metric_value", 0),
+                        "issues_detected": r.get("issues_detected", []),
+                    }
+                    for r in valid_results
+                ],
+                "root_causes": [rc.model_dump() for rc in root_causes],
+                "evaluation": test_record.get("evaluation"),
+                "stopped": stopped,
+            })
+        except Exception as e:
+            self.logger.warning(f"Failed to finalize test run {test_id}: {e}")
 
         # Broadcast final results
         await self.connection_manager.broadcast({
