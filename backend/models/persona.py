@@ -10,16 +10,16 @@ from .llm_config import LLMConfig
 class BrowserConfig(BaseModel):
     """Browser behavior configuration for persona."""
 
-    step_timeout: int = Field(60, ge=1, le=300, description="Timeout per step in seconds")
+    step_timeout: int = Field(120, ge=1, le=300, description="Timeout per step in seconds")
     max_steps: int = Field(25, ge=1, le=100, description="Maximum steps before agent gives up")
-    max_failures: int = Field(3, ge=1, le=10, description="Maximum consecutive failures before quit")
+    max_failures: int = Field(5, ge=1, le=10, description="Maximum consecutive failures before quit")
 
     class Config:
         json_schema_extra = {
             "example": {
-                "step_timeout": 60,
+                "step_timeout": 120,
                 "max_steps": 25,
-                "max_failures": 3
+                "max_failures": 5
             }
         }
 

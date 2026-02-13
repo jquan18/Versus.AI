@@ -115,6 +115,10 @@ class PersonaAgent:
         self._last_issue_index = 0  # Tracks last read position in deduplicated_issues
         self.should_quit = False
         self._throttling_applied = False
+        
+        # Time requirement enforcement (for instructions like "browse for 2 minutes")
+        self._start_time = None  # Set when run() starts
+        self._required_duration_seconds = self._extract_time_requirement(ai_instruction) if ai_instruction else None
         # Store thought history WITHOUT screenshots to prevent OOM.
         # Only the current step's screenshot is sent via WebSocket;
         # the frontend accumulates per-step screenshots locally.
@@ -177,6 +181,14 @@ class PersonaAgent:
                 f"- Report any locale-specific UX issues (e.g., RTL layout issues for Arabic, "
                 f"date/currency format mismatches).\n"
             )
+        
+        # Add strict JSON output formatting rule (reinforces browser-use's internal instructions)
+        self.system_prompt += (
+            "\n\n[CRITICAL OUTPUT FORMAT RULE]\n"
+            "When responding with structured data, output ONLY valid JSON. "
+            "Do NOT include any conversational text, explanations, or commentary before or after the JSON block. "
+            "Your thinking and observations should be included within the JSON structure itself, not outside it.\n"
+        )
 
         # Task description for the agent (base task, extended per-step with persona context)
         self._base_task = self._build_task_description()
@@ -272,6 +284,34 @@ class PersonaAgent:
         # Create Gemini fallback LLM for when primary LLM is rate-limited
         self.fallback_llm = self._create_fallback_llm()
 
+    def _extract_time_requirement(self, instruction: str) -> Optional[int]:
+        """
+        Extract time requirement from instruction (e.g., "browse for 2 minutes").
+        
+        Returns:
+            Number of seconds required, or None if no time requirement found
+        """
+        if not instruction:
+            return None
+        
+        import re
+        instruction_lower = instruction.lower()
+        
+        # Match patterns like "2 minutes", "5 mins", "30 seconds", "1 minute"
+        minute_match = re.search(r'(\d+)\s*(minute|minutes|mins?)', instruction_lower)
+        second_match = re.search(r'(\d+)\s*(second|seconds|secs?)', instruction_lower)
+        
+        if minute_match:
+            minutes = int(minute_match.group(1))
+            self.logger.info(f"Detected time requirement: {minutes} minutes ({minutes * 60} seconds)")
+            return minutes * 60
+        elif second_match:
+            seconds = int(second_match.group(1))
+            self.logger.info(f"Detected time requirement: {seconds} seconds")
+            return seconds
+        
+        return None
+
     def _create_fallback_llm(self):
         """Create fallback LLM for when primary LLM fails.
 
@@ -328,14 +368,35 @@ class PersonaAgent:
         return f"""
 You are {self.persona.name}, a {self.persona.age}-year-old user at {self.site_url}.
 
-Your goal: {goal_text} — while staying in character as someone with these traits:
-{traits}
+=== YOUR MISSION (MUST FOLLOW EXACTLY) ===
+{goal_text}
 
-Your triggers (things that frustrate you):
-{triggers_text}
+You MUST follow every part of the above mission precisely. If the mission says to spend
+a certain amount of time, you MUST do so. If it says to visit specific pages, do so.
+If it asks you to click specific links or browse specific sections, you MUST complete
+those exact requirements. Do NOT skip or rush any part of the instructions.
 
-Start by navigating to {self.site_url} and attempt to {goal_text.lower()}.
-Think out loud about your experience and report any issues you encounter.
+=== PERSONA CONTEXT ===
+Your traits: {traits}
+Your triggers (things that frustrate you): {triggers_text}
+
+=== BEHAVIOR RULES ===
+1. THINK OUT LOUD at every step. Describe what you see, what you feel, what frustrates you.
+2. Provide CONCRETE OBSERVATIONS: mention specific page load times, text sizes, click counts,
+   and any measurable UX details. For example:
+   - "The page took approximately 3 seconds to load"
+   - "The text appears to be about 12px, which is too small for me"
+   - "I had to click 4 times to reach this page"
+   - "This button is hard to see because of poor contrast"
+3. Stay in character. React emotionally to UX issues based on your persona.
+4. If the mission includes a time requirement (e.g., "browse for 2 minutes"), you MUST
+   spend that time observing, scrolling, clicking around, and commenting on what you see
+   before moving on to the next part of the mission.
+5. Do NOT just describe your actions — describe your EXPERIENCE and FEELINGS about the page.
+6. If you notice any dead ends, broken links, confusing navigation, or UX issues, report them
+   specifically and explain why they frustrated you.
+
+Start by navigating to {self.site_url}.
 
 CRITICAL BROWSER INTERACTION RULES:
 1. NEVER use the 'dropdown_options' action. Most modern websites use custom dropdown components
@@ -368,6 +429,27 @@ CRITICAL BROWSER INTERACTION RULES:
         Updates agent.message_manager.task which is read at create_state_messages().
         """
         try:
+            # Enforce time requirement if specified (e.g., "browse for 2 minutes")
+            if self._required_duration_seconds and self._start_time:
+                import time
+                elapsed = time.time() - self._start_time
+                remaining = self._required_duration_seconds - elapsed
+                
+                if remaining > 0 and self.step_count > 0:
+                    # Still need more time - inject reminder into task context
+                    time_reminder = (
+                        f"\n\n[TIME REQUIREMENT ENFORCEMENT]\n"
+                        f"You have spent {int(elapsed)} seconds so far. "
+                        f"You MUST continue for at least {int(remaining)} more seconds before completing the mission. "
+                        f"Keep browsing, scrolling, clicking, and observing the page. "
+                        f"Do NOT call 'done' until you have met the full time requirement.\n"
+                    )
+                    # Prepend to task so agent sees it immediately
+                    agent.message_manager.task = time_reminder + agent.message_manager.task
+                elif remaining <= 0 and self.step_count > 0:
+                    self.logger.info(f"Time requirement met: {int(elapsed)}s elapsed (required: {self._required_duration_seconds}s)")
+            
+
             settings = get_settings()
             if settings.ENABLE_STATE_MANAGER and self.step_count > 0:
                 persona_ctx = self.state_manager.generate_persona_context()
@@ -1485,6 +1567,10 @@ CRITICAL BROWSER INTERACTION RULES:
             Dict with execution results (completion status, metrics, issues,
             reproduction_steps, and video_path if issues were found)
         """
+        # Record start time for time requirement enforcement
+        import time
+        self._start_time = time.time()
+        
         # Create browser-use Agent with persona prompt and stealth config
         agent = Agent(
             task=self.task,
@@ -1493,8 +1579,8 @@ CRITICAL BROWSER INTERACTION RULES:
             extend_system_message=self.system_prompt,
             use_vision=True,
             browser_session=self.browser_session,  # Each agent has its own browser
-            llm_timeout=max(self.persona.browser_config.step_timeout or 120, 60),
-            max_failures=max(self.persona.browser_config.max_failures or 5, 5),
+            llm_timeout=max(self.persona.browser_config.step_timeout or 120, 120),  # Increased minimum from 60 to 120 for real-world LLM latency
+            max_failures=max(self.persona.browser_config.max_failures or 8, 8),  # Increased minimum from 5 to 8 for more resilience
         )
 
         try:

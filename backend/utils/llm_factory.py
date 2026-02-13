@@ -75,11 +75,16 @@ class LLMFactory:
             )
 
         elif llm_config.provider == LLMProvider.OPENAI:
+            # For MaynorAPI proxy, avoid response_format=json_schema (may not be fully supported)
+            # Instead, add schema to system prompt for better compatibility
+            is_maynor_proxy = base_url and "maynor" in base_url.lower()
             return ChatOpenAI(
                 model=llm_config.model,
                 api_key=api_key,
                 base_url=base_url,
                 temperature=llm_config.temperature,
+                dont_force_structured_output=is_maynor_proxy,  # Avoid json_schema mode for MaynorAPI
+                add_schema_to_system_prompt=is_maynor_proxy,   # Guide via system prompt instead
                 **llm_config.custom_params
             )
 
@@ -129,7 +134,9 @@ class LLMFactory:
             model=self.settings.DEFAULT_LLM_MODEL,
             api_key=self.settings.get_maynor_api_key(),
             base_url=self.settings.MAYNOR_BASE_URL + "/v1",
-            temperature=0.7
+            temperature=0.7,
+            dont_force_structured_output=True,  # MaynorAPI proxy compatibility
+            add_schema_to_system_prompt=True    # Guide via system prompt instead of json_schema
         )
 
     def _get_default_api_key(self, provider: LLMProvider) -> Optional[str]:

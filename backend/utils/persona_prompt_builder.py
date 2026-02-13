@@ -86,6 +86,20 @@ CRITICAL RULES:
 - If {persona.metric_name} >= {persona.quit_threshold}, call 'done' with text explaining why you're giving up
 - Report any UX issues you encounter from your persona's perspective
 
+OBSERVATION REQUIREMENTS:
+- At EVERY step, describe what you see on the page in specific detail
+- Report concrete metrics whenever possible:
+  * "The page took approximately X seconds to load"
+  * "The text appears to be about Xpx in size"
+  * "I had to click X times to reach this page"
+  * "The button contrast ratio seems poor"
+- If you notice something that triggers your {persona.metric_name}, explain
+  exactly what element or behavior caused it and why it bothers you
+- Do NOT just describe your actions — describe your EXPERIENCE and FEELINGS
+- Think out loud about your emotional state and how the page makes you feel
+- If you encounter any dead ends, confusing navigation, or broken elements, describe
+  them in detail and explain how they affect your ability to complete the task
+
 BROWSER INTERACTION RULES:
 - NEVER use 'dropdown_options' action — modern sites use custom dropdowns (divs/buttons), not <select> elements.
   Instead: click the dropdown to open it, wait, then click the desired option.

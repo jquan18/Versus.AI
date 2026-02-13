@@ -156,6 +156,116 @@ def _patch_browser_use_paint_order():
         return False
 
 
+def _patch_openai_json_parsing():
+    """
+    Monkey patch browser-use OpenAI chat to handle trailing characters in JSON responses.
+    
+    Fixes: "Invalid JSON: trailing characters" errors from MaynorAPI proxy.
+    The proxy may not fully support response_format=json_schema, causing the model
+    to add trailing text after valid JSON. This patch strips trailing content before
+    Pydantic validation.
+    """
+    logger = logging.getLogger(__name__)
+    try:
+        import json
+        import re
+        from browser_use.llm.openai import chat as openai_chat
+        from pydantic import ValidationError
+        
+        _original_ainvoke = openai_chat.ChatOpenAI.ainvoke
+        
+        async def _patched_ainvoke(self, messages, output_format=None, **kwargs):
+            """Patched ainvoke that handles JSON trailing characters."""
+            try:
+                # Try original implementation first
+                return await _original_ainvoke(self, messages, output_format=output_format, **kwargs)
+            except Exception as e:
+                error_msg = str(e).lower()
+                # Check if this is a JSON parsing error with trailing characters
+                if ('trailing' in error_msg or 'invalid json' in error_msg or 'json' in error_msg) and output_format:
+                    logger.warning(f"OpenAI JSON parsing failed ({str(e)[:100]}), attempting to clean JSON...")
+                    
+                    try:
+                        # Call the underlying OpenAI API again to get raw response
+                        # Use dont_force_structured_output to get raw text
+                        raw_response = await self.get_client().chat.completions.create(
+                            model=self.model,
+                            messages=openai_chat.OpenAIMessageSerializer.serialize_messages(messages),
+                            temperature=self.temperature,
+                            **kwargs
+                        )
+                        
+                        if not raw_response.choices or not raw_response.choices[0].message.content:
+                            raise ValueError("No content in fallback response")
+                        
+                        content = raw_response.choices[0].message.content
+                        
+                        # Strip markdown code blocks
+                        if '```json' in content:
+                            content = content.split('```json')[1]
+                            if '```' in content:
+                                content = content.split('```')[0]
+                        elif '```' in content:
+                            content = content.split('```')[1]
+                            if '```' in content:
+                                content = content.split('```')[0]
+                        
+                        content = content.strip()
+                        
+                        # Find the last valid JSON closing brace
+                        if content.endswith('}'):
+                            # Try parsing as-is
+                            try:
+                                parsed_data = json.loads(content)
+                                from browser_use.llm.views import ChatInvokeCompletion
+                                parsed = output_format.model_validate(parsed_data)
+                                usage = self._get_usage(raw_response) if hasattr(self, '_get_usage') else None
+                                logger.info("Successfully recovered from JSON trailing characters error")
+                                return ChatInvokeCompletion(
+                                    completion=parsed,
+                                    usage=usage,
+                                    stop_reason=raw_response.choices[0].finish_reason if raw_response.choices else None,
+                                )
+                            except json.JSONDecodeError:
+                                # Find balanced JSON by counting braces
+                                brace_count = 0
+                                last_valid_pos = -1
+                                for i, char in enumerate(content):
+                                    if char == '{':
+                                        brace_count += 1
+                                    elif char == '}':
+                                        brace_count -= 1
+                                        if brace_count == 0:
+                                            last_valid_pos = i + 1
+                                            break
+                                
+                                if last_valid_pos > 0:
+                                    content = content[:last_valid_pos]
+                                    parsed_data = json.loads(content)
+                                    from browser_use.llm.views import ChatInvokeCompletion
+                                    parsed = output_format.model_validate(parsed_data)
+                                    usage = self._get_usage(raw_response) if hasattr(self, '_get_usage') else None
+                                    logger.info("Successfully recovered from JSON trailing characters error (balanced braces)")
+                                    return ChatInvokeCompletion(
+                                        completion=parsed,
+                                        usage=usage,
+                                        stop_reason=raw_response.choices[0].finish_reason if raw_response.choices else None,
+                                    )
+                    except Exception as recovery_error:
+                        logger.warning(f"JSON recovery attempt failed: {recovery_error}")
+                
+                # Re-raise original error if recovery failed or not applicable
+                raise
+        
+        openai_chat.ChatOpenAI.ainvoke = _patched_ainvoke
+        logger.info("Applied browser_use OpenAI JSON parsing safety patch")
+        return True
+        
+    except Exception as e:
+        logger.warning(f"Could not patch browser_use OpenAI JSON parsing: {e}")
+        return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -177,6 +287,9 @@ async def lifespan(app: FastAPI):
 
     # Patch browser_use paint_order to handle corrupted Rect values
     _patch_browser_use_paint_order()
+    
+    # Patch browser_use OpenAI JSON parsing to handle trailing characters from MaynorAPI
+    _patch_openai_json_parsing()
 
     # Load default personas if table is empty
     repository = PersonaRepository()

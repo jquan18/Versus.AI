@@ -216,9 +216,9 @@ class TestOrchestrator:
                     # Connect browser-use to real Chrome via CDP
                     agent_browser = Browser(
                         cdp_url=f"http://127.0.0.1:{port}",
-                        wait_between_actions=0.5,
-                        minimum_wait_page_load_time=0.5,
-                        wait_for_network_idle_page_load_time=1.0,
+                        wait_between_actions=1.0,  # Increased from 0.5s to prevent interacting before page settles
+                        minimum_wait_page_load_time=1.5,  # Increased from 0.5s to ensure minimum wait after navigation
+                        wait_for_network_idle_page_load_time=7.0,  # Increased to 7.0s for 4G throttled connections + heavy sites
                         highlight_elements=False,
                     )
 
