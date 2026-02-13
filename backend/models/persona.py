@@ -3,7 +3,7 @@ Persona models for AI agent configuration.
 """
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from .llm_config import LLMConfig
 
 
@@ -14,14 +14,15 @@ class BrowserConfig(BaseModel):
     max_steps: int = Field(25, ge=1, le=100, description="Maximum steps before agent gives up")
     max_failures: int = Field(5, ge=1, le=10, description="Maximum consecutive failures before quit")
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "step_timeout": 120,
                 "max_steps": 25,
                 "max_failures": 5
             }
         }
+    )
 
 
 class Persona(BaseModel):
@@ -44,8 +45,8 @@ class Persona(BaseModel):
     created_at: Optional[datetime] = Field(None, description="Timestamp when persona was created")
     updated_at: Optional[datetime] = Field(None, description="Timestamp when persona was last updated")
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "id": "margaret_67_retiree",
                 "name": "Margaret",
@@ -65,3 +66,4 @@ class Persona(BaseModel):
                 "llm_config": None
             }
         }
+    )

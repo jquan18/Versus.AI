@@ -3,7 +3,7 @@ LLM configuration models for multi-provider support.
 """
 from enum import Enum
 from typing import Optional, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class LLMProvider(str, Enum):
@@ -27,9 +27,9 @@ class LLMConfig(BaseModel):
     use_vision: bool = Field(True, description="Enable vision capabilities")
     custom_params: Dict[str, Any] = Field(default_factory=dict, description="Additional provider-specific parameters")
 
-    class Config:
-        use_enum_values = True
-        json_schema_extra = {
+    model_config = ConfigDict(
+        use_enum_values=True,
+        json_schema_extra={
             "example": {
                 "provider": "openai",
                 "model": "gpt-4o",
@@ -41,3 +41,4 @@ class LLMConfig(BaseModel):
                 "custom_params": {}
             }
         }
+    )

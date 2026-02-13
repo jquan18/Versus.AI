@@ -4,7 +4,7 @@ Test execution configuration and result models.
 from enum import Enum
 from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, ConfigDict
 
 
 class NetworkProfile(str, Enum):
@@ -38,9 +38,9 @@ class TestConfig(BaseModel):
         description="Custom AI instruction override. Defaults to signup flow testing if not provided."
     )
 
-    class Config:
-        use_enum_values = True
-        json_schema_extra = {
+    model_config = ConfigDict(
+        use_enum_values=True,
+        json_schema_extra={
             "example": {
                 "deriv_url": "https://deriv.com/signup",
                 "competitor_url": "https://my.exness.com/accounts/sign-up",
@@ -51,6 +51,7 @@ class TestConfig(BaseModel):
                 "ai_instruction": "Complete the signup process on the website"
             }
         }
+    )
 
 
 class AgentThoughtEntry(BaseModel):
@@ -93,8 +94,8 @@ class AgentUpdate(BaseModel):
     compressed_progress: Optional[str] = Field(None, description="<500 token progress summary")
     objective_metric: Optional[float] = Field(None, description="Objective metric from DOM signals (0-10)")
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "type": "agent_update",
                 "persona": "Margaret",
@@ -109,6 +110,7 @@ class AgentUpdate(BaseModel):
                 "step_number": 12
             }
         }
+    )
 
 
 class RelatedIssue(BaseModel):
@@ -180,5 +182,4 @@ class TestResult(BaseModel):
     root_causes: List[RootCause] = Field(default_factory=list, description="Detected issues with root cause analysis")
     network_profile: NetworkProfile = Field(..., description="Network profile used")
 
-    class Config:
-        use_enum_values = True
+    model_config = ConfigDict(use_enum_values=True)
