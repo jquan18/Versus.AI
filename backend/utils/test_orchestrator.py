@@ -220,6 +220,8 @@ class TestOrchestrator:
                         minimum_wait_page_load_time=1.5,  # Increased from 0.5s to ensure minimum wait after navigation
                         wait_for_network_idle_page_load_time=7.0,  # Increased to 7.0s for 4G throttled connections + heavy sites
                         highlight_elements=False,
+                        viewport=device_profile.get("viewport"),
+                        device_scale_factor=device_profile.get("device_scale_factor"),
                     )
 
                     browsers.append(agent_browser)

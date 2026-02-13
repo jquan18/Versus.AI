@@ -71,8 +71,8 @@ class Settings(BaseSettings):
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
     # LLM Model Configuration (via MaynorAPI - OpenAI compatible)
-    DEFAULT_LLM_MODEL: str = "gpt-5.2"
-    ROOT_CAUSE_ANALYSIS_MODEL: str = "gpt-5.2"
+    DEFAULT_LLM_MODEL: str = "kimi-k2.5"
+    ROOT_CAUSE_ANALYSIS_MODEL: str = "kimi-k2.5"
     VISION_MODEL: str = "gpt-4.1-nano"            # Phase 4: Screenshot analysis
     EMBEDDING_MODEL: str = "text-embedding-3-large"  # Embedding memory & knowledge base
     MEMORY_SCORING_MODEL: str = "gpt-4.1-nano"    # Batch importance scoring (cheap)
