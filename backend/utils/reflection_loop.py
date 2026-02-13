@@ -261,8 +261,20 @@ class ReflectionLoop:
                 f"Respond with just the verdict and a brief reason (1 sentence)."
             )
 
-            async with self._semaphore:
+            # Non-blocking semaphore with timeout to prevent unbounded waiting
+            acquired = False
+            try:
+                await asyncio.wait_for(self._semaphore.acquire(), timeout=2.0)
+                acquired = True
+            except asyncio.TimeoutError:
+                logger.debug("LLM reflection skipped: semaphore contended")
+                return ReflectionResult()
+
+            try:
                 response = await self.llm.ainvoke([UserMessage(content=prompt)])
+            finally:
+                if acquired:
+                    self._semaphore.release()
 
             response_text = response.completion if hasattr(response, 'completion') else str(response)
             response_lower = response_text.lower()

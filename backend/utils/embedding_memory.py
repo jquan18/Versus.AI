@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import List, Optional
 from openai import AsyncOpenAI
 
-from backend.utils.supabase_client import get_supabase_client
+from backend.utils.supabase_client import get_supabase_client, get_thread_supabase_client
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,11 @@ class EmbeddingMemory:
             self.logger.warning(f"Embedding failed: {e}")
             return None
 
+    def _sync_insert(self, data: dict):
+        """Insert a memory row using a thread-local Supabase client."""
+        client = get_thread_supabase_client()
+        return client.table("embedding_memories").insert(data).execute()
+
     async def store(self, content: str, memory_type: str, step: int) -> None:
         """Embed content and store in Supabase. Fire-and-forget safe."""
         if memory_type not in ("action", "reflection", "thought", "observation"):
@@ -77,7 +82,7 @@ class EmbeddingMemory:
             return
 
         try:
-            result = self._supabase.table("embedding_memories").insert({
+            result = await asyncio.to_thread(self._sync_insert, {
                 "persona_name": self.persona_name,
                 "test_id": self.test_id,
                 "site": self.site,
@@ -86,12 +91,17 @@ class EmbeddingMemory:
                 "embedding": embedding,
                 "step_number": step,
                 "importance": 0.5,  # Default; scored later in batch
-            }).execute()
+            })
 
             if result.data:
                 self._unscored_ids.append(result.data[0]["id"])
         except Exception as e:
             self.logger.warning(f"Memory store failed: {e}")
+
+    def _sync_rpc_match(self, params: dict):
+        """Run the match_embedding_memories RPC using a thread-local client."""
+        client = get_thread_supabase_client()
+        return client.rpc("match_embedding_memories", params).execute()
 
     async def retrieve(self, query: str, k: int = 5) -> List[MemoryEntry]:
         """Retrieve top-k memories by scored similarity."""
@@ -100,12 +110,12 @@ class EmbeddingMemory:
             return []
 
         try:
-            result = self._supabase.rpc("match_embedding_memories", {
+            result = await asyncio.to_thread(self._sync_rpc_match, {
                 "query_embedding": embedding,
                 "match_persona": self.persona_name,
                 "match_test_id": self.test_id,
                 "match_count": k * 2,  # Fetch extra, re-rank with weights
-            }).execute()
+            })
 
             if not result.data:
                 return []
@@ -137,6 +147,22 @@ class EmbeddingMemory:
             self.logger.warning(f"Memory retrieve failed: {e}")
             return []
 
+    def _sync_fetch_unscored(self, ids: list):
+        """Fetch unscored memories using thread-local client."""
+        client = get_thread_supabase_client()
+        return client.table("embedding_memories") \
+            .select("id, content, memory_type") \
+            .in_("id", ids) \
+            .execute()
+
+    def _sync_update_score(self, memory_id: str, score: float):
+        """Update a memory's importance score using thread-local client."""
+        client = get_thread_supabase_client()
+        return client.table("embedding_memories") \
+            .update({"importance": score}) \
+            .eq("id", memory_id) \
+            .execute()
+
     async def batch_score_importance(self, step: int) -> None:
         """Score importance of unscored memories every 5 steps. Uses LLM."""
         if step % 5 != 0 or not self._unscored_ids:
@@ -146,11 +172,8 @@ class EmbeddingMemory:
         self._unscored_ids = self._unscored_ids[10:]
 
         try:
-            # Fetch unscored memories
-            result = self._supabase.table("embedding_memories") \
-                .select("id, content, memory_type") \
-                .in_("id", ids_to_score) \
-                .execute()
+            # Fetch unscored memories (offloaded to thread)
+            result = await asyncio.to_thread(self._sync_fetch_unscored, ids_to_score)
 
             if not result.data:
                 return
@@ -182,14 +205,11 @@ class EmbeddingMemory:
                     scores_text = scores_text[4:]
             scores = json.loads(scores_text)
 
-            # Update scores
+            # Update scores (offloaded to thread)
             for i, memory in enumerate(result.data):
                 if i < len(scores):
                     score = max(0.0, min(1.0, float(scores[i])))
-                    self._supabase.table("embedding_memories") \
-                        .update({"importance": score}) \
-                        .eq("id", memory["id"]) \
-                        .execute()
+                    await asyncio.to_thread(self._sync_update_score, memory["id"], score)
 
         except Exception as e:
             self.logger.warning(f"Batch importance scoring failed: {e}")

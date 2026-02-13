@@ -3,6 +3,7 @@ Vision-based UX analysis via MaynorAPI (OpenAI-compatible).
 Runs as async Stage 2.5 in the agent pipeline (not inside sync faculty pipeline).
 Papers: Aria-UI, See-Think-Act
 """
+import asyncio
 import hashlib
 import json
 import logging
@@ -46,11 +47,41 @@ class VisionFaculty:
         self._prev_hash: Optional[str] = None
         self._semaphore = semaphore
         self._last_result: Optional[Dict[str, Any]] = None
+        self._prev_dom_fingerprint: Optional[str] = None
         self.logger = logging.getLogger(f"{__name__}.VisionFaculty")
 
     def _hash_screenshot(self, screenshot_b64: str) -> str:
         """SHA-256 hash of screenshot data for deduplication."""
         return hashlib.sha256(screenshot_b64.encode()[:10000]).hexdigest()
+
+    def _compute_dom_fingerprint(self, page_context) -> str:
+        """Compute a lightweight DOM fingerprint from PageContext."""
+        if not page_context:
+            return ""
+        return hashlib.md5(
+            f"{page_context.url}|{len(page_context.form_fields)}|"
+            f"{len(page_context.buttons)}|{len(page_context.links)}|"
+            f"{len(page_context.headings)}".encode()
+        ).hexdigest()
+
+    def should_analyze(self, step: int, page_context=None) -> bool:
+        """Determine if vision analysis should run this step.
+
+        Uses DOM fingerprint-based triggering with a safety-net interval of
+        every 3 steps. Replaces the old fixed every-2-steps check.
+        """
+        if step < 2:
+            return False
+        # Safety net: every 3 steps
+        if step % 3 == 0:
+            return True
+        # Trigger on DOM structure change
+        if page_context:
+            fp = self._compute_dom_fingerprint(page_context)
+            if fp != self._prev_dom_fingerprint:
+                self._prev_dom_fingerprint = fp
+                return True
+        return False
 
     async def analyze(
         self, screenshot_b64: str, step: int
@@ -64,10 +95,6 @@ class VisionFaculty:
         Returns:
             Dict with visual analysis results, or None if skipped
         """
-        # Cost control: only run every 2 steps
-        if step % 2 != 0:
-            return self._last_result
-
         # Skip if screenshot is empty
         if not screenshot_b64 or len(screenshot_b64) < 100:
             return self._last_result
@@ -78,12 +105,13 @@ class VisionFaculty:
             return self._last_result
         self._prev_hash = current_hash
 
-        # Try-acquire semaphore (skip if busy)
+        # Non-blocking semaphore acquire (skip if busy, no TOCTOU race)
         if self._semaphore:
-            if self._semaphore.locked():
+            try:
+                await asyncio.wait_for(self._semaphore.acquire(), timeout=0.01)
+            except asyncio.TimeoutError:
                 self.logger.debug("Vision analysis skipped: semaphore busy")
                 return self._last_result
-            await self._semaphore.acquire()
 
         try:
             # Ensure data URI format for OpenAI vision API

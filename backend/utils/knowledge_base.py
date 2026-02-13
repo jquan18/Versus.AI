@@ -3,6 +3,7 @@ Per-site knowledge base with vector retrieval.
 Learns from agent interactions, retrieves relevant knowledge per step.
 Paper: AppAgent v2
 """
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -11,7 +12,7 @@ from urllib.parse import urlparse
 
 from openai import AsyncOpenAI
 
-from backend.utils.supabase_client import get_supabase_client
+from backend.utils.supabase_client import get_supabase_client, get_thread_supabase_client
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,30 @@ class KnowledgeBase:
             self.logger.warning(f"Embedding failed: {e}")
             return None
 
+    def _sync_check_existing(self, domain: str, pattern: str, element_type: str, desc: str):
+        """Check if a knowledge entry exists (thread-local client)."""
+        client = get_thread_supabase_client()
+        return client.table("site_knowledge") \
+            .select("id, confidence, times_seen") \
+            .eq("site_domain", domain) \
+            .eq("url_pattern", pattern) \
+            .eq("element_type", element_type) \
+            .eq("description", desc) \
+            .execute()
+
+    def _sync_update_existing(self, entry_id: str, data: dict):
+        """Update an existing knowledge entry (thread-local client)."""
+        client = get_thread_supabase_client()
+        return client.table("site_knowledge") \
+            .update(data) \
+            .eq("id", entry_id) \
+            .execute()
+
+    def _sync_insert_knowledge(self, data: dict):
+        """Insert a new knowledge entry (thread-local client)."""
+        client = get_thread_supabase_client()
+        return client.table("site_knowledge").insert(data).execute()
+
     async def record_interaction(
         self,
         url: str,
@@ -98,29 +123,22 @@ class KnowledgeBase:
         element_type = self._classify_element_type(action)
 
         try:
-            # Check if entry exists
-            existing = self._supabase.table("site_knowledge") \
-                .select("id, confidence, times_seen") \
-                .eq("site_domain", domain) \
-                .eq("url_pattern", pattern) \
-                .eq("element_type", element_type) \
-                .eq("description", element_desc[:500]) \
-                .execute()
+            # Check if entry exists (offloaded to thread)
+            existing = await asyncio.to_thread(
+                self._sync_check_existing, domain, pattern, element_type, element_desc[:500]
+            )
 
             if existing.data:
-                # Update existing
+                # Update existing (offloaded to thread)
                 entry = existing.data[0]
                 new_confidence = min(1.0, entry["confidence"] + 0.1)
                 new_times = entry["times_seen"] + 1
-                self._supabase.table("site_knowledge") \
-                    .update({
-                        "confidence": new_confidence,
-                        "times_seen": new_times,
-                        "last_seen": datetime.now(timezone.utc).isoformat(),
-                        "interaction_outcome": outcome[:500],
-                    }) \
-                    .eq("id", entry["id"]) \
-                    .execute()
+                await asyncio.to_thread(self._sync_update_existing, entry["id"], {
+                    "confidence": new_confidence,
+                    "times_seen": new_times,
+                    "last_seen": datetime.now(timezone.utc).isoformat(),
+                    "interaction_outcome": outcome[:500],
+                })
             else:
                 # Insert new entry
                 embedding = await self._get_embedding(
@@ -129,7 +147,7 @@ class KnowledgeBase:
                 if embedding is None:
                     return
 
-                self._supabase.table("site_knowledge").insert({
+                await asyncio.to_thread(self._sync_insert_knowledge, {
                     "site_domain": domain,
                     "url_pattern": pattern,
                     "element_type": element_type,
@@ -138,7 +156,7 @@ class KnowledgeBase:
                     "confidence": 0.5,
                     "times_seen": 1,
                     "interaction_outcome": outcome[:500],
-                }).execute()
+                })
 
         except Exception as e:
             self.logger.warning(f"Knowledge record failed: {e}")
@@ -169,11 +187,13 @@ class KnowledgeBase:
             return []
 
         try:
-            result = self._supabase.rpc("match_site_knowledge", {
-                "query_embedding": embedding,
-                "match_domain": domain,
-                "match_count": top_k,
-            }).execute()
+            result = await asyncio.to_thread(
+                lambda: get_thread_supabase_client().rpc("match_site_knowledge", {
+                    "query_embedding": embedding,
+                    "match_domain": domain,
+                    "match_count": top_k,
+                }).execute()
+            )
 
             if not result.data:
                 return []

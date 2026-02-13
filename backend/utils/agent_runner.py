@@ -64,6 +64,7 @@ class PersonaAgent:
         test_id: Optional[str] = None,
         viewport: Optional[Dict[str, Any]] = None,
         reflection_semaphore: Optional[asyncio.Semaphore] = None,
+        vision_semaphore: Optional[asyncio.Semaphore] = None,
         locale: str = "en-US",
         captcha_solver=None,  # CaptchaSolver instance for real-time solving
         pre_solve_data: Optional[Dict[str, Any]] = None,  # pre-solved cookies/tokens (legacy)
@@ -128,6 +129,9 @@ class PersonaAgent:
         self._screenshot_dir: Optional[Path] = None
         self._screenshot_count: int = 0
         self._screenshot_save_interval: int = 2  # Save every 2nd screenshot
+
+        # Bounded fire-and-forget: max 4 concurrent background tasks per agent
+        self._ff_semaphore = asyncio.Semaphore(4)
 
         # Phase 1: Page context extractor for objective DOM signals
         self.page_context_extractor = HybridPageContextExtractor()
@@ -220,7 +224,7 @@ class PersonaAgent:
                     self.vision_faculty = VisionFaculty(
                         openai_client=_openai_client,
                         model=_vis_settings.VISION_MODEL,
-                        semaphore=reflection_semaphore,
+                        semaphore=vision_semaphore,
                     )
                     self.logger.info(f"Vision faculty initialized for {persona.name}")
             except Exception as e:
@@ -317,22 +321,21 @@ class PersonaAgent:
         else:
             goal_text = "Complete the signup process"
 
+        # Cap traits and triggers to control prompt size
+        traits = self.persona.traits[:500] if self.persona.traits else ""
+        triggers_text = ", ".join(self.persona.triggers)[:300]
+
         return f"""
 You are {self.persona.name}, a {self.persona.age}-year-old user at {self.site_url}.
 
 Your goal: {goal_text} — while staying in character as someone with these traits:
-{self.persona.traits}
+{traits}
 
 Your triggers (things that frustrate you):
-{', '.join(self.persona.triggers)}
+{triggers_text}
 
 Start by navigating to {self.site_url} and attempt to {goal_text.lower()}.
 Think out loud about your experience and report any issues you encounter.
-
-IMPORTANT: At EVERY step, you MUST rate your current {self.persona.metric_name} level by including
-[{self.persona.metric_name}: X/10] in your thinking, where X is an integer from 0 to 10.
-0 means no {self.persona.metric_name} at all, 10 means maximum {self.persona.metric_name}.
-This rating must appear in every single response without exception.
 
 CRITICAL BROWSER INTERACTION RULES:
 1. NEVER use the 'dropdown_options' action. Most modern websites use custom dropdown components
@@ -369,29 +372,58 @@ CRITICAL BROWSER INTERACTION RULES:
             if settings.ENABLE_STATE_MANAGER and self.step_count > 0:
                 persona_ctx = self.state_manager.generate_persona_context()
 
-                # SOTA 4.1: Retrieve relevant memories and prepend to context
+                # SOTA 4.1 + 4.6: Retrieve memories and knowledge in parallel
                 memory_ctx = ""
-                if self.embedding_memory and self.step_count > 1:
-                    try:
-                        query = f"Step {self.step_count} navigating {self.site_url}"
-                        if self._last_page_context:
-                            query = f"{query} on page: {self._last_page_context.url}"
-                        memories = await self.embedding_memory.retrieve(query, k=3)
-                        memory_ctx = self.embedding_memory.format_memories_for_prompt(memories)
-                    except Exception as e:
-                        self.logger.warning(f"Memory retrieval failed: {e}")
-
-                # SOTA 4.6: Retrieve relevant knowledge
                 kb_ctx = ""
+
+                # Build coroutines for parallel retrieval
+                memory_coro = None
+                kb_coro = None
+
+                if self.embedding_memory and self.step_count > 1:
+                    query = f"Step {self.step_count} navigating {self.site_url}"
+                    if self._last_page_context:
+                        query = f"{query} on page: {self._last_page_context.url}"
+                    memory_coro = self.embedding_memory.retrieve(query, k=3)
+
+                current_url = self._previous_url or self.site_url
                 if self.knowledge_base and self.step_count > 0:
+                    kb_coro = self.knowledge_base.get_relevant_knowledge(
+                        current_url, self._base_task[:200]
+                    )
+
+                # Run both retrievals in parallel (return_exceptions=True so one
+                # failure doesn't cancel the other)
+                if memory_coro and kb_coro:
+                    results = await asyncio.gather(memory_coro, kb_coro, return_exceptions=True)
+                    memories = results[0] if not isinstance(results[0], Exception) else []
+                    kb_entries = results[1] if not isinstance(results[1], Exception) else []
+                    if isinstance(results[0], Exception):
+                        self.logger.warning(f"Memory retrieval failed: {results[0]}")
+                    if isinstance(results[1], Exception):
+                        self.logger.warning(f"Knowledge retrieval failed: {results[1]}")
+                elif memory_coro:
                     try:
-                        current_url = self._previous_url or self.site_url
-                        kb_entries = await self.knowledge_base.get_relevant_knowledge(
-                            current_url, self._base_task[:200]
-                        )
-                        kb_ctx = self.knowledge_base.format_knowledge_for_prompt(kb_entries)
+                        memories = await memory_coro
                     except Exception as e:
+                        memories = []
+                        self.logger.warning(f"Memory retrieval failed: {e}")
+                    kb_entries = []
+                elif kb_coro:
+                    memories = []
+                    try:
+                        kb_entries = await kb_coro
+                    except Exception as e:
+                        kb_entries = []
                         self.logger.warning(f"Knowledge retrieval failed: {e}")
+                else:
+                    memories = []
+                    kb_entries = []
+
+                if memories:
+                    memory_ctx = self.embedding_memory.format_memories_for_prompt(memories)
+                if kb_entries:
+                    kb_ctx = self.knowledge_base.format_knowledge_for_prompt(kb_entries)
 
                 # SOTA 4.5: Planning — generate/inject plan
                 plan_ctx = ""
@@ -409,6 +441,14 @@ CRITICAL BROWSER INTERACTION RULES:
                     except Exception as e:
                         self.logger.warning(f"Planning failed: {e}")
 
+                # Cap each context section to control prompt token budget
+                if memory_ctx and len(memory_ctx) > 800:
+                    memory_ctx = memory_ctx[:800]
+                if kb_ctx and len(kb_ctx) > 400:
+                    kb_ctx = kb_ctx[:400]
+                if plan_ctx and len(plan_ctx) > 300:
+                    plan_ctx = plan_ctx[:300]
+
                 parts = [self._base_task]
                 if memory_ctx:
                     parts.append(memory_ctx)
@@ -420,7 +460,10 @@ CRITICAL BROWSER INTERACTION RULES:
                     f"--- Current Persona State (Step {self.step_count}) ---\n"
                     f"{persona_ctx}"
                 )
-                agent.message_manager.task = "\n\n".join(parts)
+                assembled = "\n\n".join(parts)
+                if len(assembled) > 12000:
+                    self.logger.warning(f"Task context exceeds budget: {len(assembled)} chars")
+                agent.message_manager.task = assembled
             else:
                 agent.message_manager.task = self._base_task
         except Exception as e:
@@ -526,7 +569,7 @@ CRITICAL BROWSER INTERACTION RULES:
                 ss = state.screenshot
                 if not ss.startswith("data:image"):
                     ss = f"data:image/png;base64,{ss}"
-                screenshot_b64 = self._resize_screenshot(ss)
+                screenshot_b64 = await asyncio.to_thread(self._resize_screenshot, ss)
                 self.logger.info(f"Step {self.step_count}: Screenshot captured ({len(screenshot_b64)} chars after resize)")
         except Exception as e:
             self.logger.warning(f"Step {self.step_count}: Failed to get screenshot from state: {e}")
@@ -541,7 +584,7 @@ CRITICAL BROWSER INTERACTION RULES:
                     if raw_bytes:
                         b64_str = base64.b64encode(raw_bytes).decode('utf-8')
                         raw_data_uri = f"data:image/png;base64,{b64_str}"
-                        screenshot_b64 = self._resize_screenshot(raw_data_uri)
+                        screenshot_b64 = await asyncio.to_thread(self._resize_screenshot, raw_data_uri)
                         del raw_bytes, b64_str, raw_data_uri
             except asyncio.TimeoutError:
                 self.logger.warning(f"Step {self.step_count}: Screenshot fallback timed out (8s)")
@@ -732,10 +775,25 @@ CRITICAL BROWSER INTERACTION RULES:
         # Explicitly free the screenshot string now that it's been sent
         del screenshot_b64
 
+    # ── Bounded fire-and-forget helper ──
+
+    async def _bounded_fire_and_forget(self, coro):
+        """Run a coroutine with backpressure to prevent unbounded task accumulation."""
+        async with self._ff_semaphore:
+            try:
+                await coro
+            except Exception as e:
+                self.logger.warning(f"Background task failed: {e}")
+
     # ── Main pipeline orchestrator ──
 
     async def _on_step_end_impl(self, agent: Agent):
-        """Step-end pipeline: capture -> extract -> metrics -> reflect -> broadcast."""
+        """Step-end pipeline: capture -> extract -> metrics -> reflect -> broadcast.
+
+        Each stage is independently error-isolated so that a failure in one
+        stage (e.g. metrics) doesn't prevent later stages (e.g. broadcast)
+        from running. Stage 5 (broadcast) always fires.
+        """
         self.step_count += 1
 
         # Human-like random delay between actions (anti-bot)
@@ -757,7 +815,7 @@ CRITICAL BROWSER INTERACTION RULES:
 
         settings = get_settings()
 
-        # Stage 1: Capture browser state
+        # Stage 1: Capture browser state (has internal error handling)
         ctx = await self._capture_browser_state(agent)
 
         # CAPTCHA check: Detect and solve CAPTCHAs in real-time
@@ -771,69 +829,74 @@ CRITICAL BROWSER INTERACTION RULES:
             self.logger.warning(f"Step {self.step_count}: CAPTCHA solver not available!")
 
         # Stage 2: Extract page context (Phase 1) — pass pre-fetched URL/title to avoid redundant evaluate()
-        ctx_title = ""
-        if ctx["state"] and hasattr(ctx["state"], "title"):
-            ctx_title = ctx["state"].title or ""
-        await self._extract_page_context(
-            agent, ctx["screenshot_b64"], settings,
-            current_url=ctx["current_url"],
-            current_title=ctx_title,
-        )
+        try:
+            ctx_title = ""
+            if ctx["state"] and hasattr(ctx["state"], "title"):
+                ctx_title = ctx["state"].title or ""
+            await self._extract_page_context(
+                agent, ctx["screenshot_b64"], settings,
+                current_url=ctx["current_url"],
+                current_title=ctx_title,
+            )
+        except Exception as e:
+            self.logger.error(f"Stage 2 (page context) failed: {e}", exc_info=True)
 
-        # Stage 2.5: Vision analysis (SOTA 4.3) — async, not in sync faculty pipeline
-        if self.vision_faculty and ctx["screenshot_b64"]:
-            try:
-                vision_result = await self.vision_faculty.analyze(
-                    ctx["screenshot_b64"], self.step_count
-                )
-                if vision_result and "visual_score" in vision_result:
-                    self.state_manager._faculty_state["vision_score"] = float(vision_result["visual_score"])
-                    # Store vision issues in faculty state for downstream faculties
-                    vision_issues = vision_result.get("issues", [])
-                    if vision_issues:
-                        pending = self.state_manager._faculty_state.setdefault("pending_issues", [])
-                        for vi in vision_issues:
-                            pending.append(f"[Visual] {vi}")
-            except Exception as e:
-                self.logger.warning(f"Step {self.step_count}: Vision analysis error: {e}")
+        # Stage 2.5: Vision analysis (SOTA 4.3)
+        try:
+            if self.vision_faculty and ctx["screenshot_b64"]:
+                if self.vision_faculty.should_analyze(self.step_count, self._last_page_context):
+                    vision_result = await self.vision_faculty.analyze(
+                        ctx["screenshot_b64"], self.step_count
+                    )
+                    if vision_result and "visual_score" in vision_result:
+                        self.state_manager._faculty_state["vision_score"] = float(vision_result["visual_score"])
+                        vision_issues = vision_result.get("issues", [])
+                        if vision_issues:
+                            pending = self.state_manager._faculty_state.setdefault("pending_issues", [])
+                            for vi in vision_issues:
+                                pending.append(f"[Visual] {vi}")
+        except Exception as e:
+            self.logger.error(f"Stage 2.5 (vision) failed: {e}", exc_info=True)
 
-        # Stage 3: Update metrics (Phase 2)
-        issue_detected, emotional_state, parsed_metric = self._update_metrics(
-            ctx["thought"], ctx["action_text"], ctx["current_url"], settings
-        )
+        # Stage 3: Update metrics (Phase 2) — defaults if fails
+        issue_detected, emotional_state, parsed_metric = None, None, None
+        try:
+            issue_detected, emotional_state, parsed_metric = self._update_metrics(
+                ctx["thought"], ctx["action_text"], ctx["current_url"], settings
+            )
+        except Exception as e:
+            self.logger.error(f"Stage 3 (metrics) failed: {e}", exc_info=True)
 
-        # SOTA 4.1: Store memories (fire-and-forget)
+        # Fire-and-forget stores (bounded by _ff_semaphore)
         if self.embedding_memory:
             thought_text = ctx.get("thought", "")
             action_text = ctx.get("action_text", "")
             if thought_text:
-                asyncio.create_task(
+                asyncio.create_task(self._bounded_fire_and_forget(
                     self.embedding_memory.store(thought_text, "thought", self.step_count)
-                )
+                ))
             if action_text:
-                asyncio.create_task(
+                asyncio.create_task(self._bounded_fire_and_forget(
                     self.embedding_memory.store(
                         f"Action: {action_text} on {ctx['current_url']}", "action", self.step_count
                     )
-                )
-            # Batch score importance every 5 steps
+                ))
             if self.step_count % 5 == 0:
-                asyncio.create_task(
+                asyncio.create_task(self._bounded_fire_and_forget(
                     self.embedding_memory.batch_score_importance(self.step_count)
-                )
+                ))
 
-        # SOTA 4.6: Record interaction in knowledge base (fire-and-forget)
         if self.knowledge_base:
             action_text_kb = ctx.get("action_text", "")
             if action_text_kb:
-                asyncio.create_task(
+                asyncio.create_task(self._bounded_fire_and_forget(
                     self.knowledge_base.record_interaction(
                         url=ctx["current_url"],
                         action=action_text_kb,
                         element_desc=action_text_kb[:200],
                         outcome="navigated" if ctx["current_url"] != self._previous_url else "stayed",
                     )
-                )
+                ))
 
         # SOTA 4.5: Track action outcome for planning
         if self.planning_agent:
@@ -843,17 +906,17 @@ CRITICAL BROWSER INTERACTION RULES:
             )
 
         # Stage 4: Reflection (Phase 3)
-        await self._run_reflection(
-            agent, ctx["current_url"], ctx["thought"], parsed_metric, settings
-        )
+        try:
+            await self._run_reflection(
+                agent, ctx["current_url"], ctx["thought"], parsed_metric, settings
+            )
+        except Exception as e:
+            self.logger.error(f"Stage 4 (reflection) failed: {e}", exc_info=True)
 
-        # Update _previous_url AFTER reflection uses it (reflection compares
-        # _previous_url vs current to detect navigation failures). On step 1,
-        # _previous_url is None so the URL check is skipped — first step
-        # always reports action_succeeded=True, which is correct.
+        # Update _previous_url AFTER reflection uses it
         self._previous_url = ctx["current_url"]
 
-        # Stage 5: Broadcast update
+        # Stage 5: Broadcast update (ALWAYS runs — protected by outer _on_step_end try/except)
         await self._broadcast_update(
             agent, ctx["current_url"], ctx["thought"], ctx["evaluation"],
             ctx["memory"], ctx["next_goal"], ctx["action_text"],

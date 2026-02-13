@@ -155,8 +155,11 @@ class TestOrchestrator:
             # Get device emulation profile (Mobile or Desktop)
             device_profile = get_device_profile(test_config.device_profile)
 
-            # Phase 3: Shared reflection semaphore (limits concurrent LLM reflections)
+            # Phase 3: Separate semaphores for reflection and vision
+            # Reflection: limits concurrent LLM reflection calls across agents
             reflection_semaphore = asyncio.Semaphore(2)
+            # Vision: allows up to 3 concurrent vision API calls (3 of 6 agents on even steps)
+            vision_semaphore = asyncio.Semaphore(3)
 
             # Create tasks for parallel execution
             # Each agent gets its own real Chrome process to bypass Cloudflare fingerprinting
@@ -229,6 +232,7 @@ class TestOrchestrator:
                         ai_instruction=test_config.ai_instruction,
                         viewport=device_profile.get("viewport"),
                         reflection_semaphore=reflection_semaphore,
+                        vision_semaphore=vision_semaphore,
                         locale=locale,
                     )
                     tasks.append(task)
@@ -386,6 +390,7 @@ class TestOrchestrator:
         ai_instruction: str = None,
         viewport: dict = None,
         reflection_semaphore: asyncio.Semaphore = None,
+        vision_semaphore: asyncio.Semaphore = None,
         locale: str = "en-US",
     ) -> Dict[str, Any]:
         """
@@ -445,6 +450,7 @@ class TestOrchestrator:
             test_id=test_id,        # Pass test ID for organizing recordings
             viewport=viewport,
             reflection_semaphore=reflection_semaphore,
+            vision_semaphore=vision_semaphore,
             locale=locale,
             captcha_solver=self.captcha_solver,  # Pass solver for real-time solving
             pre_solve_future=pre_solve_future,   # Non-blocking: agent waits up to 5s
