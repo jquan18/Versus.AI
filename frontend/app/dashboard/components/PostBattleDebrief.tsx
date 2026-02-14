@@ -21,8 +21,12 @@ function inferSeverity(issues: string[]): Severity {
 
 export default function PostBattleDebrief({ results, onNewMission }: Readonly<PostBattleDebriefProps>) {
   const router = useRouter();
-  const derivScore = Math.round(results.deriv_completion_rate * 100);
-  const compScore = Math.round(results.competitor_completion_rate * 100);
+  const derivScore = results.deriv_composite_score != null
+    ? Math.round(results.deriv_composite_score)
+    : Math.round(results.deriv_completion_rate * 100);
+  const compScore = results.competitor_composite_score != null
+    ? Math.round(results.competitor_composite_score)
+    : Math.round(results.competitor_completion_rate * 100);
   const isVictory = derivScore >= compScore;
 
   // Fix proposals state — try to load existing proposals on mount
@@ -66,22 +70,33 @@ export default function PostBattleDebrief({ results, onNewMission }: Readonly<Po
     ) ?? null;
   }
 
-  // Compute radar scores from evaluation or use defaults
-  const eval_ = results.evaluation;
+  // Compute radar scores from per-site evaluation, falling back to combined eval
+  const derivEval = results.deriv_evaluation;
+  const compEval = results.competitor_evaluation;
+  const fallbackEval = results.evaluation;
+
   const radarYours = {
-    speed: Math.round((eval_?.completion_rate ?? 0.5) * 100),
-    clarity: Math.round((eval_?.metric_consistency ?? 0.5) * 100),
-    navigation: Math.round((eval_?.behavioral_diversity ?? 0.5) * 100),
-    trust: Math.round((eval_?.persona_distinctiveness ?? 0.5) * 100),
-    accessibility: Math.round(Math.min(100, (eval_?.issue_detection_rate ?? 0.1) * 500)),
+    speed: Math.round((derivEval?.completion_rate ?? fallbackEval?.completion_rate ?? 0.5) * 100),
+    clarity: Math.round((derivEval?.metric_consistency ?? fallbackEval?.metric_consistency ?? 0.5) * 100),
+    navigation: Math.round((derivEval?.behavioral_diversity ?? fallbackEval?.behavioral_diversity ?? 0.5) * 100),
+    trust: Math.round((derivEval?.persona_distinctiveness ?? fallbackEval?.persona_distinctiveness ?? 0.5) * 100),
+    accessibility: Math.round(Math.min(100, (derivEval?.issue_detection_rate ?? fallbackEval?.issue_detection_rate ?? 0.1) * 500)),
   };
-  const radarCompetitor = {
-    speed: Math.round(radarYours.speed * 0.7),
-    clarity: Math.round(radarYours.clarity * 0.75),
-    navigation: Math.round(radarYours.navigation * 0.8),
-    trust: Math.round(radarYours.trust * 0.65),
-    accessibility: Math.round(radarYours.accessibility * 0.6),
-  };
+  const radarCompetitor = compEval
+    ? {
+        speed: Math.round(compEval.completion_rate * 100),
+        clarity: Math.round(compEval.metric_consistency * 100),
+        navigation: Math.round(compEval.behavioral_diversity * 100),
+        trust: Math.round(compEval.persona_distinctiveness * 100),
+        accessibility: Math.round(Math.min(100, compEval.issue_detection_rate * 500)),
+      }
+    : {
+        speed: Math.round(radarYours.speed * 0.7),
+        clarity: Math.round(radarYours.clarity * 0.75),
+        navigation: Math.round(radarYours.navigation * 0.8),
+        trust: Math.round(radarYours.trust * 0.65),
+        accessibility: Math.round(radarYours.accessibility * 0.6),
+      };
 
   return (
     <div className="min-h-screen bg-background">

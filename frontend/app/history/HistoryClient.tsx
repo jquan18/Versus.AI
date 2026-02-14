@@ -17,9 +17,13 @@ interface TestRun {
   ai_instruction: string | null;
   deriv_completion_rate: number;
   competitor_completion_rate: number;
+  deriv_composite_score?: number;
+  competitor_composite_score?: number;
   agent_results: AgentResult[];
   root_causes: RootCause[];
   evaluation: EvaluationMetrics | null;
+  deriv_evaluation?: EvaluationMetrics | null;
+  competitor_evaluation?: EvaluationMetrics | null;
   stopped: boolean;
   started_at: string;
   completed_at: string | null;
@@ -226,8 +230,12 @@ export default function HistoryClient({ testRuns: initialRuns, error }: HistoryC
               (sum, r) => sum + (r.issues_detected?.length ?? 0),
               0
             ) ?? 0;
-            const derivPct = Math.round((run.deriv_completion_rate ?? 0) * 100);
-            const compPct = Math.round((run.competitor_completion_rate ?? 0) * 100);
+            const derivPct = run.deriv_composite_score != null
+              ? Math.round(run.deriv_composite_score)
+              : Math.round((run.deriv_completion_rate ?? 0) * 100);
+            const compPct = run.competitor_composite_score != null
+              ? Math.round(run.competitor_composite_score)
+              : Math.round((run.competitor_completion_rate ?? 0) * 100);
 
             return (
               <div
