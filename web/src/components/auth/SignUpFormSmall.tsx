@@ -98,7 +98,7 @@ export default function SignUpFormSmall() {
                 </button>
               </div>
               <div className="text-xs text-center text-gray-700 dark:text-gray-400">
-                Already have an account? <Link href="/signinbug" className="text-brand-500">Sign In</Link>
+                Already have an account? <Link href="/signinsmall" className="text-brand-500">Sign In</Link>
               </div>
             </div>
           </form>

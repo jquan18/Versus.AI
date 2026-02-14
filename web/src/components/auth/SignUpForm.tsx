@@ -109,8 +109,8 @@ export default function SignUpForm() {
                   setMessage(res.message || "Failed to register");
                   return;
                 }
-                // registration success -> go to signin bug page
-                router.push("/signinbug");
+                // registration success -> go to signin
+                router.push("/signin");
               }}
             >
               <div className="space-y-5">

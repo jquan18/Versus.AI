@@ -110,7 +110,7 @@ export default function SignUpFormBug() {
                   return;
                 }
                 // registration success -> go to signin
-                router.push("/signin");
+                router.push("/signinbug");
               }}
             >
               <div className="space-y-5">
@@ -216,7 +216,7 @@ export default function SignUpFormBug() {
               <p className="text-sm font-normal text-center text-gray-700 dark:text-gray-400 sm:text-start">
                 Already have an account?
                 <Link
-                  href="/signin"
+                  href="/signinbug"
                   className="text-brand-500 hover:text-brand-600 dark:text-brand-400"
                 >
                   Sign In
