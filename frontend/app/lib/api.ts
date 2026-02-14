@@ -303,7 +303,7 @@ export async function getCIRunResults(projectId: string, runId: string) {
 
 export async function triggerCITest(
   projectId: string,
-  ref: string = 'main',
+  ref: string = 'master',
   options?: {
     targets?: import('./types').TestTarget[];
     target_paths?: string[];

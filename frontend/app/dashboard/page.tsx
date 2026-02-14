@@ -60,7 +60,7 @@ export default function Dashboard() {
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
-  const [ciRef, setCiRef] = useState('main');
+  const [ciRef, setCiRef] = useState('master');
   const [ciRepoUrl, setCiRepoUrl] = useState('');
   const [ciTargetPaths, setCiTargetPaths] = useState<string[]>(['/signin']);
   const [ciRun, setCiRun] = useState<CIRun | null>(null);
@@ -461,9 +461,13 @@ export default function Dashboard() {
   // Fallback: if all agents reported is_done but test_complete never arrived,
   // force the transition after a grace period. This handles the case where
   // _finalize_test throws an exception and the test_complete broadcast is lost.
+  // For CI mode, skip this fallback — the CI poll handles completion with full
+  // data (including investigation pipeline results that can take minutes).
   useEffect(() => {
     if (!testRunning || !testId || totalAgents === 0) return;
     if (completedAgents.size < totalAgents) return;
+    // In CI mode the CI poll will provide full results — don't force empty debrief
+    if (runMode === 'ci' && ciPollRef.current) return;
     // All agents done — wait a short grace period for test_complete to arrive
     const timer = setTimeout(() => {
       // Re-check: testRunning may have been cleared by test_complete arriving
@@ -484,7 +488,7 @@ export default function Dashboard() {
       });
     }, 10_000); // 10s grace period for backend finalization
     return () => clearTimeout(timer);
-  }, [testRunning, testId, totalAgents, completedAgents.size]);
+  }, [testRunning, testId, totalAgents, completedAgents.size, runMode]);
 
   // Elapsed timer
   useEffect(() => {

@@ -39,7 +39,7 @@ function ConfigItem({ label, value, ok }: { label: string; value: string; ok: bo
 export default function MissionSummary({
   runMode,
   project = null,
-  ciRef = 'main',
+  ciRef = 'master',
   targets,
   networkProfile,
   deviceProfile,
@@ -91,7 +91,7 @@ export default function MissionSummary({
               />
               <ConfigItem
                 label="Git Ref"
-                value={ciRef || 'main'}
+                value={ciRef || 'master'}
                 ok={!!ciRef?.trim()}
               />
             </>

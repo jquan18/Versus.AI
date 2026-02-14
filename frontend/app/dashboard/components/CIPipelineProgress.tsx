@@ -64,7 +64,7 @@ export default function CIPipelineProgress({
             </div>
             <div className="text-right">
               <span className="text-xs font-mono uppercase tracking-widest text-primary bg-primary/10 border border-primary/30 px-2 py-1 rounded">
-                {ciRef || 'main'}
+                {ciRef || 'master'}
               </span>
             </div>
           </div>

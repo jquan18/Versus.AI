@@ -110,6 +110,49 @@ export default function PostBattleDebrief({ results, onNewMission, project, onGe
     scores: buildRadarScores(tr.evaluation as EvaluationMetrics | null),
   }));
 
+  // If results are essentially empty (investigation pipeline still running), show loading
+  const resultsEmpty = sortedTargets.length === 0 && results.agent_results.length === 0 && results.root_causes.length === 0;
+
+  if (resultsEmpty) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center space-y-6 max-w-md">
+          <div className="relative mx-auto w-20 h-20">
+            <div className="absolute inset-0 rounded-full border-4 border-primary/20" />
+            <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-primary animate-spin" />
+            <div className="absolute inset-0 flex items-center justify-center">
+              <span className="material-icons text-primary text-2xl">psychology</span>
+            </div>
+          </div>
+          <div>
+            <h2 className="text-white font-bold text-lg tracking-wide mb-2">Analyzing Results</h2>
+            <p className="text-text-muted text-sm">
+              {isCIBuild
+                ? 'The investigation pipeline is analyzing your codebase and generating detailed fix proposals. This may take a few minutes…'
+                : 'Processing test results and analyzing root causes…'}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-6 text-xs text-text-faint font-mono">
+            <span className="flex items-center gap-1.5">
+              <span className="material-icons text-xs text-success">check_circle</span>
+              Agents Complete
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="material-icons text-xs text-primary animate-pulse">auto_fix_high</span>
+              Investigating Issues
+            </span>
+          </div>
+          <button
+            onClick={onNewMission}
+            className="text-xs text-text-faint hover:text-text-muted transition underline"
+          >
+            Skip and start new mission
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-background">
       {/* Header Bar */}

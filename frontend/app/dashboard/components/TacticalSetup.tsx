@@ -42,7 +42,7 @@ export default function TacticalSetup({
   projectsError = null,
   selectedProjectId = null,
   onSelectProjectId,
-  ciRef = 'main',
+  ciRef = 'master',
   onCiRefChange,
   ciRepoUrl = '',
   onCiRepoUrlChange,
@@ -445,7 +445,7 @@ export default function TacticalSetup({
                   value={ciRef}
                   onChange={(e) => onCiRefChange?.(e.target.value)}
                   disabled={disabled}
-                  placeholder="main"
+                  placeholder="master"
                   className={`${inputBaseClass} font-mono`}
                 />
               </div>
