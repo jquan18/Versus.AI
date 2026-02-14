@@ -1078,6 +1078,18 @@ Respond with ONLY the summary text, no formatting or labels."""
             return self._FIXED_AGENT_SUMMARIES.get(path)
         return None
 
+    def _is_prototype_test(self, test_config) -> bool:
+        """Check if all targets in the test config are known prototype URLs."""
+        targets = getattr(test_config, 'targets', [])
+        if not targets:
+            return False
+        for t in targets:
+            url = getattr(t, 'url', '') or ''
+            path = self._extract_url_path(url)
+            if not path or path not in self._FIXED_AGENT_SUMMARIES:
+                return False
+        return True
+
     # ── Executive Summary (post-battle narrative) ──
 
     async def _generate_executive_summary(
@@ -1627,17 +1639,22 @@ Respond with ONLY the summary text, no formatting or labels."""
 
         # Run root cause analysis with test_id for storage + monitoring context
         # NOTE: This creates historical_issues records and assigns issue_ids
+        is_prototype = self._is_prototype_test(test_config)
         net_profile_str = test_config.network_profile if hasattr(test_config, 'network_profile') else None
-        try:
-            root_causes = await self.root_cause_analyzer.analyze_issues(
-                all_issues, test_id=test_id, network_profile=net_profile_str,
-                network_errors=all_network_errors if all_network_errors else None,
-                performance_summary=merged_perf_summary,
-                accessibility_summary=merged_a11y_summary,
-            )
-        except Exception as e:
-            self.logger.error(f"Root cause analysis failed: {e}", exc_info=True)
+        if is_prototype:
+            self.logger.info(f"Test {test_id}: Skipping LLM root cause analysis (prototype test)")
             root_causes = []
+        else:
+            try:
+                root_causes = await self.root_cause_analyzer.analyze_issues(
+                    all_issues, test_id=test_id, network_profile=net_profile_str,
+                    network_errors=all_network_errors if all_network_errors else None,
+                    performance_summary=merged_perf_summary,
+                    accessibility_summary=merged_a11y_summary,
+                )
+            except Exception as e:
+                self.logger.error(f"Root cause analysis failed: {e}", exc_info=True)
+                root_causes = []
 
         # Persist CDP evidence to Supabase AFTER root cause analysis
         # (historical_issues records must exist before we can link issue_ids)
@@ -1770,7 +1787,7 @@ Respond with ONLY the summary text, no formatting or labels."""
 
         # ── Post-broadcast: auto-fix generation (slow, runs after frontend is notified) ──
         settings = get_settings()
-        if settings.AUTO_FIX_GENERATION and root_causes:
+        if settings.AUTO_FIX_GENERATION and root_causes and not is_prototype:
             try:
                 severity_threshold = {"P0": 0, "P1": 1, "P2": 2}
                 min_sev = severity_threshold.get(settings.AUTO_FIX_MIN_SEVERITY, 1)
