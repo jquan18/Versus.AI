@@ -182,7 +182,8 @@ async def _start_pipeline(ci_run_id: str, project: dict, github_sha: str):
     """Start the CI build pipeline in the background."""
     try:
         from backend.utils.ci_pipeline import CIPipeline
-        pipeline = CIPipeline()
+        from backend import services as svc
+        pipeline = CIPipeline(notifier=svc.notifier)
         await pipeline.run(ci_run_id, project, github_sha)
     except Exception as e:
         logger.error(f"CI pipeline failed for run {ci_run_id}: {e}", exc_info=True)

@@ -32,13 +32,14 @@ logger = logging.getLogger(__name__)
 class CIPipeline:
     """Clone → Detect → Build → Serve → Test → Cleanup pipeline."""
 
-    def __init__(self):
+    def __init__(self, notifier=None):
         settings = get_settings()
         self._build_timeout = settings.CI_BUILD_TIMEOUT
         self._build_semaphore = asyncio.Semaphore(settings.CI_MAX_CONCURRENT_BUILDS)
         self._work_base = Path(settings.CI_WORK_DIR) if settings.CI_WORK_DIR else Path(tempfile.gettempdir()) / "versus_ci"
         self._work_base.mkdir(parents=True, exist_ok=True)
         self._detector = FrameworkDetector()
+        self._notifier = notifier
 
     async def run(self, ci_run_id: str, project: dict, github_sha: str) -> Optional[Dict[str, Any]]:
         """Execute the full CI pipeline.
@@ -143,6 +144,15 @@ class CIPipeline:
             build_log_parts.append(f"FATAL: {error_msg}")
             self._update_status(ci_run_id, "failed", "\n".join(build_log_parts), error_msg)
             logger.error(f"CI pipeline error: {e}", exc_info=True)
+            # Send error alert
+            if self._notifier:
+                try:
+                    await self._notifier.send_error_alert(
+                        context="CI Pipeline",
+                        error_message=error_msg,
+                    )
+                except Exception:
+                    pass
             return None
 
         finally:
@@ -369,6 +379,14 @@ class CIPipeline:
 
         # Timed out — stop the test gracefully so agents clean up
         logger.warning(f"CI test {test_id} timed out after 20 minutes, stopping")
+        if self._notifier:
+            try:
+                await self._notifier.send_error_alert(
+                    context="CI Pipeline",
+                    error_message=f"Test {test_id} timed out after 20 minutes",
+                )
+            except Exception:
+                pass
         await orchestrator.stop_test(test_id)
 
         # Give it a moment to finalize after stop
@@ -439,6 +457,27 @@ class CIPipeline:
                     )
         except Exception as e:
             logger.warning(f"GitHub reporting failed: {e}")
+
+        # Send Telegram CI alert
+        if self._notifier:
+            try:
+                ci_run = supabase.table("ci_runs").select("*").eq("id", ci_run_id).execute()
+                run_data = ci_run.data[0] if ci_run.data else {}
+                await self._notifier.send_ci_alert(
+                    ci_run_id=ci_run_id,
+                    project_name=project.get("name", project.get("github_repo", "")),
+                    repo=project.get("github_repo", ""),
+                    ref=run_data.get("github_ref", ""),
+                    sha=run_data.get("github_sha", ""),
+                    status=final_status,
+                    deriv_rate=results.get("deriv_completion_rate"),
+                    competitor_rate=results.get("competitor_completion_rate"),
+                    root_causes=results.get("root_causes"),
+                    pr_number=run_data.get("github_pr_number"),
+                    error_message=results.get("error"),
+                )
+            except Exception as e:
+                logger.warning(f"Telegram CI alert failed: {e}")
 
     def _update_status(self, ci_run_id: str, status: str, build_log: str = "", error: str = ""):
         """Update CI run status in Supabase."""
