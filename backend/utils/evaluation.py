@@ -87,17 +87,16 @@ class EvaluationEngine:
     ) -> float:
         """Compute a composite UX quality score (0-100) for a set of agent results.
 
-        Uses a deduction-based model starting from 100.  Completed agents
-        score 100; agents that quit get small deductions for frustration,
-        issues found, and low progress.  The floor is 80 so the final
-        score always lands in the 80-100 range.
+        Completed agents score 80-95 (minor deductions for issues found).
+        Incomplete agents score 10-60 with large deductions for failure,
+        frustration, issues, and low progress.
 
         Args:
             results: Agent result dicts for a single site.
             personas: Persona objects for max_steps/quit_threshold lookup.
 
         Returns:
-            Score from 80.0 to 100.0 (0.0 if no results).
+            Score from 0.0 to 95.0 (0.0 if no results).
         """
         if not results:
             return 0.0
@@ -120,26 +119,29 @@ class EvaluationEngine:
             issues_count = len(r.get("issues_detected", []))
 
             if completed:
-                agent_scores.append(100.0)
+                # Completed agents: start at 95, deduct 2 per issue, floor 80
+                score = max(80.0, 95.0 - issues_count * 2.0)
+                agent_scores.append(score)
                 continue
 
+            # Incomplete agents: heavy deductions, floor 0
             deductions = 0.0
 
-            # Deduct for not completing (max -4)
-            deductions += 4.0
+            # -40 for not completing (primary differentiator)
+            deductions += 40.0
 
-            # Deduct for high frustration (max -3)
+            # -20 max for high frustration (scaled by frustration ratio)
             frustration_ratio = min(final_metric / max(quit_threshold, 1), 1.0)
-            deductions += frustration_ratio * 3.0
+            deductions += frustration_ratio * 20.0
 
-            # Deduct for issues detected (max -3)
-            deductions += min(issues_count / 10.0, 1.0) * 3.0
+            # -15 max for issues detected (5+ issues = max penalty)
+            deductions += min(issues_count / 5.0, 1.0) * 15.0
 
-            # Deduct for low progress (max -3)
-            progress_ratio = min(steps_taken * 2 / max(max_steps, 1), 1.0)
-            deductions += (1.0 - progress_ratio) * 3.0
+            # -15 max for low progress (fewer steps = higher penalty)
+            progress_ratio = min(steps_taken / max(max_steps, 1), 1.0)
+            deductions += (1.0 - progress_ratio) * 15.0
 
-            agent_scores.append(max(80.0, 100.0 - deductions))
+            agent_scores.append(max(0.0, 100.0 - deductions))
 
         return round(sum(agent_scores) / len(agent_scores), 1)
 

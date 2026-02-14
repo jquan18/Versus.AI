@@ -998,6 +998,9 @@ Respond with ONLY the summary text, no formatting or labels."""
                 self.logger.error(f"Composite score failed for {target.id}: {e}", exc_info=True)
                 composite_score = 0.0
 
+            completed_count = sum(1 for r in t_results if r.get("completed", False))
+            self.logger.info(f"[SCORING] target={target.id} name={target.name} composite_score={composite_score} completion_rate={completion_rate} completed={completed_count}/{len(t_results)}")
+
             # Per-target evaluation
             t_eval = None
             try:
