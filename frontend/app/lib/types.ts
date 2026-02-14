@@ -368,7 +368,7 @@ export interface CIRun {
   deriv_completion_rate?: number | null;
   competitor_completion_rate?: number | null;
   root_causes?: RootCause[] | null;
-  agent_results?: AgentResult[] | null;
+  agent_results?: TestCompleteAgentResult[] | null;
   started_at?: string | null;
   completed_at?: string | null;
   error_message?: string | null;

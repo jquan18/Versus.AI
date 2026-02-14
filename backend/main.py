@@ -172,7 +172,6 @@ def _patch_openai_json_parsing():
     logger = logging.getLogger(__name__)
     try:
         import json
-        import re
         from browser_use.llm.openai import chat as openai_chat
         from pydantic import ValidationError
         
@@ -194,6 +193,11 @@ def _patch_openai_json_parsing():
                         # Call the underlying OpenAI API again to get raw response
                         # Use dont_force_structured_output to get raw text
                         normalized_kwargs = normalize_chat_completion_kwargs(self.model, dict(kwargs))
+                        # Some browser_use call paths pass through non-OpenAI kwargs (e.g. CDP session_id).
+                        # OpenAI client will reject unknown kwargs, so strip the common offenders.
+                        normalized_kwargs.pop("session_id", None)
+                        normalized_kwargs.pop("cdp_session_id", None)
+                        normalized_kwargs.pop("cdp_client", None)
                         raw_response = await self.get_client().chat.completions.create(
                             model=self.model,
                             messages=openai_chat.OpenAIMessageSerializer.serialize_messages(messages),
@@ -217,46 +221,53 @@ def _patch_openai_json_parsing():
                                 content = content.split('```')[0]
                         
                         content = content.strip()
+
+                        # Extract the first JSON object even if there's leading/trailing text.
+                        first_brace = content.find('{')
+                        if first_brace > 0:
+                            content = content[first_brace:]
                         
-                        # Find the last valid JSON closing brace
-                        if content.endswith('}'):
-                            # Try parsing as-is
-                            try:
-                                parsed_data = json.loads(content)
+                        # Try parsing as-is first
+                        try:
+                            parsed_data = json.loads(content)
+                            from browser_use.llm.views import ChatInvokeCompletion
+                            parsed = output_format.model_validate(parsed_data)
+                            usage = self._get_usage(raw_response) if hasattr(self, '_get_usage') else None
+                            logger.info("Successfully recovered from JSON trailing characters error")
+                            return ChatInvokeCompletion(
+                                completion=parsed,
+                                usage=usage,
+                                stop_reason=raw_response.choices[0].finish_reason if raw_response.choices else None,
+                            )
+                        except json.JSONDecodeError:
+                            # Find balanced JSON by counting braces, then parse only that slice.
+                            brace_count = 0
+                            start_pos = content.find('{')
+                            if start_pos < 0:
+                                raise
+
+                            last_valid_pos = -1
+                            for i, char in enumerate(content[start_pos:], start=start_pos):
+                                if char == '{':
+                                    brace_count += 1
+                                elif char == '}':
+                                    brace_count -= 1
+                                    if brace_count == 0:
+                                        last_valid_pos = i + 1
+                                        break
+
+                            if last_valid_pos > start_pos:
+                                json_slice = content[start_pos:last_valid_pos]
+                                parsed_data = json.loads(json_slice)
                                 from browser_use.llm.views import ChatInvokeCompletion
                                 parsed = output_format.model_validate(parsed_data)
                                 usage = self._get_usage(raw_response) if hasattr(self, '_get_usage') else None
-                                logger.info("Successfully recovered from JSON trailing characters error")
+                                logger.info("Successfully recovered from JSON trailing characters error (balanced braces)")
                                 return ChatInvokeCompletion(
                                     completion=parsed,
                                     usage=usage,
                                     stop_reason=raw_response.choices[0].finish_reason if raw_response.choices else None,
                                 )
-                            except json.JSONDecodeError:
-                                # Find balanced JSON by counting braces
-                                brace_count = 0
-                                last_valid_pos = -1
-                                for i, char in enumerate(content):
-                                    if char == '{':
-                                        brace_count += 1
-                                    elif char == '}':
-                                        brace_count -= 1
-                                        if brace_count == 0:
-                                            last_valid_pos = i + 1
-                                            break
-                                
-                                if last_valid_pos > 0:
-                                    content = content[:last_valid_pos]
-                                    parsed_data = json.loads(content)
-                                    from browser_use.llm.views import ChatInvokeCompletion
-                                    parsed = output_format.model_validate(parsed_data)
-                                    usage = self._get_usage(raw_response) if hasattr(self, '_get_usage') else None
-                                    logger.info("Successfully recovered from JSON trailing characters error (balanced braces)")
-                                    return ChatInvokeCompletion(
-                                        completion=parsed,
-                                        usage=usage,
-                                        stop_reason=raw_response.choices[0].finish_reason if raw_response.choices else None,
-                                    )
                     except Exception as recovery_error:
                         logger.warning(f"JSON recovery attempt failed: {recovery_error}")
                 

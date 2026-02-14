@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Image from 'next/image';
 import { API_BASE_URL } from '../lib/constants';
-import type { Project, UserInfo } from '../lib/types';
-import { getProjects, getCurrentUser, createProject } from '../lib/api';
+import type { Project, UserInfo, Persona } from '../lib/types';
+import { getProjects, getCurrentUser, createProject, fetchPersonas } from '../lib/api';
 
 export default function ProjectsPage() {
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -12,11 +13,49 @@ export default function ProjectsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [newRepo, setNewRepo] = useState('');
   const [newPath, setNewPath] = useState('/signup');
+  const [newCompetitorUrl, setNewCompetitorUrl] = useState('');
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [personasLoading, setPersonasLoading] = useState(false);
+  const [selectedPersonaIds, setSelectedPersonaIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    if (!showCreate) return;
+
+    let cancelled = false;
+    async function loadPersonas() {
+      setPersonasLoading(true);
+      try {
+        const p = await fetchPersonas();
+        if (cancelled) return;
+        setPersonas(p);
+
+        // Default to all enabled personas (user can uncheck as needed)
+        const enabledIds = p.filter((x) => x.enabled).map((x) => x.id);
+        setSelectedPersonaIds((prev) => (prev.length > 0 ? prev : enabledIds));
+      } catch {
+        // If personas can't be fetched, keep UI usable (no selection)
+        if (!cancelled) setPersonas([]);
+      } finally {
+        if (!cancelled) setPersonasLoading(false);
+      }
+    }
+
+    loadPersonas();
+    return () => {
+      cancelled = true;
+    };
+  }, [showCreate]);
+
+  function togglePersona(id: string) {
+    setSelectedPersonaIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
 
   async function loadData() {
     try {
@@ -36,10 +75,17 @@ export default function ProjectsPage() {
     if (!newRepo) return;
     setCreating(true);
     try {
-      const project = await createProject({ github_repo: newRepo, target_path: newPath });
+      const project = await createProject({
+        github_repo: newRepo,
+        target_path: newPath,
+        competitor_url: newCompetitorUrl.trim() || undefined,
+        enabled_persona_ids: selectedPersonaIds.length > 0 ? selectedPersonaIds : undefined,
+      });
       setProjects([project, ...projects]);
       setShowCreate(false);
       setNewRepo('');
+      setNewCompetitorUrl('');
+      setSelectedPersonaIds([]);
     } catch (err) {
       alert(`Failed to create project: ${err}`);
     } finally {
@@ -87,7 +133,13 @@ export default function ProjectsPage() {
             Live Testing
           </a>
           {user.github_avatar_url && (
-            <img src={user.github_avatar_url} alt="" className="w-8 h-8 rounded-full" />
+            <Image
+              src={user.github_avatar_url}
+              alt=""
+              width={32}
+              height={32}
+              className="w-8 h-8 rounded-full"
+            />
           )}
           <span className="text-sm text-gray-400">{user.github_username}</span>
         </div>
@@ -124,6 +176,49 @@ export default function ProjectsPage() {
                 onChange={(e) => setNewPath(e.target.value)}
                 className="px-3 py-2 bg-gray-800 border border-gray-700 rounded text-white"
               />
+
+              <input
+                type="text"
+                placeholder="Compare against (optional competitor URL)"
+                value={newCompetitorUrl}
+                onChange={(e) => setNewCompetitorUrl(e.target.value)}
+                className="px-3 py-2 bg-gray-800 border border-gray-700 rounded text-white"
+              />
+              <p className="text-xs text-gray-500 -mt-1">
+                Leave blank to self-compare (your app vs itself) and only track regressions over time.
+              </p>
+
+              <div className="mt-1">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-sm text-gray-300">Agents (personas)</p>
+                  {personasLoading && <span className="text-xs text-gray-500">Loading...</span>}
+                </div>
+
+                {personas.length === 0 ? (
+                  <p className="text-xs text-gray-500">No personas loaded. Project will use server defaults.</p>
+                ) : (
+                  <div className="max-h-40 overflow-auto border border-gray-800 rounded-lg">
+                    {personas.map((p) => (
+                      <label
+                        key={p.id}
+                        className={`flex items-center gap-2 px-3 py-2 border-b border-gray-800 last:border-b-0 cursor-pointer hover:bg-gray-800/40 ${
+                          p.enabled ? '' : 'opacity-60'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedPersonaIds.includes(p.id)}
+                          onChange={() => togglePersona(p.id)}
+                          className="accent-blue-600"
+                        />
+                        <span className="text-sm text-gray-200">{p.name}</span>
+                        <span className="text-xs text-gray-500">({p.id})</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="flex gap-2">
                 <button
                   onClick={handleCreate}
@@ -147,7 +242,7 @@ export default function ProjectsPage() {
         {projects.length === 0 ? (
           <div className="text-center py-16 text-gray-500">
             <p className="text-lg mb-2">No projects connected yet</p>
-            <p className="text-sm">Click "Connect Repo" to get started with CI/CD testing</p>
+            <p className="text-sm">Click &quot;Connect Repo&quot; to get started with CI/CD testing</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -161,6 +256,10 @@ export default function ProjectsPage() {
                   <div>
                     <h3 className="font-medium text-lg">{project.name}</h3>
                     <p className="text-sm text-gray-400">{project.github_repo}</p>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Agents: {(project.enabled_persona_ids?.length ?? 0) || 'default'}
+                      {project.competitor_url ? ` • Compare: ${project.competitor_url}` : ' • Compare: self'}
+                    </p>
                   </div>
                   <div className="flex items-center gap-3 text-sm text-gray-500">
                     <span>Path: {project.target_path}</span>
