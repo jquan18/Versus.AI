@@ -4,6 +4,7 @@ list proposals, accept/refuse with pipeline continuation.
 """
 import asyncio
 import logging
+import sys
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -108,15 +109,29 @@ async def _get_repo_info_for_test(test_record: dict) -> tuple[Optional[str], dic
         if not clone_path.exists():
             from backend.utils.github_repo import github_https_clone_url
             clone_url = github_https_clone_url(github_repo)
-            proc = await asyncio.create_subprocess_exec(
-                "git", "clone", "--depth", "1", clone_url, str(clone_path),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _, stderr = await proc.communicate()
-            if proc.returncode != 0:
-                logger.error("Failed to clone %s: %s", github_repo, stderr.decode())
-                return None, {}
+
+            # Use safe helper if available (set by main.py on Windows SelectorEventLoop)
+            _safe_exec = getattr(sys.modules.get(__name__), '_run_subprocess_exec', None)
+            if _safe_exec is not None:
+                _, stderr_bytes, returncode = await _safe_exec(
+                    "git", "clone", "--depth", "1", clone_url, str(clone_path),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                if returncode != 0:
+                    logger.error("Failed to clone %s: %s", github_repo,
+                                 stderr_bytes.decode() if stderr_bytes else "")
+                    return None, {}
+            else:
+                proc = await asyncio.create_subprocess_exec(
+                    "git", "clone", "--depth", "1", clone_url, str(clone_path),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                _, stderr = await proc.communicate()
+                if proc.returncode != 0:
+                    logger.error("Failed to clone %s: %s", github_repo, stderr.decode())
+                    return None, {}
             logger.info("Cloned %s to %s", github_repo, repo_path)
 
         parts = github_repo.split("/")
@@ -250,13 +265,15 @@ async def generate_fixes(
         screenshots_map = _collect_screenshots(test_record)
         proposals = await fix_gen.generate_fixes(root_causes, request.test_id, screenshots_map)
 
-    # Store proposals on the test record
-    test_record["fix_proposals"] = [fp.model_dump(mode="json") for fp in proposals]
+    # Store proposals on the ACTUAL test record in active_tests (not the copy)
+    serialized_proposals = [fp.model_dump(mode="json") for fp in proposals]
+    if request.test_id in orchestrator.active_tests:
+        orchestrator.active_tests[request.test_id]["fix_proposals"] = serialized_proposals
 
     return {
         "test_id": request.test_id,
         "proposals_generated": len(proposals),
-        "proposals": [fp.model_dump(mode="json") for fp in proposals],
+        "proposals": serialized_proposals,
     }
 
 
@@ -334,11 +351,12 @@ async def list_fixes(
     orchestrator: TestOrchestrator = Depends(get_orchestrator),
 ):
     """List fix proposals for a test."""
-    test_record = orchestrator.get_test_status(test_id)
-    if not test_record:
+    # Read directly from active_tests (get_test_status returns a copy)
+    actual_record = orchestrator.active_tests.get(test_id)
+    if not actual_record:
         raise HTTPException(status_code=404, detail=f"Test {test_id} not found")
 
-    proposals = test_record.get("fix_proposals", [])
+    proposals = actual_record.get("fix_proposals", [])
     return {"test_id": test_id, "count": len(proposals), "proposals": proposals}
 
 

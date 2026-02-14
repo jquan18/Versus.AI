@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import type { CIRun } from '../../lib/types';
+import type { CIRun, TestTargetResult } from '../../lib/types';
 import { getProjectRuns } from '../../lib/api';
 
 const PIPELINE_STEPS = ['queued', 'cloning', 'building', 'testing', 'completed'] as const;
@@ -32,6 +32,10 @@ const STATUS_INDEX: Record<string, number> = {
   completed: 4,
   failed: -1,
 };
+
+function scoreForTarget(tr: TestTargetResult): number {
+  return tr.composite_score != null ? Math.round(tr.composite_score) : Math.round(tr.completion_rate * 100);
+}
 
 interface CIPipelineViewProps {
   projectId: string;
@@ -195,8 +199,8 @@ export default function CIPipelineView({ projectId }: CIPipelineViewProps) {
             {Object.values(latestRun.target_results).slice(0, 2).map((tr) => (
               <div key={tr.target_id} className="flex items-center gap-1">
                 <span className="text-text-muted">{tr.target_name || 'Target'}:</span>
-                <span className={tr.completion_rate > 0.5 ? 'text-success font-bold' : 'text-danger font-bold'}>
-                  {(tr.completion_rate * 100).toFixed(0)}%
+                <span className={scoreForTarget(tr) > 50 ? 'text-success font-bold' : 'text-danger font-bold'}>
+                  {scoreForTarget(tr)}%
                 </span>
               </div>
             ))}
@@ -242,9 +246,9 @@ export default function CIPipelineView({ projectId }: CIPipelineViewProps) {
               </div>
               {run.target_results && Object.values(run.target_results)[0] && (
                 <span
-                  className={Object.values(run.target_results)[0].completion_rate > 0.5 ? 'text-success' : 'text-danger'}
+                  className={scoreForTarget(Object.values(run.target_results)[0]) > 50 ? 'text-success' : 'text-danger'}
                 >
-                  {(Object.values(run.target_results)[0].completion_rate * 100).toFixed(0)}%
+                  {scoreForTarget(Object.values(run.target_results)[0])}%
                 </span>
               )}
             </div>

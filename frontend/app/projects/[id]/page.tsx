@@ -3,9 +3,10 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import type { Project, CIRun, Persona } from '../../lib/types';
+import type { Project, CIRun, Persona, TestTargetResult, FixProposal } from '../../lib/types';
 import { fetchPersonas, getProjectRuns, getProjectBranches, triggerCITest, updateProject } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/constants';
+import ActionableInsights from '../../dashboard/components/ActionableInsights';
 
 const STATUS_COLORS: Record<string, string> = {
   queued: 'bg-yellow-500/20 text-yellow-400',
@@ -26,6 +27,10 @@ const STATUS_ICONS: Record<string, string> = {
   completed: '✅',
   failed: '❌',
 };
+
+function scoreForTarget(tr: TestTargetResult): number {
+  return tr.composite_score != null ? Math.round(tr.composite_score) : Math.round(tr.completion_rate * 100);
+}
 
 export default function ProjectDetailPage() {
   const params = useParams();
@@ -49,6 +54,10 @@ export default function ProjectDetailPage() {
   const [invalidTargets, setInvalidTargets] = useState<string[]>([]);
   const [configPersonaIds, setConfigPersonaIds] = useState<string[]>([]);
   const [savingConfig, setSavingConfig] = useState(false);
+
+  // Fix proposal state (keyed by run.id)
+  const [fixProposals, setFixProposals] = useState<Record<string, FixProposal[]>>({});
+  const [allFixesStatus, setAllFixesStatus] = useState<Record<string, 'idle' | 'generating' | 'done'>>({});
 
   const loadRuns = useCallback(async () => {
     if (!projectId) return;
@@ -150,6 +159,52 @@ export default function ProjectDetailPage() {
       cancelled = true;
     };
   }, [projectId, triggerRefTouched]);
+
+  // Auto-load existing fix proposals when a run is expanded
+  const loadedFixRuns = useState<Set<string>>(() => new Set())[0];
+  useEffect(() => {
+    if (!expandedRun) return;
+    if (loadedFixRuns.has(expandedRun)) return;
+    const run = runs.find((r) => r.id === expandedRun);
+    if (!run?.test_id || !run.root_causes?.length) return;
+
+    loadedFixRuns.add(expandedRun);
+    fetch(`${API_BASE_URL}/api/fixes/${run.test_id}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.proposals?.length > 0) {
+          setFixProposals((prev) => ({ ...prev, [run.id]: data.proposals }));
+          setAllFixesStatus((prev) => ({ ...prev, [run.id]: 'done' }));
+        }
+      })
+      .catch(() => {});
+  }, [expandedRun, runs, loadedFixRuns]);
+
+  async function handleGenerateAllFixes(run: CIRun) {
+    if (!run.test_id) return;
+    setAllFixesStatus((prev) => ({ ...prev, [run.id]: 'generating' }));
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/fixes/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ test_id: run.test_id }),
+      });
+      const data = await res.json();
+      if (data.proposals) {
+        setFixProposals((prev) => ({ ...prev, [run.id]: data.proposals }));
+      }
+      setAllFixesStatus((prev) => ({ ...prev, [run.id]: 'done' }));
+    } catch {
+      setAllFixesStatus((prev) => ({ ...prev, [run.id]: 'idle' }));
+    }
+  }
+
+  function findProposalForInsight(runId: string, rootCause: string, component: string): FixProposal | null {
+    const proposals = fixProposals[runId] || [];
+    return proposals.find(
+      (p) => p.affected_component === component || p.issue_text === rootCause,
+    ) ?? null;
+  }
 
   function togglePersona(id: string) {
     setConfigPersonaIds((prev) =>
@@ -422,9 +477,9 @@ export default function ProjectDetailPage() {
                     {Object.values(run.target_results || {}).slice(0, 2).map((tr) => (
                       <span
                         key={tr.target_id}
-                        className={tr.completion_rate > 0.5 ? 'text-green-400' : 'text-red-400'}
+                        className={scoreForTarget(tr) > 50 ? 'text-green-400' : 'text-red-400'}
                       >
-                        {(tr.completion_rate * 100).toFixed(0)}% {tr.target_name || 'Target'}
+                        {scoreForTarget(tr)}% {tr.target_name || 'Target'}
                       </span>
                     ))}
                     <span className="text-gray-600 text-xs">
@@ -482,8 +537,8 @@ export default function ProjectDetailPage() {
                             <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">
                               {tr.target_name || 'Target'}
                             </p>
-                            <p className={`text-2xl font-mono font-bold ${tr.completion_rate > 0.5 ? 'text-green-400' : 'text-red-400'}`}>
-                              {(tr.completion_rate * 100).toFixed(0)}%
+                            <p className={`text-2xl font-mono font-bold ${scoreForTarget(tr) > 50 ? 'text-green-400' : 'text-red-400'}`}>
+                              {scoreForTarget(tr)}%
                             </p>
                             {tr.delta_vs_control != null && (
                               <p className="text-[10px] text-gray-500">Δ {tr.delta_vs_control >= 0 ? '+' : ''}{tr.delta_vs_control.toFixed(1)}</p>
@@ -527,23 +582,51 @@ export default function ProjectDetailPage() {
                       </div>
                     )}
 
-                    {/* Root causes */}
+                    {/* Root causes + Generate Fix */}
                     {run.root_causes && run.root_causes.length > 0 && (
                       <div className="mt-3">
-                        <h4 className="text-sm font-medium text-gray-400 mb-2">Issues Found:</h4>
-                        {run.root_causes.map((rc, i) => (
-                          <div key={i} className="text-sm flex items-start gap-2 mb-1">
-                            <span className={`px-1.5 py-0.5 rounded text-xs font-bold ${
-                              rc.severity === 'P0' ? 'bg-red-500/20 text-red-400' :
-                              rc.severity === 'P1' ? 'bg-orange-500/20 text-orange-400' :
-                              'bg-gray-700 text-gray-400'
-                            }`}>
-                              {rc.severity}
+                        <div className="flex items-center justify-between mb-3">
+                          <h4 className="text-sm font-medium text-gray-400">
+                            Issues Found ({run.root_causes.length})
+                          </h4>
+                          {run.test_id && (allFixesStatus[run.id] ?? 'idle') === 'idle' && (
+                            <button
+                              onClick={() => handleGenerateAllFixes(run)}
+                              className="flex items-center gap-2 px-3 py-1.5 bg-blue-600/20 border border-blue-500/30 text-blue-400 text-xs font-mono font-bold rounded hover:bg-blue-600/30 transition-colors uppercase tracking-wider"
+                            >
+                              <span className="material-icons text-sm">auto_fix_high</span>
+                              Generate All Fixes
+                            </button>
+                          )}
+                          {(allFixesStatus[run.id]) === 'generating' && (
+                            <span className="text-xs font-mono text-blue-400/60 flex items-center gap-2">
+                              <span className="material-icons text-sm animate-spin">autorenew</span>
+                              Generating fixes...
                             </span>
-                            <span className="text-gray-300">{rc.root_cause}</span>
-                            <span className="text-gray-600">({rc.team})</span>
-                          </div>
-                        ))}
+                          )}
+                          {(allFixesStatus[run.id]) === 'done' && (fixProposals[run.id]?.length ?? 0) > 0 && (
+                            <span className="text-xs font-mono text-green-400 flex items-center gap-2">
+                              <span className="material-icons text-sm">check_circle</span>
+                              {fixProposals[run.id].length} fix{fixProposals[run.id].length > 1 ? 'es' : ''} ready
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {run.root_causes.map((rc, i) => (
+                            <ActionableInsights
+                              key={i}
+                              rootCause={rc.root_cause}
+                              team={rc.team}
+                              severity={rc.severity}
+                              affectedComponent={rc.affected_component}
+                              suggestedFix={rc.suggested_fix}
+                              occurrenceCount={rc.occurrence_count}
+                              isRecurring={rc.is_recurring}
+                              testId={run.test_id || ''}
+                              fixProposal={findProposalForInsight(run.id, rc.root_cause, rc.affected_component)}
+                            />
+                          ))}
+                        </div>
                       </div>
                     )}
 
