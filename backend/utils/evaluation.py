@@ -80,6 +80,86 @@ class EvaluationEngine:
 
         return metrics
 
+    @staticmethod
+    def compute_composite_score(
+        results: List[Dict[str, Any]],
+        personas: List[Any],
+    ) -> float:
+        """Compute a composite UX quality score (0-100) for a set of agent results.
+
+        Uses four weighted components from per-agent data:
+          - Progress (0.30): steps_taken / max_steps (completed agents get 1.0)
+          - Calm (0.30): 1 - (final_metric_value / quit_threshold)
+          - Issue-free (0.15): 1 - (issues_count / 5), floored at 0
+          - Completion (0.25): 1 if completed else 0
+
+        Args:
+            results: Agent result dicts for a single site.
+            personas: Persona objects for max_steps/quit_threshold lookup.
+
+        Returns:
+            Score from 0.0 to 100.0.
+        """
+        if not results:
+            return 0.0
+
+        persona_lookup = {p.name: p for p in personas} if personas else {}
+
+        agent_scores = []
+        for r in results:
+            persona = persona_lookup.get(r.get("persona", ""))
+
+            max_steps = 25
+            quit_threshold = 8
+            if persona:
+                max_steps = getattr(persona.browser_config, "max_steps", 25) or 25
+                quit_threshold = getattr(persona, "quit_threshold", 8) or 8
+
+            steps_taken = r.get("steps_taken", 0)
+            final_metric = r.get("final_metric_value", 0)
+            completed = r.get("completed", False)
+            issues_count = len(r.get("issues_detected", []))
+
+            progress = 1.0 if completed else min(steps_taken / max(max_steps, 1), 1.0)
+            calm = 1.0 - min(final_metric / max(quit_threshold, 1), 1.0)
+            issue_free = max(0.0, 1.0 - (issues_count / 5.0))
+            completion = 1.0 if completed else 0.0
+
+            agent_scores.append({
+                "progress": progress,
+                "calm": calm,
+                "issue_free": issue_free,
+                "completion": completion,
+            })
+
+        n = len(agent_scores)
+        avg_progress = sum(s["progress"] for s in agent_scores) / n
+        avg_calm = sum(s["calm"] for s in agent_scores) / n
+        avg_issue_free = sum(s["issue_free"] for s in agent_scores) / n
+        avg_completion = sum(s["completion"] for s in agent_scores) / n
+
+        composite = (
+            0.30 * avg_progress
+            + 0.30 * avg_calm
+            + 0.15 * avg_issue_free
+            + 0.25 * avg_completion
+        )
+
+        return round(composite * 100, 1)
+
+    def evaluate_for_site(self, site_results: List[Dict[str, Any]]) -> EvaluationMetrics:
+        """Compute the 5 evaluation metrics for results from a single site.
+
+        Does NOT persist to Supabase (the combined evaluation handles that).
+        """
+        return EvaluationMetrics(
+            completion_rate=self._compute_completion_rate(site_results),
+            issue_detection_rate=self._compute_issue_detection_rate(site_results),
+            behavioral_diversity=self._compute_behavioral_diversity(site_results),
+            metric_consistency=self._compute_metric_consistency(site_results),
+            persona_distinctiveness=self._compute_persona_distinctiveness(site_results),
+        )
+
     def _compute_completion_rate(self, results: List[Dict]) -> float:
         """Fraction of agents that completed without quitting."""
         if not results:

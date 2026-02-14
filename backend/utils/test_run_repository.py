@@ -71,6 +71,10 @@ class TestRunRepository:
             "agent_results": results.get("agent_results", []),
             "root_causes": results.get("root_causes", []),
             "evaluation": results.get("evaluation"),
+            "deriv_composite_score": results.get("deriv_composite_score"),
+            "competitor_composite_score": results.get("competitor_composite_score"),
+            "deriv_evaluation": results.get("deriv_evaluation"),
+            "competitor_evaluation": results.get("competitor_evaluation"),
             "stopped": results.get("stopped", False),
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
