@@ -331,7 +331,7 @@ class CIPipeline:
         Uses the existing TestOrchestrator to run the actual test.
         """
         from backend import services as svc
-        from backend.models.test_config import TestConfig
+        from backend.models.test_config import TestConfig, TestTarget
 
         orchestrator = svc.orchestrator
         if not orchestrator:
@@ -343,25 +343,31 @@ class CIPipeline:
           # Backward compatible default (older projects without configuration)
           persona_ids = ["margaret_67_retiree"]
 
-        competitor_url = project.get("competitor_url")
-        if competitor_url:
-            competitor_url = self._append_target_path_if_needed(
-                competitor_url,
-                project.get("target_path", "/"),
-            )
+        targets = project.get("targets") or []
+        if targets:
+            targets = [
+                {
+                    **t,
+                    "id": t.get("id") or str(uuid.uuid4())[:8],
+                    "url": self._append_target_path_if_needed(
+                        t.get("url", ""), project.get("target_path", "/")
+                    ),
+                }
+                for t in targets
+            ]
         else:
-            competitor_url = test_url  # Self-compare if no competitor
+            targets = [TestTarget(id="ci_target", url=test_url, name="CI Build").model_dump(mode="json")]
 
         logger.info(
-            f"CI run {ci_run_id}: enabled_persona_ids={persona_ids} competitor_url={competitor_url}"
+            f"CI run {ci_run_id}: enabled_persona_ids={persona_ids} targets={len(targets)}"
         )
 
         # Resolve the project owner's user_id so the test_run is visible via RLS
         project_user_id = project.get("user_id")
 
         config = TestConfig(
-            deriv_url=test_url,
-            competitor_url=competitor_url,
+            targets=[TestTarget(**t) if isinstance(t, dict) else t for t in targets],
+            control_target_id=project.get("control_target_id"),
             network_profile="4G",
             device_profile="Mobile",
             enabled_persona_ids=persona_ids,
@@ -466,10 +472,11 @@ class CIPipeline:
         if not has_results and result_status not in ("completed",):
             update["error_message"] = results.get("error", "Test did not produce results")[:500]
 
-        if results.get("deriv_completion_rate") is not None:
-            update["deriv_completion_rate"] = results["deriv_completion_rate"]
-        if results.get("competitor_completion_rate") is not None:
-            update["competitor_completion_rate"] = results["competitor_completion_rate"]
+        if results.get("target_results") is not None:
+            update["target_results"] = results.get("target_results", {})
+        config_obj = results.get("config")
+        if config_obj and getattr(config_obj, "control_target_id", None):
+            update["control_target_id"] = getattr(config_obj, "control_target_id")
         if results.get("root_causes"):
             root_causes = results["root_causes"]
             update["root_causes"] = [
@@ -514,8 +521,7 @@ class CIPipeline:
                     ref=run_data.get("github_ref", ""),
                     sha=run_data.get("github_sha", ""),
                     status=final_status,
-                    deriv_rate=results.get("deriv_completion_rate"),
-                    competitor_rate=results.get("competitor_completion_rate"),
+                    target_results=results.get("target_results", {}),
                     root_causes=results.get("root_causes"),
                     pr_number=run_data.get("github_pr_number"),
                     error_message=results.get("error"),

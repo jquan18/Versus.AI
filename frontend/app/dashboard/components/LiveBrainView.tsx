@@ -8,6 +8,7 @@ import type {
   FlowPhase,
   PersistedFlowRunState,
   Persona,
+  TestTarget,
 } from '../../lib/types';
 import { normalizeUrl } from '../../lib/utils';
 import SimulatedViewport from './SimulatedViewport';
@@ -28,8 +29,7 @@ type ConsistencyState = 'in_sync' | 'lagging' | 'diverged' | 'stale' | 'pending'
 
 interface LiveBrainViewProps {
   personas: Persona[];
-  derivUrl: string;
-  competitorUrl: string;
+  targets: TestTarget[];
   agentUpdates: Record<string, AgentUpdate>;
   flowEventsByRun: Record<string, FlowEvent[]>;
   persistedRunsById: Record<string, PersistedFlowRunState>;
@@ -37,14 +37,15 @@ interface LiveBrainViewProps {
   testRunning: boolean;
   recoveredFromPersistence: boolean;
   onDismissRecoveryBanner: () => void;
-  onViewLogs: (persona: string, site: string) => void;
+  onViewLogs: (persona: string, site: string, targetId?: string) => void;
 }
 
 interface LaneRunData {
   runId: string;
   persona: string;
   site: string;
-  siteLabel: 'Target Alpha' | 'Target Bravo';
+  siteLabel: string;
+  targetId?: string;
   events: FlowEvent[];
   latestEvent: FlowEvent | null;
   update?: AgentUpdate;
@@ -362,8 +363,7 @@ function BrainInspector({ data }: { data: LaneRunData | null }) {
 
 export default function LiveBrainView({
   personas,
-  derivUrl,
-  competitorUrl,
+  targets,
   agentUpdates,
   flowEventsByRun,
   persistedRunsById,
@@ -374,9 +374,21 @@ export default function LiveBrainView({
   onViewLogs,
 }: LiveBrainViewProps) {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-
-  const normalizedDeriv = normalizeUrl(derivUrl);
-  const normalizedCompetitor = normalizeUrl(competitorUrl);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const targetLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    targets.forEach((t, idx) => {
+      map.set(t.id, t.name?.trim() || `Target ${alphabet[idx] || idx + 1}`);
+    });
+    return map;
+  }, [targets]);
+  const targetByUrl = useMemo(() => {
+    const map = new Map<string, TestTarget>();
+    targets.forEach((t) => {
+      map.set(normalizeUrl(t.url), t);
+    });
+    return map;
+  }, [targets]);
 
   const allRuns = useMemo(() => {
     const runsByKey: Record<string, LaneRunData> = {};
@@ -387,24 +399,28 @@ export default function LiveBrainView({
       const persona = latest?.persona || persistedRunsById[runId]?.run?.persona || 'Unknown Persona';
       const site = latest?.site || persistedRunsById[runId]?.run?.site || '';
       const normalizedSite = normalizeUrl(site);
-      const siteLabel =
-        normalizedSite === normalizedDeriv ? 'Target Alpha' :
-          normalizedSite === normalizedCompetitor ? 'Target Bravo' :
-            'Target Bravo';
-      const updateKey = `${persona}-${normalizeUrl(site)}`;
+      const target = targetByUrl.get(normalizedSite);
+      const targetId = target?.id;
+      const updateKey = targetId ? `${persona}-${targetId}` : `${persona}-${normalizedSite}`;
       const runStatus = latest?.run_status || persistedRunsById[runId]?.run?.status || 'running';
       const phaseStates = computePhaseStates(sorted);
       const summary = latest?.summary || (persistedRunsById[runId]?.run?.terminal_reason ?? 'Awaiting execution...');
       const consistency = getConsistency(latest, persistedRunsById[runId], persistenceSnapshotAtMs, testRunning);
+      const update = agentUpdates[updateKey];
+      const resolvedTargetId = update?.target_id || targetId;
+      const siteLabel = resolvedTargetId
+        ? targetLabelById.get(resolvedTargetId) || 'Target'
+        : (target?.name || 'Target');
 
       runsByKey[runId] = {
         runId,
         persona,
         site,
         siteLabel,
+        targetId: resolvedTargetId,
         events: sorted,
         latestEvent: latest,
-        update: agentUpdates[updateKey],
+        update,
         persisted: persistedRunsById[runId],
         phaseStates,
         runStatus,
@@ -418,19 +434,23 @@ export default function LiveBrainView({
       const persona = persisted.run.persona || 'Unknown Persona';
       const site = persisted.run.site || '';
       const normalizedSite = normalizeUrl(site);
-      const siteLabel =
-        normalizedSite === normalizedDeriv ? 'Target Alpha' :
-          normalizedSite === normalizedCompetitor ? 'Target Bravo' :
-            'Target Bravo';
-      const updateKey = `${persona}-${normalizeUrl(site)}`;
+      const target = targetByUrl.get(normalizedSite);
+      const targetId = target?.id;
+      const updateKey = targetId ? `${persona}-${targetId}` : `${persona}-${normalizedSite}`;
+      const update = agentUpdates[updateKey];
+      const resolvedTargetId = update?.target_id || targetId;
+      const siteLabel = resolvedTargetId
+        ? targetLabelById.get(resolvedTargetId) || 'Target'
+        : (target?.name || 'Target');
       runsByKey[runId] = {
         runId,
         persona,
         site,
         siteLabel,
+        targetId: resolvedTargetId,
         events: [],
         latestEvent: null,
-        update: agentUpdates[updateKey],
+        update,
         persisted,
         phaseStates: {
           plan: 'pending',
@@ -446,22 +466,22 @@ export default function LiveBrainView({
     }
 
     for (const persona of personas) {
-      for (const siteUrl of [derivUrl, competitorUrl]) {
+      for (const [idx, target] of targets.entries()) {
         const keyPersona = persona.name;
-        const normalizedSite = normalizeUrl(siteUrl);
         const exists = Object.values(runsByKey).some(
-          (run) => run.persona === keyPersona && normalizeUrl(run.site) === normalizedSite,
+          (run) => run.persona === keyPersona && run.targetId === target.id,
         );
         if (exists) continue;
 
-        const syntheticRunId = `pending:${persona.id}:${normalizedSite}`;
-        const siteLabel = normalizedSite === normalizedDeriv ? 'Target Alpha' : 'Target Bravo';
-        const updateKey = `${persona.name}-${normalizedSite}`;
+        const syntheticRunId = `pending:${persona.id}:${target.id}`;
+        const siteLabel = target.name?.trim() || `Target ${alphabet[idx] || idx + 1}`;
+        const updateKey = `${persona.name}-${target.id}`;
         runsByKey[syntheticRunId] = {
           runId: syntheticRunId,
           persona: persona.name,
-          site: siteUrl,
+          site: target.url,
           siteLabel,
+          targetId: target.id,
           events: [],
           latestEvent: null,
           update: agentUpdates[updateKey],
@@ -481,10 +501,7 @@ export default function LiveBrainView({
     }
 
     return Object.values(runsByKey).sort((a, b) => a.persona.localeCompare(b.persona));
-  }, [agentUpdates, competitorUrl, derivUrl, flowEventsByRun, normalizedCompetitor, normalizedDeriv, persistedRunsById, personas, persistenceSnapshotAtMs, testRunning]);
-
-  const leftRuns = allRuns.filter((run) => run.siteLabel === 'Target Alpha');
-  const rightRuns = allRuns.filter((run) => run.siteLabel === 'Target Bravo');
+  }, [agentUpdates, flowEventsByRun, persistedRunsById, personas, persistenceSnapshotAtMs, targetByUrl, targetLabelById, targets, testRunning]);
 
   const selected = allRuns.find((run) => run.runId === selectedRunId) || allRuns[0] || null;
   const allEvents = useMemo(() => Object.values(flowEventsByRun).flat(), [flowEventsByRun]);
@@ -527,37 +544,29 @@ export default function LiveBrainView({
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <section className="xl:col-span-4 space-y-3">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="w-5 h-5 rounded bg-primary/20 border border-primary/40 flex items-center justify-center text-[10px] font-mono font-bold text-primary">D</span>
-            <h2 className="text-sm font-bold uppercase tracking-wider text-white">Target Alpha</h2>
-          </div>
-          {leftRuns.map((run) => (
-            <BrainLaneCard
-              key={run.runId}
-              data={run}
-              selected={selected?.runId === run.runId}
-              onSelect={() => setSelectedRunId(run.runId)}
-              onViewLogs={() => onViewLogs(run.persona, run.site)}
-            />
-          ))}
-        </section>
-
-        <section className="xl:col-span-4 space-y-3">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="w-5 h-5 rounded bg-magenta/20 border border-magenta/40 flex items-center justify-center text-[10px] font-mono font-bold text-magenta">C</span>
-            <h2 className="text-sm font-bold uppercase tracking-wider text-white">Target Bravo</h2>
-          </div>
-          {rightRuns.map((run) => (
-            <BrainLaneCard
-              key={run.runId}
-              data={run}
-              selected={selected?.runId === run.runId}
-              onSelect={() => setSelectedRunId(run.runId)}
-              onViewLogs={() => onViewLogs(run.persona, run.site)}
-            />
-          ))}
-        </section>
+        {targets.map((target, idx) => {
+          const label = target.name?.trim() || `Target ${alphabet[idx] || idx + 1}`;
+          const runs = allRuns.filter((run) => run.targetId === target.id);
+          return (
+            <section key={target.id} className="xl:col-span-4 space-y-3">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="w-5 h-5 rounded bg-primary/20 border border-primary/40 flex items-center justify-center text-[10px] font-mono font-bold text-primary">
+                  {alphabet[idx] || idx + 1}
+                </span>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-white">{label}</h2>
+              </div>
+              {runs.map((run) => (
+                <BrainLaneCard
+                  key={run.runId}
+                  data={run}
+                  selected={selected?.runId === run.runId}
+                  onSelect={() => setSelectedRunId(run.runId)}
+                  onViewLogs={() => onViewLogs(run.persona, run.site, run.targetId)}
+                />
+              ))}
+            </section>
+          );
+        })}
 
         <section className="xl:col-span-4">
           <BrainInspector data={selected} />

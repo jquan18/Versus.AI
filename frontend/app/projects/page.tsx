@@ -13,7 +13,7 @@ export default function ProjectsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [newRepo, setNewRepo] = useState('');
   const [newPath, setNewPath] = useState('/signup');
-  const [newCompetitorUrl, setNewCompetitorUrl] = useState('');
+  const [newTargetsText, setNewTargetsText] = useState('');
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [personasLoading, setPersonasLoading] = useState(false);
   const [selectedPersonaIds, setSelectedPersonaIds] = useState<string[]>([]);
@@ -75,16 +75,25 @@ export default function ProjectsPage() {
     if (!newRepo) return;
     setCreating(true);
     try {
+      const targetUrls = newTargetsText
+        .split(',')
+        .map((u) => u.trim())
+        .filter(Boolean);
+      const targets = targetUrls.map((url) => ({
+        id: (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).slice(0, 8),
+        url,
+      }));
+
       const project = await createProject({
         github_repo: newRepo,
         target_path: newPath,
-        competitor_url: newCompetitorUrl.trim() || undefined,
+        targets: targets.length > 0 ? targets : undefined,
         enabled_persona_ids: selectedPersonaIds.length > 0 ? selectedPersonaIds : undefined,
       });
       setProjects([project, ...projects]);
       setShowCreate(false);
       setNewRepo('');
-      setNewCompetitorUrl('');
+      setNewTargetsText('');
       setSelectedPersonaIds([]);
     } catch (err) {
       alert(`Failed to create project: ${err}`);
@@ -179,13 +188,13 @@ export default function ProjectsPage() {
 
               <input
                 type="text"
-                placeholder="Compare against (optional competitor URL)"
-                value={newCompetitorUrl}
-                onChange={(e) => setNewCompetitorUrl(e.target.value)}
+                placeholder="Additional targets (comma-separated URLs)"
+                value={newTargetsText}
+                onChange={(e) => setNewTargetsText(e.target.value)}
                 className="px-3 py-2 bg-gray-800 border border-gray-700 rounded text-white"
               />
               <p className="text-xs text-gray-500 -mt-1">
-                Leave blank to self-compare (your app vs itself) and only track regressions over time.
+                Leave blank to self-compare (only your app). Add competitors or branch previews as needed.
               </p>
 
               <div className="mt-1">
@@ -258,7 +267,9 @@ export default function ProjectsPage() {
                     <p className="text-sm text-gray-400">{project.github_repo}</p>
                     <p className="text-xs text-gray-500 mt-1">
                       Agents: {(project.enabled_persona_ids?.length ?? 0) || 'default'}
-                      {project.competitor_url ? ` • Compare: ${project.competitor_url}` : ' • Compare: self'}
+                      {project.targets && project.targets.length > 0
+                        ? ` • Targets: ${project.targets.length}`
+                        : ' • Compare: self'}
                     </p>
                   </div>
                   <div className="flex items-center gap-3 text-sm text-gray-500">

@@ -115,8 +115,7 @@ async def get_test_status(
         "status": test_record["status"],
         "started_at": test_record["started_at"],
         "completed_at": test_record.get("completed_at"),
-        "deriv_completion_rate": test_record.get("deriv_completion_rate", 0.0),
-        "competitor_completion_rate": test_record.get("competitor_completion_rate", 0.0)
+        "target_results": test_record.get("target_results", {}),
     }
 
 

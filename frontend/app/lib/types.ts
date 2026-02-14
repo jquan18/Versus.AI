@@ -43,11 +43,32 @@ export interface Persona {
 export type NetworkProfile = '4G' | '3G' | 'Slow3G' | 'NoThrottle';
 export type DeviceProfile = 'Mobile' | 'Desktop';
 export type TestStatus = 'pending' | 'running' | 'completed' | 'failed' | 'stopped';
-export type Site = 'deriv' | 'competitor';
+export type Site = string;
+
+export interface TestTarget {
+  id: string;
+  name?: string;
+  url: string;
+  type?: 'url' | 'branch';
+  branch?: string;
+  is_control?: boolean;
+}
+
+export interface TestTargetResult {
+  target_id: string;
+  target_name?: string;
+  url: string;
+  is_control: boolean;
+  completion_rate: number;
+  composite_score?: number;
+  evaluation?: EvaluationMetrics | null;
+  agent_results?: TestCompleteAgentResult[];
+  delta_vs_control?: number;
+}
 
 export interface TestConfig {
-  deriv_url: string;
-  competitor_url: string;
+  targets: TestTarget[];
+  control_target_id?: string;
   network_profile: NetworkProfile;
   device_profile?: DeviceProfile;
   enabled_persona_ids: string[];
@@ -121,6 +142,8 @@ export interface RelatedIssue {
 export interface TestCompleteAgentResult {
   persona: string;
   site: string;
+  target_id?: string;
+  target_name?: string;
   completed: boolean;
   quit_reason?: string | null;
   steps_taken: number;
@@ -148,6 +171,8 @@ export interface AgentUpdate {
   type: 'agent_update';
   persona: string;
   site: string;
+  target_id: string;
+  target_name?: string;
   timestamp: string;
   current_url: string;
   screenshot?: string;
@@ -290,15 +315,10 @@ export interface TestComplete {
   type: 'test_complete';
   test_id: string;
   stopped?: boolean;
-  deriv_completion_rate: number;
-  competitor_completion_rate: number;
-  deriv_composite_score?: number;
-  competitor_composite_score?: number;
+  target_results: Record<string, TestTargetResult>;
   root_causes: RootCause[];
   agent_results: TestCompleteAgentResult[];
   evaluation?: EvaluationMetrics | null;
-  deriv_evaluation?: EvaluationMetrics | null;
-  competitor_evaluation?: EvaluationMetrics | null;
 }
 
 export interface AlertSent {
@@ -348,7 +368,8 @@ export interface Project {
   name: string;
   github_repo: string;
   target_path: string;
-  competitor_url?: string | null;
+  targets?: TestTarget[] | null;
+  control_target_id?: string | null;
   build_command?: string | null;
   start_command?: string | null;
   enabled_persona_ids?: string[] | null;
@@ -369,8 +390,8 @@ export interface CIRun {
   github_pr_number?: number | null;
   status: CIRunStatus;
   build_log?: string | null;
-  deriv_completion_rate?: number | null;
-  competitor_completion_rate?: number | null;
+  target_results?: Record<string, TestTargetResult> | null;
+  control_target_id?: string | null;
   root_causes?: RootCause[] | null;
   agent_results?: TestCompleteAgentResult[] | null;
   started_at?: string | null;

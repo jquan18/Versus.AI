@@ -278,8 +278,11 @@ Content-Type: application/json
 
 ```json
 {
-  "deriv_url": "https://deriv.com/signup",
-  "competitor_url": "https://my.exness.com/accounts/sign-up",
+  "targets": [
+    { "url": "https://deriv.com/signup", "name": "Deriv", "is_control": true },
+    { "url": "https://my.exness.com/accounts/sign-up", "name": "Exness" }
+  ],
+  "control_target_id": null,
   "network_profile": "4G",
   "enabled_persona_ids": [
     "margaret_67_retiree",
@@ -322,8 +325,11 @@ GET /api/tests/{test_id}
   "status": "running",
   "started_at": "2026-02-07T10:00:00Z",
   "config": {
-    "deriv_url": "https://deriv.com/signup",
-    "competitor_url": "https://my.exness.com/accounts/sign-up",
+    "targets": [
+      { "url": "https://deriv.com/signup", "name": "Deriv", "is_control": true },
+      { "url": "https://my.exness.com/accounts/sign-up", "name": "Exness" }
+    ],
+    "control_target_id": null,
     "network_profile": "4G"
   },
   "personas": [...],
@@ -388,7 +394,9 @@ ws.onmessage = (event) => {
   "metric_value": 7,
   "metric_name": "frustration",
   "issue_detected": "Text under 16px detected",
-  "step_number": 12
+  "step_number": 12,
+  "target_id": "abcd1234",
+  "target_name": "Deriv"
 }
 ```
 
@@ -398,8 +406,10 @@ ws.onmessage = (event) => {
 {
   "type": "test_complete",
   "test_id": "550e8400-e29b-41d4-a716-446655440000",
-  "deriv_completion_rate": 0.67,
-  "competitor_completion_rate": 0.33,
+  "target_results": {
+    "abcd1234": { "completion_rate": 0.67, "target_name": "Deriv" },
+    "efgh5678": { "completion_rate": 0.33, "target_name": "Exness" }
+  },
   "root_causes": [...]
 }
 ```
@@ -590,8 +600,10 @@ curl http://localhost:8000/health
 curl -X POST http://localhost:8000/api/tests/start \
   -H "Content-Type: application/json" \
   -d '{
-    "deriv_url": "https://deriv.com/signup",
-    "competitor_url": "https://my.exness.com/accounts/sign-up",
+    "targets": [
+      { "url": "https://deriv.com/signup", "name": "Deriv", "is_control": true },
+      { "url": "https://my.exness.com/accounts/sign-up", "name": "Exness" }
+    ],
     "network_profile": "4G",
     "enabled_persona_ids": ["margaret_67_retiree"]
   }'

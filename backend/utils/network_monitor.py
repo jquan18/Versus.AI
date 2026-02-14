@@ -143,9 +143,9 @@ class NetworkMonitor:
                 session_id=self._session_id,
             )
 
-            self._cdp_client.on("Network.requestWillBeSent", self._on_request)
-            self._cdp_client.on("Network.responseReceived", self._on_response)
-            self._cdp_client.on("Network.loadingFailed", self._on_loading_failed)
+            self._cdp_client.register.Network.requestWillBeSent(self._on_request)
+            self._cdp_client.register.Network.responseReceived(self._on_response)
+            self._cdp_client.register.Network.loadingFailed(self._on_loading_failed)
 
             self._attached = True
             logger.info("NetworkMonitor attached to CDP session")
@@ -167,7 +167,7 @@ class NetworkMonitor:
         except Exception as e:
             logger.debug(f"NetworkMonitor detach error (non-fatal): {e}")
 
-    def _on_request(self, params: dict) -> None:
+    def _on_request(self, params: dict, session_id: Optional[str] = None) -> None:
         """Handle Network.requestWillBeSent — track request start time."""
         request_id = params.get("requestId", "")
         request = params.get("request", {})
@@ -183,7 +183,7 @@ class NetworkMonitor:
                 self._request_methods.pop(k, None)
                 self._request_urls.pop(k, None)
 
-    def _on_response(self, params: dict) -> None:
+    def _on_response(self, params: dict, session_id: Optional[str] = None) -> None:
         """Handle Network.responseReceived — check for HTTP errors."""
         response = params.get("response", {})
         status = response.get("status", 0)
@@ -238,7 +238,7 @@ class NetworkMonitor:
         self._errors.append(error)
         logger.info(f"NetworkMonitor: {error.to_issue_text()}")
 
-    def _on_loading_failed(self, params: dict) -> None:
+    def _on_loading_failed(self, params: dict, session_id: Optional[str] = None) -> None:
         """Handle Network.loadingFailed — catch net::ERR_* errors."""
         error_text = params.get("errorText", "").lower()
         request_id = params.get("requestId", "")

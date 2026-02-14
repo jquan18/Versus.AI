@@ -118,6 +118,8 @@ class PersonaAgent:
         pre_solve_future: Optional[asyncio.Future] = None,  # non-blocking pre-solve future
         auth_cookies: Optional[List[Dict]] = None,  # Google Auth cookies for CAPTCHA bypass
         notifier=None,  # TelegramNotifier for real-time alerts
+        target_id: str = "",  # Multi-target: target ID
+        target_name: Optional[str] = None,  # Multi-target: target display name
     ):
         """
         Initialize PersonaAgent.
@@ -158,6 +160,8 @@ class PersonaAgent:
         self.auth_cookies = auth_cookies
         self._captcha_applied = False
         self.notifier = notifier
+        self.target_id = target_id
+        self.target_name = target_name
         self.ci_project_id: Optional[str] = None  # Set by CI pipeline for visual regression
         self._issue_screenshots: Dict[str, str] = {}  # issue text → base64 screenshot
 
@@ -1058,6 +1062,8 @@ CRITICAL BROWSER INTERACTION RULES:
                     emotional_state=emotional_state.value if emotional_state else None,
                     compressed_progress=self.state_manager.get_compressed_progress() if self._last_page_context else None,
                     objective_metric=self.state_manager.last_objective_metric if self._last_page_context else None,
+                    target_id=self.target_id,
+                    target_name=self.target_name,
                 )
                 await self.websocket_callback(update.model_dump())
             except Exception as e:
@@ -2528,6 +2534,8 @@ CRITICAL BROWSER INTERACTION RULES:
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
+                "target_id": self.target_id,
+                "target_name": self.target_name,
                 "completed": completed,
                 "quit_reason": quit_reason,
                 "steps_taken": self.step_count,
@@ -2687,6 +2695,8 @@ CRITICAL BROWSER INTERACTION RULES:
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
+                "target_id": self.target_id,
+                "target_name": self.target_name,
                 "completed": completed,
                 "quit_reason": "Exceeded quit threshold" if self.should_quit else None,
                 "steps_taken": self.step_count,
@@ -2732,6 +2742,8 @@ CRITICAL BROWSER INTERACTION RULES:
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
+                "target_id": self.target_id,
+                "target_name": self.target_name,
                 "completed": False,
                 "error": str(e),
                 "steps_taken": self.step_count,
@@ -2804,7 +2816,9 @@ CRITICAL BROWSER INTERACTION RULES:
                     issue_detected=None,
                     step_number=self.step_count + 1,
                     thought_history=[e.model_dump() for e in self.thought_history],
-                    is_done=True
+                    is_done=True,
+                    target_id=self.target_id,
+                    target_name=self.target_name,
                 )
                 await self.websocket_callback(update.model_dump())
             except Exception as e:

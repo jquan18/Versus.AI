@@ -37,8 +37,8 @@ class CIRunResponse(BaseModel):
     github_pr_number: Optional[int] = None
     status: str = "queued"
     build_log: Optional[str] = None
-    deriv_completion_rate: Optional[float] = None
-    competitor_completion_rate: Optional[float] = None
+    target_results: Optional[dict] = None
+    control_target_id: Optional[str] = None
     root_causes: Optional[list] = None
     started_at: Optional[str] = None
     completed_at: Optional[str] = None
@@ -47,9 +47,13 @@ class CIRunResponse(BaseModel):
 
 class TriggerRequest(BaseModel):
     ref: str = Field("main", description="Git ref to test (branch, tag, or SHA)")
-    competitor_url: Optional[str] = Field(
+    targets: Optional[List[dict]] = Field(
         None,
-        description="Optional competitor URL to compare against for this run. If omitted, uses project setting or self-compare.",
+        description="Optional target list to compare for this run. If omitted, uses project setting.",
+    )
+    control_target_id: Optional[str] = Field(
+        None,
+        description="Optional control target ID for this run.",
     )
     enabled_persona_ids: Optional[List[str]] = Field(
         None,
@@ -274,8 +278,10 @@ async def trigger_ci_run(
     project = project_result.data[0]
 
     # Apply per-run overrides (do not persist to project)
-    if request.competitor_url is not None:
-        project = {**project, "competitor_url": request.competitor_url}
+    if request.targets is not None:
+        project = {**project, "targets": request.targets}
+    if request.control_target_id is not None:
+        project = {**project, "control_target_id": request.control_target_id}
     if request.enabled_persona_ids is not None:
         project = {**project, "enabled_persona_ids": request.enabled_persona_ids}
 

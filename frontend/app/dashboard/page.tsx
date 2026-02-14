@@ -10,6 +10,7 @@ import type {
   AgentUpdate,
   TestConfig,
   TestComplete,
+  TestTarget,
   AgentThoughtEntry,
   NetworkProfile,
   DeviceProfile,
@@ -74,8 +75,17 @@ export default function Dashboard() {
   const emotionalTimelineRef = useRef<Record<string, Record<number, string>>>({});
 
   // ── Config state ──
-  const [derivUrl, setDerivUrl] = useState('https://deriv.com/signup');
-  const [competitorUrl, setCompetitorUrl] = useState('https://my.exness.com/accounts/sign-up');
+  const buildTarget = (url: string, name?: string): TestTarget => ({
+    id: (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).slice(0, 8),
+    url,
+    name,
+    type: 'url',
+  });
+  const [targets, setTargets] = useState<TestTarget[]>([
+    buildTarget('https://deriv.com/signup', 'Deriv'),
+    buildTarget('https://my.exness.com/accounts/sign-up', 'Competitor'),
+  ]);
+  const [controlTargetId, setControlTargetId] = useState<string | null>(null);
   const [networkProfile, setNetworkProfile] = useState<NetworkProfile>('4G');
   const [deviceProfile, setDeviceProfile] = useState<DeviceProfile>('Mobile');
   const [aiInstruction, setAiInstruction] = useState('Complete the signup/registration process on the website');
@@ -101,7 +111,7 @@ export default function Dashboard() {
   // ── Derived ──
   const enabledPersonas = personas.filter((p) => p.enabled);
   const enabledCount = enabledPersonas.length;
-  const totalAgents = enabledCount * 2;
+  const totalAgents = enabledCount * targets.length;
   const activeAgentCount = Object.keys(agentUpdates).length;
 
   // Determine current view
@@ -176,7 +186,7 @@ export default function Dashboard() {
         const message = JSON.parse(event.data) as WebSocketMessage;
         if (message.type === 'agent_update') {
           const update = message as AgentUpdate;
-          const key = `${update.persona}-${normalizeUrl(update.site)}`;
+          const key = `${update.persona}-${update.target_id}`;
 
           if (update.screenshot) {
             if (!screenshotMapRef.current[key]) {
@@ -242,7 +252,7 @@ export default function Dashboard() {
           setTestResults(completeMessage);
           // mark all known agents as completed
           const allAgentKeys = new Set(
-            Object.keys(agentUpdatesRef.current).map((k) => `${agentUpdatesRef.current[k].persona}-${normalizeUrl(agentUpdatesRef.current[k].site)}`)
+            Object.keys(agentUpdatesRef.current).map((k) => `${agentUpdatesRef.current[k].persona}-${agentUpdatesRef.current[k].target_id}`)
           );
           setCompletedAgents(allAgentKeys);
           completedAgentsRef.current = allAgentKeys;
@@ -342,8 +352,8 @@ export default function Dashboard() {
     }
 
     const config: TestConfig = {
-      deriv_url: derivUrl,
-      competitor_url: competitorUrl,
+      targets,
+      control_target_id: controlTargetId || undefined,
       network_profile: networkProfile,
       device_profile: deviceProfile,
       enabled_persona_ids: enabledPersonaIds,
@@ -386,13 +396,13 @@ export default function Dashboard() {
     }
   };
 
-  const handleViewLogs = (personaName: string, siteUrl: string) => {
-    const agentKey = `${personaName}-${normalizeUrl(siteUrl)}`;
+  const handleViewLogs = (personaName: string, siteUrl: string, targetId?: string) => {
+    const agentKey = `${personaName}-${targetId ?? normalizeUrl(siteUrl)}`;
     const update = agentUpdates[agentKey];
     if (!update?.thought_history?.length) return;
 
-    const normalizedDeriv = normalizeUrl(derivUrl);
-    const siteLabel = agentKey.endsWith(normalizedDeriv) ? 'Target Alpha' : 'Target Bravo';
+    const targetLabel = targets.find((t) => t.id === update.target_id)?.name;
+    const siteLabel = targetLabel || 'Target';
 
     const screenshots = screenshotMapRef.current[agentKey] || {};
     const emotionalTimeline = emotionalTimelineRef.current[agentKey] || {};
@@ -449,7 +459,11 @@ export default function Dashboard() {
     setRecruitModalOpen(false);
   };
 
-  const canStart = enabledCount > 0 && !!aiInstruction.trim() && !!derivUrl.trim() && !!competitorUrl.trim();
+  const canStart =
+    enabledCount > 0 &&
+    !!aiInstruction.trim() &&
+    targets.length > 0 &&
+    targets.every((t) => t.url.trim().length > 0);
 
   // ============================================
   // Render
@@ -470,10 +484,10 @@ export default function Dashboard() {
               {/* Left column: Tactical Setup */}
               <div className="lg:col-span-3">
                 <TacticalSetup
-                  derivUrl={derivUrl}
-                  competitorUrl={competitorUrl}
-                  onDerivUrlChange={setDerivUrl}
-                  onCompetitorUrlChange={setCompetitorUrl}
+                  targets={targets}
+                  onTargetsChange={setTargets}
+                  controlTargetId={controlTargetId}
+                  onControlTargetIdChange={setControlTargetId}
                   networkProfile={networkProfile}
                   onNetworkProfileChange={setNetworkProfile}
                   onDeviceProfileChange={setDeviceProfile}
@@ -503,8 +517,7 @@ export default function Dashboard() {
               {/* Right column: Mission Summary */}
               <div className="lg:col-span-3">
                 <MissionSummary
-                  derivUrl={derivUrl}
-                  competitorUrl={competitorUrl}
+                  targets={targets}
                   networkProfile={networkProfile}
                   deviceProfile={deviceProfile}
                   enabledPersonas={enabledPersonas}
@@ -535,8 +548,7 @@ export default function Dashboard() {
             <LiveBrainView
               agentUpdates={agentUpdates}
               personas={enabledPersonas}
-              derivUrl={derivUrl}
-              competitorUrl={competitorUrl}
+              targets={targets}
               flowEventsByRun={flowEventsByRun}
               persistedRunsById={persistedRunsById}
               persistenceSnapshotAtMs={persistenceSnapshotAtMs}

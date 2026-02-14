@@ -190,18 +190,16 @@ export default function CIPipelineView({ projectId }: CIPipelineViewProps) {
         </div>
 
         {/* Results summary if completed */}
-        {latestRun.status === 'completed' && latestRun.deriv_completion_rate != null && (
+        {latestRun.status === 'completed' && latestRun.target_results && (
           <div className="mt-3 flex items-center gap-4 text-xs">
-            <div className="flex items-center gap-1">
-              <span className="text-text-muted">Completion:</span>
-              <span
-                className={
-                  latestRun.deriv_completion_rate > 0.5 ? 'text-success font-bold' : 'text-danger font-bold'
-                }
-              >
-                {(latestRun.deriv_completion_rate * 100).toFixed(0)}%
-              </span>
-            </div>
+            {Object.values(latestRun.target_results).slice(0, 2).map((tr) => (
+              <div key={tr.target_id} className="flex items-center gap-1">
+                <span className="text-text-muted">{tr.target_name || 'Target'}:</span>
+                <span className={tr.completion_rate > 0.5 ? 'text-success font-bold' : 'text-danger font-bold'}>
+                  {(tr.completion_rate * 100).toFixed(0)}%
+                </span>
+              </div>
+            ))}
             {latestRun.root_causes && latestRun.root_causes.length > 0 && (
               <div className="flex items-center gap-1">
                 <span className="text-text-muted">Issues:</span>
@@ -242,11 +240,11 @@ export default function CIPipelineView({ projectId }: CIPipelineViewProps) {
                 </span>
                 <span className="text-text-faint">{run.status}</span>
               </div>
-              {run.deriv_completion_rate != null && (
+              {run.target_results && Object.values(run.target_results)[0] && (
                 <span
-                  className={run.deriv_completion_rate > 0.5 ? 'text-success' : 'text-danger'}
+                  className={Object.values(run.target_results)[0].completion_rate > 0.5 ? 'text-success' : 'text-danger'}
                 >
-                  {(run.deriv_completion_rate * 100).toFixed(0)}%
+                  {(Object.values(run.target_results)[0].completion_rate * 100).toFixed(0)}%
                 </span>
               )}
             </div>

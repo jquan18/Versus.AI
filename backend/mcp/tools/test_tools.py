@@ -8,28 +8,30 @@ from datetime import datetime
 
 from backend.mcp.server import mcp
 from backend import services
-from backend.models import TestConfig, TestStatus
+from backend.models import TestConfig, TestStatus, TestTarget
 
 
 @mcp.tool()
 async def start_test(
-    deriv_url: str,
-    competitor_url: str,
+    target_urls: list[str],
     enabled_persona_ids: list[str],
+    target_names: Optional[list[str]] = None,
+    control_index: Optional[int] = None,
     network_profile: str = "4G",
     device_profile: str = "Mobile",
     locale: str = "en-US",
     ai_instruction: Optional[str] = None,
 ) -> dict:
-    """Start a competitive test run comparing two signup flows.
+    """Start a competitive test run comparing multiple signup flows.
 
     Launches AI persona agents that navigate both sites simultaneously,
     evaluating UX quality from each persona's perspective.
 
     Args:
-        deriv_url: Primary site signup URL to test.
-        competitor_url: Competitor site signup URL to test.
+        target_urls: List of site signup URLs to test.
         enabled_persona_ids: List of persona IDs to use (e.g. ["margaret_67_retiree"]).
+        target_names: Optional list of display names aligned to target_urls.
+        control_index: Optional index of the control target in target_urls.
         network_profile: Network throttling — "4G", "3G", "Slow3G", or "NoThrottle".
         device_profile: Device emulation — "Mobile", "Desktop", "Tablet", "LowEndAndroid", or "Pixel".
         locale: Browser locale for multi-language testing (e.g. "en-US", "zh-CN").
@@ -42,9 +44,18 @@ async def start_test(
         return {"error": "Backend not initialized — start the server first"}
 
     try:
+        targets: list[TestTarget] = []
+        for idx, url in enumerate(target_urls):
+            name = target_names[idx] if target_names and idx < len(target_names) else None
+            targets.append(TestTarget(id=str(uuid.uuid4())[:8], url=url, name=name))
+
+        control_target_id = None
+        if control_index is not None and 0 <= control_index < len(targets):
+            control_target_id = targets[control_index].id
+
         config = TestConfig(
-            deriv_url=deriv_url,
-            competitor_url=competitor_url,
+            targets=targets,
+            control_target_id=control_target_id,
             enabled_persona_ids=enabled_persona_ids,
             network_profile=network_profile,
             device_profile=device_profile,
@@ -113,8 +124,7 @@ async def get_test_status(test_id: str) -> dict:
         "status": str(record["status"]),
         "started_at": str(record["started_at"]),
         "completed_at": str(record.get("completed_at")) if record.get("completed_at") else None,
-        "deriv_completion_rate": record.get("deriv_completion_rate", 0.0),
-        "competitor_completion_rate": record.get("competitor_completion_rate", 0.0),
+        "target_results": record.get("target_results", {}),
     }
 
 
@@ -147,8 +157,7 @@ async def get_test_results(test_id: str) -> dict:
         "status": str(record["status"]),
         "started_at": str(record["started_at"]),
         "completed_at": str(record.get("completed_at")),
-        "deriv_completion_rate": record.get("deriv_completion_rate", 0.0),
-        "competitor_completion_rate": record.get("competitor_completion_rate", 0.0),
+        "target_results": record.get("target_results", {}),
         "root_causes": [
             rc.model_dump(mode="json") if hasattr(rc, "model_dump") else rc
             for rc in record.get("root_causes", [])
@@ -157,6 +166,8 @@ async def get_test_results(test_id: str) -> dict:
             {
                 "persona": r.get("persona"),
                 "site": r.get("site"),
+                "target_id": r.get("target_id"),
+                "target_name": r.get("target_name"),
                 "completed": r.get("completed", False),
                 "quit_reason": r.get("quit_reason"),
                 "steps_taken": r.get("steps_taken", 0),
@@ -230,8 +241,7 @@ async def get_agent_history(test_id: str, agent_key: str) -> dict:
 
 @mcp.tool()
 async def create_test_schedule(
-    deriv_url: str,
-    competitor_url: str,
+    target_urls: list[str],
     enabled_persona_ids: list[str],
     interval_minutes: int = 60,
     max_runs: int = 24,
@@ -239,14 +249,15 @@ async def create_test_schedule(
     device_profile: str = "Mobile",
     locale: str = "en-US",
     ai_instruction: Optional[str] = None,
+    target_names: Optional[list[str]] = None,
+    control_index: Optional[int] = None,
 ) -> dict:
     """Schedule periodic test runs for 24/7 continuous monitoring.
 
     The first test starts immediately, then repeats at the given interval.
 
     Args:
-        deriv_url: Primary site signup URL.
-        competitor_url: Competitor site signup URL.
+        target_urls: List of site signup URLs to test.
         enabled_persona_ids: Persona IDs to use.
         interval_minutes: Minutes between runs (1-1440).
         max_runs: Maximum number of scheduled runs (1-1000).
@@ -254,6 +265,8 @@ async def create_test_schedule(
         device_profile: Device emulation profile.
         locale: Browser locale.
         ai_instruction: Custom AI instruction.
+        target_names: Optional list of display names aligned to target_urls.
+        control_index: Optional index of the control target in target_urls.
 
     Returns:
         Schedule info with schedule_id.
@@ -262,9 +275,18 @@ async def create_test_schedule(
         return {"error": "Backend not initialized"}
 
     try:
+        targets: list[TestTarget] = []
+        for idx, url in enumerate(target_urls):
+            name = target_names[idx] if target_names and idx < len(target_names) else None
+            targets.append(TestTarget(id=str(uuid.uuid4())[:8], url=url, name=name))
+
+        control_target_id = None
+        if control_index is not None and 0 <= control_index < len(targets):
+            control_target_id = targets[control_index].id
+
         config = TestConfig(
-            deriv_url=deriv_url,
-            competitor_url=competitor_url,
+            targets=targets,
+            control_target_id=control_target_id,
             enabled_persona_ids=enabled_persona_ids,
             network_profile=network_profile,
             device_profile=device_profile,

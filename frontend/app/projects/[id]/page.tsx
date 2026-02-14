@@ -40,7 +40,7 @@ export default function ProjectDetailPage() {
 
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [personasLoading, setPersonasLoading] = useState(false);
-  const [configCompetitorUrl, setConfigCompetitorUrl] = useState('');
+  const [configTargetsText, setConfigTargetsText] = useState('');
   const [configPersonaIds, setConfigPersonaIds] = useState<string[]>([]);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -63,7 +63,8 @@ export default function ProjectDetailPage() {
         if (resp.ok) {
           const p = (await resp.json()) as Project;
           setProject(p);
-          setConfigCompetitorUrl(p.competitor_url || '');
+          const targetUrls = (p.targets || []).map((t) => t.url).filter(Boolean);
+          setConfigTargetsText(targetUrls.join(', '));
           setConfigPersonaIds(p.enabled_persona_ids || []);
         }
         await loadRuns();
@@ -113,12 +114,23 @@ export default function ProjectDetailPage() {
     );
   }
 
+  function buildTargetsFromText(text: string) {
+    const urls = text
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    return urls.map((url, idx) => ({
+      id: (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).slice(0, 8),
+      url,
+    }));
+  }
+
   async function handleSaveConfig() {
     if (!projectId) return;
     setSavingConfig(true);
     try {
       const updated = await updateProject(projectId, {
-        competitor_url: configCompetitorUrl.trim() || undefined,
+        targets: buildTargetsFromText(configTargetsText),
         enabled_persona_ids: configPersonaIds,
       });
       setProject(updated);
@@ -133,7 +145,7 @@ export default function ProjectDetailPage() {
     setTriggering(true);
     try {
       await triggerCITest(projectId, triggerRef, {
-        competitor_url: configCompetitorUrl.trim() || undefined,
+        targets: buildTargetsFromText(configTargetsText),
         enabled_persona_ids: configPersonaIds.length > 0 ? configPersonaIds : undefined,
       });
       await loadRuns();
@@ -185,12 +197,12 @@ export default function ProjectDetailPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs text-gray-500 mb-1">Compare Against (optional competitor URL)</label>
+              <label className="block text-xs text-gray-500 mb-1">Targets (comma-separated URLs)</label>
               <input
                 type="text"
-                value={configCompetitorUrl}
-                onChange={(e) => setConfigCompetitorUrl(e.target.value)}
-                placeholder="https://competitor.example.com"
+                value={configTargetsText}
+                onChange={(e) => setConfigTargetsText(e.target.value)}
+                placeholder="https://competitor.example.com, https://preview.example.com"
                 className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded text-sm text-white"
               />
               <p className="text-[11px] text-gray-600 mt-1">
@@ -282,11 +294,14 @@ export default function ProjectDetailPage() {
                     )}
                   </div>
                   <div className="flex items-center gap-4 text-sm">
-                    {run.deriv_completion_rate != null && (
-                      <span className={run.deriv_completion_rate > 0.5 ? 'text-green-400' : 'text-red-400'}>
-                        {(run.deriv_completion_rate * 100).toFixed(0)}% completion
+                    {Object.values(run.target_results || {}).slice(0, 2).map((tr) => (
+                      <span
+                        key={tr.target_id}
+                        className={tr.completion_rate > 0.5 ? 'text-green-400' : 'text-red-400'}
+                      >
+                        {(tr.completion_rate * 100).toFixed(0)}% {tr.target_name || 'Target'}
                       </span>
-                    )}
+                    ))}
                     <span className="text-gray-600 text-xs">
                       {run.started_at ? new Date(run.started_at).toLocaleString() : ''}
                     </span>
@@ -335,25 +350,21 @@ export default function ProjectDetailPage() {
                     )}
 
                     {/* Completion rates */}
-                    {(run.deriv_completion_rate != null || run.competitor_completion_rate != null) && (
-                      <div className="mt-3 flex items-center gap-6 p-3 bg-gray-800/50 rounded-lg">
-                        <div>
-                          <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">Your App</p>
-                          <p className={`text-2xl font-mono font-bold ${(run.deriv_completion_rate ?? 0) > 0.5 ? 'text-green-400' : 'text-red-400'}`}>
-                            {((run.deriv_completion_rate ?? 0) * 100).toFixed(0)}%
-                          </p>
-                        </div>
-                        {run.competitor_completion_rate != null && (
-                          <>
-                            <span className="text-gray-600 text-sm">vs</span>
-                            <div>
-                              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">Competitor</p>
-                              <p className={`text-2xl font-mono font-bold ${(run.competitor_completion_rate ?? 0) > 0.5 ? 'text-green-400' : 'text-red-400'}`}>
-                                {((run.competitor_completion_rate ?? 0) * 100).toFixed(0)}%
-                              </p>
-                            </div>
-                          </>
-                        )}
+                    {Object.values(run.target_results || {}).length > 0 && (
+                      <div className="mt-3 flex items-center gap-6 p-3 bg-gray-800/50 rounded-lg flex-wrap">
+                        {Object.values(run.target_results || {}).map((tr) => (
+                          <div key={tr.target_id}>
+                            <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">
+                              {tr.target_name || 'Target'}
+                            </p>
+                            <p className={`text-2xl font-mono font-bold ${tr.completion_rate > 0.5 ? 'text-green-400' : 'text-red-400'}`}>
+                              {(tr.completion_rate * 100).toFixed(0)}%
+                            </p>
+                            {tr.delta_vs_control != null && (
+                              <p className="text-[10px] text-gray-500">Δ {tr.delta_vs_control >= 0 ? '+' : ''}{tr.delta_vs_control.toFixed(1)}</p>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     )}
 
