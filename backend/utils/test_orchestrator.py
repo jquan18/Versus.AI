@@ -317,6 +317,19 @@ class TestOrchestrator:
                 if test_id in self.active_tests:
                     self.active_tests[test_id]["status"] = TestStatus.FAILED
                     self.active_tests[test_id]["error"] = str(e)
+            # Broadcast test_complete with error so frontend knows the test ended
+            try:
+                await self.connection_manager.broadcast({
+                    "type": "test_complete",
+                    "test_id": test_id,
+                    "stopped": True,
+                    "target_results": {},
+                    "root_causes": [],
+                    "agent_results": [],
+                    "error": str(e),
+                })
+            except Exception as broadcast_err:
+                self.logger.warning(f"Failed to broadcast test_complete on error: {broadcast_err}")
             # Send error alert
             if self.notifier:
                 asyncio.create_task(self.notifier.send_error_alert(
@@ -940,12 +953,16 @@ Respond with ONLY the summary text, no formatting or labels."""
         personas = test_record.get("personas", [])
 
         targets_payload = [t.model_dump(mode="json") for t in test_config.targets]
-        aggregation = aggregate_by_target(
-            valid_results,
-            targets_payload,
-            control_target_id=test_config.control_target_id,
-        )
-        aggregated_targets = aggregation.get("targets", {})
+        try:
+            aggregation = aggregate_by_target(
+                valid_results,
+                targets_payload,
+                control_target_id=test_config.control_target_id,
+            )
+            aggregated_targets = aggregation.get("targets", {})
+        except Exception as e:
+            self.logger.error(f"Target aggregation failed: {e}", exc_info=True)
+            aggregated_targets = {}
 
         # Group results by target_id
         results_by_target: Dict[str, List[Dict[str, Any]]] = {}
@@ -960,7 +977,11 @@ Respond with ONLY the summary text, no formatting or labels."""
         for target in test_config.targets:
             t_results = results_by_target.get(target.id, [])
             completion_rate = aggregated_targets.get(target.id, {}).get("completion_rate", 0.0)
-            composite_score = EvaluationEngine.compute_composite_score(t_results, personas)
+            try:
+                composite_score = EvaluationEngine.compute_composite_score(t_results, personas)
+            except Exception as e:
+                self.logger.error(f"Composite score failed for {target.id}: {e}", exc_info=True)
+                composite_score = 0.0
 
             # Per-target evaluation
             t_eval = None
@@ -1024,12 +1045,16 @@ Respond with ONLY the summary text, no formatting or labels."""
         # Run root cause analysis with test_id for storage + monitoring context
         # NOTE: This creates historical_issues records and assigns issue_ids
         net_profile_str = test_config.network_profile if hasattr(test_config, 'network_profile') else None
-        root_causes = await self.root_cause_analyzer.analyze_issues(
-            all_issues, test_id=test_id, network_profile=net_profile_str,
-            network_errors=all_network_errors if all_network_errors else None,
-            performance_summary=merged_perf_summary,
-            accessibility_summary=merged_a11y_summary,
-        )
+        try:
+            root_causes = await self.root_cause_analyzer.analyze_issues(
+                all_issues, test_id=test_id, network_profile=net_profile_str,
+                network_errors=all_network_errors if all_network_errors else None,
+                performance_summary=merged_perf_summary,
+                accessibility_summary=merged_a11y_summary,
+            )
+        except Exception as e:
+            self.logger.error(f"Root cause analysis failed: {e}", exc_info=True)
+            root_causes = []
 
         # Persist CDP evidence to Supabase AFTER root cause analysis
         # (historical_issues records must exist before we can link issue_ids)
@@ -1039,7 +1064,79 @@ Respond with ONLY the summary text, no formatting or labels."""
             performance_summary=merged_perf_summary,
         )
 
-        # Auto-generate fix proposals for high-priority issues
+        # Update test record — preserve STOPPED status if test was stopped early
+        if not stopped:
+            test_record["status"] = TestStatus.COMPLETED
+        test_record["completed_at"] = datetime.now(timezone.utc)
+        test_record["agent_results"] = valid_results
+        test_record["target_results"] = target_results
+        test_record["root_causes"] = root_causes
+
+        # SOTA 4.4: Run structured evaluation
+        try:
+            eval_metrics = await self.evaluation_engine.evaluate(
+                test_id, valid_results, test_config,
+                user_id=test_config.user_id if hasattr(test_config, 'user_id') else None,
+            )
+            test_record["evaluation"] = asdict(eval_metrics)
+        except Exception as e:
+            self.logger.error(f"Evaluation failed: {e}", exc_info=True)
+            test_record["evaluation"] = None
+
+        # Persist final results to Supabase
+        try:
+            await self.test_run_repository.finalize_test_run(test_id, {
+                "status": "stopped" if stopped else "completed",
+                "target_results": target_results,
+                "agent_results": [
+                    {
+                        "persona": r.get("persona"),
+                        "site": r.get("site"),
+                        "target_id": r.get("target_id"),
+                        "target_name": r.get("target_name"),
+                        "completed": r.get("completed", False),
+                        "quit_reason": r.get("quit_reason"),
+                        "steps_taken": r.get("steps_taken", 0),
+                        "final_metric_value": r.get("final_metric_value", 0),
+                        "issues_detected": r.get("issues_detected", []),
+                    }
+                    for r in valid_results
+                ],
+                "root_causes": [rc.model_dump() for rc in root_causes],
+                "evaluation": test_record.get("evaluation"),
+                "stopped": stopped,
+            })
+        except Exception as e:
+            self.logger.warning(f"Failed to finalize test run {test_id}: {e}")
+
+        # ── Broadcast test_complete IMMEDIATELY so frontend transitions ──
+        # This MUST happen before slow operations (auto-fix, Telegram) to avoid
+        # the frontend staying stuck on the battle view.
+        _agent_results_payload = [
+            {
+                "persona": r.get("persona"),
+                "site": r.get("site"),
+                "target_id": r.get("target_id"),
+                "target_name": r.get("target_name"),
+                "completed": r.get("completed", False),
+                "quit_reason": r.get("quit_reason"),
+                "steps_taken": r.get("steps_taken", 0),
+                "final_metric_value": r.get("final_metric_value", 0),
+                "issues_detected": r.get("issues_detected", []),
+            }
+            for r in valid_results
+        ]
+        await self.connection_manager.broadcast({
+            "type": "test_complete",
+            "test_id": test_id,
+            "stopped": stopped,
+            "target_results": target_results,
+            "root_causes": [rc.model_dump() for rc in root_causes],
+            "agent_results": _agent_results_payload,
+            "evaluation": test_record.get("evaluation"),
+        })
+
+        # ── Post-broadcast: auto-fix generation (slow, runs after frontend is notified) ──
         settings = get_settings()
         if settings.AUTO_FIX_GENERATION and root_causes:
             try:
@@ -1091,52 +1188,7 @@ Respond with ONLY the summary text, no formatting or labels."""
                 self.logger.error(f"Auto fix generation failed: {e}", exc_info=True)
                 test_record["fix_proposals"] = []
 
-        # Update test record — preserve STOPPED status if test was stopped early
-        if not stopped:
-            test_record["status"] = TestStatus.COMPLETED
-        test_record["completed_at"] = datetime.now(timezone.utc)
-        test_record["agent_results"] = valid_results
-        test_record["target_results"] = target_results
-        test_record["root_causes"] = root_causes
-
-        # SOTA 4.4: Run structured evaluation
-        try:
-            eval_metrics = await self.evaluation_engine.evaluate(
-                test_id, valid_results, test_config,
-                user_id=test_config.user_id if hasattr(test_config, 'user_id') else None,
-            )
-            test_record["evaluation"] = asdict(eval_metrics)
-        except Exception as e:
-            self.logger.error(f"Evaluation failed: {e}", exc_info=True)
-            test_record["evaluation"] = None
-
-        # Persist final results to Supabase
-        try:
-            await self.test_run_repository.finalize_test_run(test_id, {
-                "status": "stopped" if stopped else "completed",
-                "target_results": target_results,
-                "agent_results": [
-                    {
-                        "persona": r.get("persona"),
-                        "site": r.get("site"),
-                        "target_id": r.get("target_id"),
-                        "target_name": r.get("target_name"),
-                        "completed": r.get("completed", False),
-                        "quit_reason": r.get("quit_reason"),
-                        "steps_taken": r.get("steps_taken", 0),
-                        "final_metric_value": r.get("final_metric_value", 0),
-                        "issues_detected": r.get("issues_detected", []),
-                    }
-                    for r in valid_results
-                ],
-                "root_causes": [rc.model_dump() for rc in root_causes],
-                "evaluation": test_record.get("evaluation"),
-                "stopped": stopped,
-            })
-        except Exception as e:
-            self.logger.warning(f"Failed to finalize test run {test_id}: {e}")
-
-        # Send Telegram alerts for root causes + test summary
+        # ── Post-broadcast: Telegram alerts (slow, runs after frontend is notified) ──
         if self.notifier:
             # Collect screenshots from agent instances (saved before del screenshot_b64)
             screenshots_map = self._collect_agent_screenshots(test_id)
@@ -1159,30 +1211,6 @@ Respond with ONLY the summary text, no formatting or labels."""
                 )
             except Exception as e:
                 self.logger.warning(f"Test summary alert failed: {e}")
-
-        # Broadcast final results
-        await self.connection_manager.broadcast({
-            "type": "test_complete",
-            "test_id": test_id,
-            "stopped": stopped,
-            "target_results": target_results,
-            "root_causes": [rc.model_dump() for rc in root_causes],
-            "agent_results": [
-                {
-                    "persona": r.get("persona"),
-                    "site": r.get("site"),
-                    "target_id": r.get("target_id"),
-                    "target_name": r.get("target_name"),
-                    "completed": r.get("completed", False),
-                    "quit_reason": r.get("quit_reason"),
-                    "steps_taken": r.get("steps_taken", 0),
-                    "final_metric_value": r.get("final_metric_value", 0),
-                    "issues_detected": r.get("issues_detected", []),
-                }
-                for r in valid_results
-            ],
-            "evaluation": test_record.get("evaluation"),
-        })
 
         # ── Crash resilience: conditional checkpoint cleanup ──
         # Only clear checkpoints if the website had ZERO issues detected.

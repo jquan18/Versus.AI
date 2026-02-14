@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { apiClient, getProjects, triggerCITest } from '@/app/lib/api';
+import { apiClient, getProjects, triggerCITest, getTestStatus, getTestResults } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
@@ -216,16 +216,14 @@ export default function Dashboard() {
     testIdRef.current = testId;
   }, [testId]);
 
-  // WebSocket connection
+  // WebSocket connection with reconnect + exponential backoff
   useEffect(() => {
-    const ws = new WebSocket(WS_URL);
+    let unmounted = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let backoff = 1000; // start at 1s
+    const MAX_BACKOFF = 15000;
 
-    ws.onopen = () => {
-      console.log('WebSocket connected');
-      setWsConnected(true);
-    };
-
-    ws.onmessage = (event) => {
+    const handleMessage = (event: MessageEvent) => {
       try {
         const message = JSON.parse(event.data) as WebSocketMessage;
         if (message.type === 'agent_update') {
@@ -306,12 +304,105 @@ export default function Dashboard() {
       }
     };
 
-    ws.onerror = () => setWsConnected(false);
-    ws.onclose = () => setWsConnected(false);
+    const connect = () => {
+      if (unmounted) return;
 
-    wsRef.current = ws;
-    return () => { ws.close(); };
+      const ws = new WebSocket(WS_URL);
+
+      ws.onopen = () => {
+        console.log('WebSocket connected');
+        setWsConnected(true);
+        backoff = 1000; // reset backoff on successful connection
+      };
+
+      ws.onmessage = handleMessage;
+
+      ws.onerror = () => {
+        setWsConnected(false);
+      };
+
+      ws.onclose = () => {
+        setWsConnected(false);
+        wsRef.current = null;
+        // Schedule reconnect with exponential backoff
+        if (!unmounted) {
+          console.log(`WebSocket closed, reconnecting in ${backoff}ms...`);
+          reconnectTimer = setTimeout(() => {
+            backoff = Math.min(backoff * 2, MAX_BACKOFF);
+            connect();
+          }, backoff);
+        }
+      };
+
+      wsRef.current = ws;
+    };
+
+    connect();
+
+    return () => {
+      unmounted = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (wsRef.current) {
+        wsRef.current.onclose = null; // prevent reconnect on intentional close
+        wsRef.current.close();
+      }
+    };
   }, []);
+
+  // Polling fallback: when WebSocket is down during a test, poll for completion via REST
+  useEffect(() => {
+    if (!testId || !testRunning || wsConnected) return;
+    let cancelled = false;
+
+    const pollStatus = async () => {
+      try {
+        const statusData = await getTestStatus(testId);
+        if (cancelled) return;
+
+        const st = statusData.status;
+        if (st === 'completed' || st === 'stopped' || st === 'failed') {
+          // Fetch full results
+          try {
+            const fullResults = await getTestResults(testId);
+            if (cancelled) return;
+
+            // Transform REST response into TestComplete shape
+            const testComplete: TestComplete = {
+              type: 'test_complete',
+              test_id: testId,
+              stopped: st === 'stopped',
+              target_results: (fullResults.target_results as Record<string, import('@/app/lib/types').TestTargetResult>) || {},
+              root_causes: (fullResults.root_causes as import('@/app/lib/types').RootCause[]) || [],
+              agent_results: (fullResults.agent_results as import('@/app/lib/types').TestCompleteAgentResult[]) || [],
+              evaluation: (fullResults.evaluation as import('@/app/lib/types').EvaluationMetrics) || null,
+            };
+
+            setTestRunning(false);
+            setTestStopping(false);
+            setTestResults(testComplete);
+            const allAgentKeys = new Set(
+              Object.keys(agentUpdatesRef.current).map((k) => `${agentUpdatesRef.current[k].persona}-${agentUpdatesRef.current[k].target_id}`)
+            );
+            setCompletedAgents(allAgentKeys);
+            completedAgentsRef.current = allAgentKeys;
+          } catch {
+            // Results endpoint may return 400 if still running — ignore
+          }
+        }
+      } catch {
+        // Status endpoint may 404 — ignore and retry next poll
+      }
+    };
+
+    const pollId = setInterval(() => { void pollStatus(); }, 5000);
+    // Also poll immediately
+    void pollStatus();
+
+    return () => {
+      cancelled = true;
+      clearInterval(pollId);
+    };
+  }, [testId, testRunning, wsConnected]);
 
   // Poll thin persistent flow runtime snapshots while a mission is active.
   useEffect(() => {
