@@ -25,7 +25,7 @@ import {
   Header,
   TacticalSetup,
   AgentRoster,
-  MissionSummary,
+  MissionChat,
   BattleHeader,
   LiveBrainView,
   PostBattleDebrief,
@@ -515,16 +515,25 @@ export default function Dashboard() {
                 />
               </div>
 
-              {/* Right column: Mission Summary */}
+              {/* Right column: Mission Control */}
               <div className="lg:col-span-3">
-                <MissionSummary
+                <MissionChat
                   targets={targets}
                   networkProfile={networkProfile}
                   deviceProfile={deviceProfile}
+                  aiInstruction={aiInstruction}
+                  locale={locale}
+                  personas={personas}
                   enabledPersonas={enabledPersonas}
-                  onStartTest={startTest}
                   canStart={canStart}
                   disabled={testRunning}
+                  onTargetsChange={setTargets}
+                  onNetworkProfileChange={setNetworkProfile}
+                  onDeviceProfileChange={setDeviceProfile}
+                  onAiInstructionChange={setAiInstruction}
+                  onLocaleChange={setLocale}
+                  onTogglePersona={togglePersona}
+                  onStartTest={startTest}
                 />
               </div>
             </div>

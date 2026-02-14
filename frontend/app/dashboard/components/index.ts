@@ -14,6 +14,7 @@ export type { LogEntry } from './LogTerminal';
 export { default as TacticalSetup } from './TacticalSetup';
 export { default as AgentRoster } from './AgentRoster';
 export { default as MissionSummary } from './MissionSummary';
+export { default as MissionChat } from './MissionChat';
 
 // ── Live Battle Feed ──
 export { default as BattleHeader } from './BattleHeader';
