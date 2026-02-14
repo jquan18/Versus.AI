@@ -56,11 +56,11 @@ function ToastItem({ toast, onDismiss }: { toast: AlertToastData; onDismiss: (id
     // Animate in
     requestAnimationFrame(() => setVisible(true));
 
-    // Auto-dismiss after 4s
+    // Auto-dismiss after 3s
     const timer = setTimeout(() => {
       setVisible(false);
       setTimeout(() => onDismiss(toast.id), 300);
-    }, 4000);
+    }, 3000);
 
     return () => clearTimeout(timer);
   }, [toast.id, onDismiss]);
@@ -70,7 +70,11 @@ function ToastItem({ toast, onDismiss }: { toast: AlertToastData; onDismiss: (id
 
   return (
     <div
-      className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border backdrop-blur-md shadow-2xl transition-all duration-300 ${colorClass} ${
+      onClick={() => {
+        setVisible(false);
+        setTimeout(() => onDismiss(toast.id), 300);
+      }}
+      className={`pointer-events-auto cursor-pointer flex items-center gap-3 px-4 py-3 rounded-lg border backdrop-blur-md shadow-2xl transition-all duration-300 ${colorClass} ${
         visible ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-8'
       }`}
     >

@@ -6,10 +6,12 @@ from ..models import (
     CaptchaChallenge, CaptchaSolution, CaptchaType, CaptchaProviderName
 )
 
+from backend.utils.openai_compat import token_limit_kwargs
+
 
 class AIVisionProvider(BaseCaptchaProvider):
     """
-    AI Vision provider using LLMs (GPT-4V, Gemini) for image CAPTCHAs.
+    AI Vision provider using LLMs (OpenAI vision-capable models) for image CAPTCHAs.
 
     Last-resort provider. Uses the existing LLMFactory infrastructure
     to solve image-based CAPTCHAs via vision models.
@@ -62,7 +64,7 @@ class AIVisionProvider(BaseCaptchaProvider):
                 img_data = img_data.split(";base64,", 1)[1]
 
             response = await self.llm_client.chat.completions.create(
-                model="gpt-4o",  # or gemini-3-flash with vision
+                model="gpt-4o",
                 messages=[{
                     "role": "user",
                     "content": [
@@ -73,7 +75,7 @@ class AIVisionProvider(BaseCaptchaProvider):
                     ],
                 }],
                 temperature=0.1,
-                max_tokens=100,
+                **token_limit_kwargs("gpt-4o", 100),
             )
 
             answer = response.choices[0].message.content.strip()

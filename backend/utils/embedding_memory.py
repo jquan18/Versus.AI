@@ -10,6 +10,7 @@ from typing import List, Optional
 from openai import AsyncOpenAI
 
 from backend.utils.supabase_client import get_supabase_client, get_thread_supabase_client
+from backend.utils.openai_compat import token_limit_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +195,7 @@ class EmbeddingMemory:
                 model=self.scoring_model,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.0,
-                max_tokens=100,
+                    **token_limit_kwargs(self.scoring_model, 100),
             )
 
             scores_text = response.choices[0].message.content.strip()

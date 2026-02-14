@@ -11,6 +11,8 @@ from typing import Optional, Dict, Any
 
 from openai import AsyncOpenAI
 
+from backend.utils.openai_compat import token_limit_kwargs
+
 logger = logging.getLogger(__name__)
 
 VISION_PROMPT = """Analyze this screenshot for visual UX issues only. Return JSON:
@@ -136,7 +138,7 @@ class VisionFaculty:
                     ],
                 }],
                 temperature=0.1,
-                max_tokens=300,
+                **token_limit_kwargs(self._model, 300),
             )
 
             result_text = response.choices[0].message.content.strip()

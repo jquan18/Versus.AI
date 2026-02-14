@@ -121,7 +121,7 @@ class LLMFactoryTests(unittest.TestCase):
         self.assertNotIn("dont_force_structured_output", llm.kwargs)
         self.assertNotIn("add_schema_to_system_prompt", llm.kwargs)
 
-    def test_create_default_llm_falls_back_to_google_when_openai_paths_unavailable(self):
+    def test_create_default_llm_does_not_fall_back_to_google_when_openai_paths_unavailable(self):
         settings = _SettingsStub(
             primary="official",
             openai_key=None,
@@ -129,11 +129,8 @@ class LLMFactoryTests(unittest.TestCase):
             google_key="gk-google",
         )
         with _factory_with_patches(settings) as factory:
-            llm = factory.create_default_llm()
-
-        self.assertIsInstance(llm, _FakeChatGoogle)
-        self.assertEqual("gk-google", llm.kwargs["api_key"])
-        self.assertEqual("gemini-2.0-flash", llm.kwargs["model"])
+            with self.assertRaises(ValueError):
+                factory.create_default_llm()
 
     def test_create_llm_with_explicit_maynor_url_enables_proxy_compat_mode(self):
         settings = _SettingsStub(

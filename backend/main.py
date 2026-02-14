@@ -190,13 +190,15 @@ def _patch_openai_json_parsing():
                     logger.warning(f"OpenAI JSON parsing failed ({str(e)[:100]}), attempting to clean JSON...")
                     
                     try:
+                        from backend.utils.openai_compat import normalize_chat_completion_kwargs
                         # Call the underlying OpenAI API again to get raw response
                         # Use dont_force_structured_output to get raw text
+                        normalized_kwargs = normalize_chat_completion_kwargs(self.model, dict(kwargs))
                         raw_response = await self.get_client().chat.completions.create(
                             model=self.model,
                             messages=openai_chat.OpenAIMessageSerializer.serialize_messages(messages),
                             temperature=self.temperature,
-                            **kwargs
+                            **normalized_kwargs
                         )
                         
                         if not raw_response.choices or not raw_response.choices[0].message.content:

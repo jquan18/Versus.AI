@@ -1,5 +1,4 @@
-"""
-Root Cause Analyzer - Gemini-powered bug classification and team routing.
+"""Root Cause Analyzer - LLM-powered bug classification and team routing.
 
 Analyzes UX issues detected by personas and classifies them by:
 - Team responsibility (Frontend/Backend/UX/Infrastructure/Mobile)
@@ -18,6 +17,7 @@ from openai import AsyncOpenAI
 from backend.config import get_settings
 from backend.models import RootCause, RelatedIssue
 from backend.utils.issue_repository import IssueRepository
+from backend.utils.openai_compat import token_limit_kwargs
 
 
 # Team → Owner mapping for escalation routing
@@ -351,7 +351,7 @@ Respond with ONLY the JSON object, no additional text.
                 {"role": "user", "content": prompt}
             ],
             temperature=0.3,
-            max_tokens=1024
+            **token_limit_kwargs(self.model_name, 1024),
         )
         response_text = response.choices[0].message.content.strip()
 

@@ -39,14 +39,14 @@ Versus.AI deploys AI agents with distinct personalities (Margaret/accessibility,
 - **Memory Efficient**: Single browser with isolated contexts (~4GB RAM)
 - **Real-time Streaming**: Live updates via WebSocket as agents progress
 - **Network Throttling**: Test under realistic 4G/3G/Slow3G conditions
-- **Root Cause Analysis**: Gemini-powered bug classification with team routing
+- **Root Cause Analysis**: LLM-powered bug classification with team routing
 - **Cancellable Tests**: Stop running tests mid-execution
 
 ### Technology Stack
 
 - **Framework**: FastAPI 0.100+ with WebSocket support
 - **Browser Automation**: browser-use 0.11.0+ (wraps Playwright)
-- **LLM**: Gemini 3 Flash via browser-use ChatGoogle
+- **LLM**: OpenAI-compatible models via browser-use ChatOpenAI (official or Maynor proxy)
 - **Database**: Supabase (PostgreSQL)
 - **Real-time**: WebSocket broadcast to all connected clients
 
@@ -120,7 +120,7 @@ backend/
     ├── persona_prompt_builder.py # System prompt generation
     ├── llm_factory.py          # LLM client factory
     ├── network_profiles.py     # Network throttling configs
-    ├── root_cause_analyzer.py  # Gemini bug classification
+    ├── root_cause_analyzer.py  # Root cause classification
     └── api_key_encryption.py   # Fernet encryption for keys
 ```
 
@@ -133,20 +133,10 @@ backend/
 - Python 3.10+
 - Playwright Chromium browser
 - Supabase account (for persona storage)
-- Google API key (for Gemini)
-
-### Installation
-
-```bash
-# 1. Navigate to backend directory
-cd backend
+- OpenAI API key (or Maynor proxy key)
 
 # 2. Create virtual environment
 python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-
-# 3. Install dependencies
-pip install -r requirements.txt
 
 # 4. Install Playwright browser
 playwright install chromium
@@ -161,10 +151,12 @@ cp .env.example .env
 Create a `.env` file:
 
 ```bash
-# Google API (Required)
-GOOGLE_API_KEY=your_google_api_key_here
-# or legacy:
-GEMINI_API_KEY=your_gemini_api_key_here
+# LLM (Required)
+# Official OpenAI:
+OPENAI_API_KEY=your_openai_api_key_here
+# or Maynor OpenAI-compatible proxy:
+MAYNOR_API_KEY=your_maynor_api_key_here
+PRIMARY_AI_PROVIDER=official  # or maynor
 
 # Supabase (Required)
 SUPABASE_URL=https://your-project.supabase.co
@@ -184,8 +176,8 @@ LOG_LEVEL=INFO         # DEBUG, INFO, WARNING, ERROR, CRITICAL
 LOG_FORMAT=%(asctime)s - %(name)s - %(levelname)s - %(message)s
 
 # LLM Models
-DEFAULT_LLM_MODEL=gemini-3-flash
-ROOT_CAUSE_ANALYSIS_MODEL=gemini-3-flash
+DEFAULT_LLM_MODEL=gpt-5.2
+ROOT_CAUSE_ANALYSIS_MODEL=gpt-5.2
 ```
 
 **Generate Encryption Key:**
@@ -472,13 +464,12 @@ ws.onmessage = (event) => {
 **Responsibilities:**
 
 - Create browser-use compatible LLM clients
-- Support multiple providers (Google, OpenAI, Anthropic, Ollama)
+- Support multiple providers (OpenAI, Anthropic, Ollama)
 - Decrypt encrypted API keys
 - Validate LLM configurations
 
 **Supported Providers:**
 
-- `GOOGLE`: Gemini via ChatGoogle
 - `OPENAI`: GPT via ChatOpenAI
 - `ANTHROPIC`: Claude via ChatAnthropic
 - `OLLAMA`: Local models via ChatOllama
@@ -525,21 +516,23 @@ Uses Pydantic Settings with `@lru_cache`:
 from backend.config import get_settings
 
 settings = get_settings()  # Cached singleton
-api_key = settings.GOOGLE_API_KEY
+api_key = settings.OPENAI_API_KEY or settings.MAYNOR_API_KEY
 ```
 
 ### Available Settings
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `GOOGLE_API_KEY` | str | None | Google Gemini API key |
+| `OPENAI_API_KEY` | str | None | Official OpenAI API key |
+| `MAYNOR_API_KEY` | str | None | Maynor OpenAI-compatible proxy key |
+| `PRIMARY_AI_PROVIDER` | str | official | Preferred provider: official or maynor |
 | `SUPABASE_URL` | str | Required | Supabase project URL |
 | `SUPABASE_ANON_KEY` | str | Required | Supabase anonymous key |
 | `API_KEY_ENCRYPTION_SECRET` | str | Required | Fernet key for encryption |
 | `HEADLESS` | bool | true | Run browser in headless mode |
 | `DEBUG` | bool | false | Enable debug logging |
 | `LOG_LEVEL` | str | INFO | Logging level |
-| `DEFAULT_LLM_MODEL` | str | gemini-3-flash | Default LLM model |
+| `DEFAULT_LLM_MODEL` | str | gpt-5.2 | Default LLM model |
 
 ---
 

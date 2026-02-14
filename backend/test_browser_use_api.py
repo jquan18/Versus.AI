@@ -4,7 +4,7 @@ Run this before implementing Phase 1-5.
 """
 import asyncio
 import os
-from browser_use import Browser, Agent, ChatGoogle
+from browser_use import Browser, Agent, ChatOpenAI
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -18,13 +18,16 @@ async def test_shared_browser():
     await browser.start()
 
     # Get API key from environment
-    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    api_key = os.getenv("OPENAI_API_KEY") or os.getenv("MAYNOR_API_KEY")
     if not api_key:
-        print("✗ No API key found in environment (GEMINI_API_KEY or GOOGLE_API_KEY)")
+        print("✗ No API key found in environment (OPENAI_API_KEY or MAYNOR_API_KEY)")
         await browser.kill()
         return False
 
-    llm = ChatGoogle(model="gemini-2.0-flash-exp", api_key=api_key)
+    # Use an OpenAI-compatible model (official or proxy)
+    model = os.getenv("DEFAULT_LLM_MODEL") or "gpt-4.1-mini"
+    base_url = os.getenv("OPENAI_BASE_URL")  # optional
+    llm = ChatOpenAI(model=model, api_key=api_key, base_url=base_url) if base_url else ChatOpenAI(model=model, api_key=api_key)
 
     try:
         # Test if Agent accepts browser_session parameter
