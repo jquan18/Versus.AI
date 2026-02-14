@@ -625,7 +625,23 @@ export default function Dashboard() {
 
         if (run.status === 'completed') {
           stopCIPoll();
-          // WebSocket / REST fallback handles test completion transition
+
+          // Transform CIRun results → TestComplete and transition to debrief.
+          // The CI backend writes results to Supabase but never broadcasts
+          // test_complete over WebSocket, so we must handle this directly.
+          const testComplete: TestComplete = {
+            type: 'test_complete',
+            test_id: run.test_id || run.id,
+            stopped: false,
+            target_results: run.target_results || {},
+            root_causes: run.root_causes || [],
+            agent_results: run.agent_results || [],
+          };
+
+          setTestRunning(false);
+          setTestStopping(false);
+          setCiPhase('idle');
+          setTestResults(testComplete);
         }
       } catch (err) {
         console.error('CI poll error:', err);
