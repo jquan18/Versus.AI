@@ -143,6 +143,17 @@ export async function stopTest(testId: string): Promise<StopTestResponse> {
 }
 
 /**
+ * Get complete test results (available after test completes/stops/fails).
+ * Used as a polling fallback when WebSocket misses the test_complete message.
+ */
+export async function getTestResults(testId: string): Promise<Record<string, unknown>> {
+  const response = await fetch(`${API_BASE_URL}/api/tests/${testId}/results`, {
+    cache: 'no-store',
+  });
+  return handleResponse<Record<string, unknown>>(response);
+}
+
+/**
  * Get persisted flow runtime state for all runs in a test.
  */
 export async function getFlowRuns(testId: string): Promise<FlowRunsResponse> {
@@ -196,6 +207,8 @@ export const apiClient = {
   getPersonas: fetchPersonas,
   togglePersona,
   startTest,
+  getTestStatus,
+  getTestResults,
   stopTest,
   getFlowRuns,
   generatePersonas,
