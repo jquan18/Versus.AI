@@ -12,8 +12,8 @@
     "description": "Recommended: 3-5x faster, optimized for browser automation"
   },
   "openai": {
-    "base_url": "https://apipro.maynor1024.live/v1",
-    "default_model": "kimi-k2.5",
+    "base_url": "https://api.openai.com/v1",
+    "default_model": "gpt-5.3",
     "supported_models": [
       "gpt-4o",
       "gpt-4o-mini",
@@ -21,21 +21,25 @@
       "gpt-4.1-mini",
       "gpt-4.1-nano",
       "gpt-5",
-      "gpt-5.1",
-      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-5-nano",
+      "o3",
       "o3-mini",
       "o4-mini",
-      "claude-sonnet-4-20250514",
-      "claude-opus-4-20250514",
-      "claude-opus-4-6",
-      "deepseek-chat",
-      "deepseek-r1",
-      "deepseek-v3.1",
-      "deepseek-v3.2"
+      "gpt-5.2",
+      "gpt-5.3"
     ],
     "requires_api_key": true,
     "supports_vision": true,
-    "description": "MaynorAPI proxy - OpenAI compatible, supports 442+ models including GPT, Claude, Gemini, DeepSeek"
+    "description": "Official OpenAI API profile (primary when OPENAI_API_KEY is configured)"
+  },
+  "openai_fallbacks": {
+    "maynor": {
+      "base_url": "https://apipro.maynor1024.live/v1",
+      "default_model": "kimi-k2.5",
+      "supports_vision": true,
+      "description": "Maynor OpenAI-compatible proxy fallback with compatibility-mode structured output"
+    }
   },
   "anthropic": {
     "base_url": "https://api.anthropic.com/v1",

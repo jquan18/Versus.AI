@@ -270,14 +270,10 @@ class PersonaAgent:
         # SOTA: Shared AsyncOpenAI client for embedding memory, KB, and planning
         _openai_client: Optional[Any] = None
         try:
-            _sota_settings = get_settings()
-            _maynor_key = _sota_settings.get_maynor_api_key()
-            if _maynor_key:
-                from openai import AsyncOpenAI
-                _openai_client = AsyncOpenAI(
-                    api_key=_maynor_key,
-                    base_url=_sota_settings.MAYNOR_BASE_URL + "/v1"
-                )
+             from backend.utils.llm_factory import LLMFactory
+             _factory = LLMFactory()
+             _openai_client = _factory.get_primary_async_client()
+             _sota_settings = get_settings()
         except Exception as e:
             self.logger.warning(f"AsyncOpenAI client init failed (non-fatal): {e}")
 

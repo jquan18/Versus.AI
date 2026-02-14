@@ -69,11 +69,7 @@ class TestOrchestrator:
 
         # LLM client for generating summaries (same as root_cause_analyzer)
         settings = get_settings()
-        api_key = settings.get_maynor_api_key()
-        self._summary_llm = AsyncOpenAI(
-            api_key=api_key,
-            base_url=settings.MAYNOR_BASE_URL + "/v1"
-        ) if api_key else None
+        self._summary_llm = self.llm_factory.get_primary_async_client()
         self._summary_model = settings.ROOT_CAUSE_ANALYSIS_MODEL
 
         # Active test tracking
