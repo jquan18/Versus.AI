@@ -774,6 +774,14 @@ Respond with ONLY the summary text, no formatting or labels."""
                 if competitor_results else 0.0
             )
 
+        # Compute composite UX scores (nuanced 0-100)
+        personas = test_record.get("personas", [])
+        deriv_composite_score = EvaluationEngine.compute_composite_score(deriv_results, personas)
+        if is_self_compare:
+            competitor_composite_score = deriv_composite_score
+        else:
+            competitor_composite_score = EvaluationEngine.compute_composite_score(competitor_results, personas)
+
         # Aggregate all issues with reproduction steps and video paths
         all_issues = []
         for result in valid_results:
@@ -847,6 +855,8 @@ Respond with ONLY the summary text, no formatting or labels."""
         test_record["agent_results"] = valid_results
         test_record["deriv_completion_rate"] = deriv_completion_rate
         test_record["competitor_completion_rate"] = competitor_completion_rate
+        test_record["deriv_composite_score"] = deriv_composite_score
+        test_record["competitor_composite_score"] = competitor_composite_score
         test_record["root_causes"] = root_causes
 
         # SOTA 4.4: Run structured evaluation
@@ -859,6 +869,20 @@ Respond with ONLY the summary text, no formatting or labels."""
         except Exception as e:
             self.logger.error(f"Evaluation failed: {e}", exc_info=True)
             test_record["evaluation"] = None
+
+        # Per-site evaluation metrics for radar chart
+        try:
+            deriv_eval = self.evaluation_engine.evaluate_for_site(deriv_results) if deriv_results else None
+            competitor_eval = (
+                self.evaluation_engine.evaluate_for_site(competitor_results)
+                if competitor_results and not is_self_compare else None
+            )
+            test_record["deriv_evaluation"] = asdict(deriv_eval) if deriv_eval else None
+            test_record["competitor_evaluation"] = asdict(competitor_eval) if competitor_eval else None
+        except Exception as e:
+            self.logger.error(f"Per-site evaluation failed: {e}", exc_info=True)
+            test_record["deriv_evaluation"] = None
+            test_record["competitor_evaluation"] = None
 
         # Persist final results to Supabase
         try:
@@ -880,6 +904,10 @@ Respond with ONLY the summary text, no formatting or labels."""
                 ],
                 "root_causes": [rc.model_dump() for rc in root_causes],
                 "evaluation": test_record.get("evaluation"),
+                "deriv_composite_score": deriv_composite_score,
+                "competitor_composite_score": competitor_composite_score,
+                "deriv_evaluation": test_record.get("deriv_evaluation"),
+                "competitor_evaluation": test_record.get("competitor_evaluation"),
                 "stopped": stopped,
             })
         except Exception as e:
@@ -931,6 +959,10 @@ Respond with ONLY the summary text, no formatting or labels."""
                 for r in valid_results
             ],
             "evaluation": test_record.get("evaluation"),
+            "deriv_composite_score": deriv_composite_score,
+            "competitor_composite_score": competitor_composite_score,
+            "deriv_evaluation": test_record.get("deriv_evaluation"),
+            "competitor_evaluation": test_record.get("competitor_evaluation"),
         })
 
     def _collect_agent_screenshots(self, test_id: str) -> Dict[str, str]:

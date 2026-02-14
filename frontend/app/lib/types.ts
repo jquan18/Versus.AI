@@ -292,9 +292,13 @@ export interface TestComplete {
   stopped?: boolean;
   deriv_completion_rate: number;
   competitor_completion_rate: number;
+  deriv_composite_score?: number;
+  competitor_composite_score?: number;
   root_causes: RootCause[];
   agent_results: TestCompleteAgentResult[];
   evaluation?: EvaluationMetrics | null;
+  deriv_evaluation?: EvaluationMetrics | null;
+  competitor_evaluation?: EvaluationMetrics | null;
 }
 
 export interface AlertSent {
