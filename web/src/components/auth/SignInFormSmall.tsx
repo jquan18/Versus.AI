@@ -109,7 +109,7 @@ export default function SignInFormSmall() {
 
             <div className="mt-3">
               <p className="text-xs text-center text-gray-700 dark:text-gray-400">
-                Don&apos;t have an account? <Link href="/signup" className="text-xs text-brand-500">Sign Up</Link>
+                Don&apos;t have an account? <Link href="/signupsmall" className="text-xs text-brand-500">Sign Up</Link>
               </p>
             </div>
           </div>
