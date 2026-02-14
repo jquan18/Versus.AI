@@ -714,6 +714,15 @@ CRITICAL BROWSER INTERACTION RULES:
             self.logger.warning(f"Failed to get browser state: {e}")
             state_error_message = str(e)
 
+        # If we're accidentally at the footer (common on heavy / bot-protected competitor sites),
+        # scroll back to the top so the agent can actually see the signup form.
+        # This is intentionally heuristic and only triggers when we are far down the page AND
+        # the likely signup inputs are not currently visible in the viewport.
+        try:
+            await self._maybe_scroll_to_top_if_stuck(agent, current_url)
+        except Exception as e:
+            self.logger.debug(f"Step {self.step_count}: Scroll-to-top heuristic skipped: {e}")
+
         # Extract thought from agent's last reasoning
         thought = "Processing..."
         evaluation = ""
@@ -802,6 +811,86 @@ CRITICAL BROWSER INTERACTION RULES:
             "action_text": action_text,
             "screenshot_b64": screenshot_b64,
         }
+
+        async def _maybe_scroll_to_top_if_stuck(self, agent: Agent, current_url: str) -> None:
+                """Heuristic to avoid AFK loops when competitor page opens at the footer.
+
+                Some competitor sites can load/scoll to the bottom (cookie banners, locale scripts,
+                focus jumps, etc.). If the agent keeps issuing `scroll` actions, browser-use defaults
+                to scrolling DOWN, which makes it worse.
+
+                We detect a "footer-like" situation (scrolled far down, while signup inputs exist but
+                are not in the current viewport) and force `window.scrollTo(0, 0)`.
+                """
+                if not agent.browser_session:
+                        return
+                if not current_url or current_url == "about:blank":
+                        return
+
+                page = await agent.browser_session.get_current_page()
+                if not page:
+                        return
+
+                js = """
+() => {
+    const scrollY = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+    const innerHeight = window.innerHeight || 0;
+    const scrollHeight = document.documentElement?.scrollHeight || document.body?.scrollHeight || 0;
+
+    const selectors = [
+        'input[type="email"]',
+        'input[name*="email" i]',
+        'input[placeholder*="email" i]',
+        'input[type="password"]',
+        'input[type="tel"]',
+        'input[name*="phone" i]',
+        'input[placeholder*="phone" i]',
+        'form input'
+    ];
+
+    let el = null;
+    for (const sel of selectors) {
+        el = document.querySelector(sel);
+        if (el) break;
+    }
+
+    let inViewport = false;
+    if (el && el.getBoundingClientRect) {
+        const r = el.getBoundingClientRect();
+        inViewport = r.bottom > 0 && r.top < (window.innerHeight || 0);
+    }
+
+    const nearBottom = (scrollY + innerHeight) >= (scrollHeight - 200);
+    const farDown = scrollY > Math.max(1200, innerHeight * 1.5);
+
+    return {
+        scrollY,
+        innerHeight,
+        scrollHeight,
+        farDown,
+        nearBottom,
+        candidateFound: Boolean(el),
+        candidateInViewport: inViewport,
+    };
+}
+                """
+
+                info = await page.evaluate(js)
+                if not isinstance(info, dict):
+                        return
+
+                far_down = bool(info.get("farDown"))
+                near_bottom = bool(info.get("nearBottom"))
+                candidate_found = bool(info.get("candidateFound"))
+                candidate_in_view = bool(info.get("candidateInViewport"))
+
+                # Trigger when we're far down (or near bottom) AND inputs exist but aren't visible.
+                if (far_down or near_bottom) and candidate_found and not candidate_in_view:
+                        await page.evaluate("() => window.scrollTo(0, 0)")
+                        await asyncio.sleep(0.5)
+                        self.logger.info(
+                                f"Step {self.step_count}: Auto-scrolled to top (stuck at footer). url={current_url} info={info}"
+                        )
 
     # ── Pipeline Stage: Extract page context ──
 

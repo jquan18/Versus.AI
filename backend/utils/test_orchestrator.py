@@ -41,6 +41,28 @@ from backend.utils.chrome_launcher import (
 )
 
 
+def _strip_trailing_slash(url: str) -> str:
+    url = (url or "").strip()
+    if not url:
+        return ""
+    return url[:-1] if url.endswith("/") else url
+
+
+def _get_site_urls_for_run(test_config: TestConfig) -> list[str]:
+    """Return the site URLs that should be tested for this run.
+
+    If competitor_url is missing/blank or equals deriv_url (self-compare), only
+    return deriv_url to avoid launching duplicate agents.
+    """
+    deriv_url = str(test_config.deriv_url)
+    competitor_url = str(getattr(test_config, "competitor_url", "") or "")
+
+    urls = [deriv_url]
+    if competitor_url and _strip_trailing_slash(competitor_url) != _strip_trailing_slash(deriv_url):
+        urls.append(competitor_url)
+    return urls
+
+
 class TestOrchestrator:
     """
     Orchestrates parallel execution of persona agents across multiple sites.
@@ -130,7 +152,7 @@ class TestOrchestrator:
             asyncio.create_task(self.notifier.send_test_started(
                 test_id=test_id,
                 persona_names=[p.name for p in personas],
-                urls=[str(test_config.deriv_url), str(test_config.competitor_url)],
+                urls=_get_site_urls_for_run(test_config),
                 network_profile=test_config.network_profile,
                 device_profile=getattr(test_config, 'device_profile', 'Mobile') or 'Mobile',
                 source="dashboard",
@@ -203,9 +225,8 @@ class TestOrchestrator:
                     extra_chrome_args.extend(ext_args)
 
             for persona in personas:
-                # Create 2 tasks per persona (Deriv + Competitor)
-                for site_url in [test_config.deriv_url, test_config.competitor_url]:
-                    site_url_str = str(site_url)
+                # Create tasks per persona (Deriv + optional Competitor)
+                for site_url_str in _get_site_urls_for_run(test_config):
 
                     # Extract locale for multi-language testing
                     locale = getattr(test_config, 'locale', 'en-US')
@@ -724,18 +745,34 @@ Respond with ONLY the summary text, no formatting or labels."""
 
         # Calculate completion rates
         test_config = test_record["config"]
-        urls = [str(test_config.deriv_url), str(test_config.competitor_url)]
+        urls = _get_site_urls_for_run(test_config)
+
+        deriv_url_str = str(test_config.deriv_url)
+        competitor_url_str = str(getattr(test_config, "competitor_url", "") or "")
+        is_self_compare = (
+            not competitor_url_str
+            or _strip_trailing_slash(competitor_url_str) == _strip_trailing_slash(deriv_url_str)
+        )
 
         # Group results by site URL
         results_by_site = {}
         for url in urls:
             results_by_site[url] = [r for r in valid_results if url in str(r.get("site", ""))]
 
-        deriv_results = results_by_site.get(str(test_config.deriv_url), [])
-        competitor_results = results_by_site.get(str(test_config.competitor_url), [])
+        deriv_results = results_by_site.get(deriv_url_str, [])
+        competitor_results = results_by_site.get(competitor_url_str, []) if competitor_url_str else []
 
-        deriv_completion_rate = sum(1 for r in deriv_results if r.get("completed", False)) / len(deriv_results) if deriv_results else 0.0
-        competitor_completion_rate = sum(1 for r in competitor_results if r.get("completed", False)) / len(competitor_results) if competitor_results else 0.0
+        deriv_completion_rate = (
+            sum(1 for r in deriv_results if r.get("completed", False)) / len(deriv_results)
+            if deriv_results else 0.0
+        )
+        if is_self_compare:
+            competitor_completion_rate = deriv_completion_rate
+        else:
+            competitor_completion_rate = (
+                sum(1 for r in competitor_results if r.get("completed", False)) / len(competitor_results)
+                if competitor_results else 0.0
+            )
 
         # Aggregate all issues with reproduction steps and video paths
         all_issues = []
