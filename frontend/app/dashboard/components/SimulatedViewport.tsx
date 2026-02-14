@@ -29,7 +29,7 @@ export default function SimulatedViewport({
 }: SimulatedViewportProps) {
   return (
     <div
-      className={`relative aspect-[393/852] bg-black rounded overflow-hidden shadow-inner ${
+      className={`relative aspect-[393/852] overflow-hidden rounded bg-surface-darker shadow-inner ${
         isCritical ? 'border border-danger/40' : 'border border-slate-700'
       }`}
     >
@@ -38,7 +38,9 @@ export default function SimulatedViewport({
         <img
           src={screenshot}
           alt="Agent viewport"
-          className="w-full h-full object-contain object-top opacity-80"
+          className="w-full h-full object-contain object-top bg-black/70"
+          loading="lazy"
+          draggable={false}
         />
       ) : (
         <div className="absolute inset-0 flex items-center justify-center">
@@ -48,14 +50,8 @@ export default function SimulatedViewport({
 
       {/* Critical tint */}
       {isCritical && (
-        <div className="absolute inset-0 bg-danger/10 z-[5]" />
+        <div className="absolute inset-0 bg-danger/5 z-[5]" />
       )}
-
-      {/* Scanlines overlay */}
-      <div className="scanlines absolute inset-0 z-10 opacity-60" />
-
-      {/* CRT overlay */}
-      <div className="crt-overlay absolute inset-0 z-20" />
 
       {/* AI detection overlays */}
       {overlays.map((overlay, i) => (
