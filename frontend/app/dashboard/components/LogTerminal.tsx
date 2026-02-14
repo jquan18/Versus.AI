@@ -52,7 +52,7 @@ export default function LogTerminal({
       {/* Log entries */}
       <div
         ref={scrollRef}
-        className="space-y-1 overflow-y-auto flex-1 min-h-0"
+        className="space-y-1 overflow-y-auto flex-1 min-h-0 max-h-162"
       >
         {entries.length === 0 ? (
           <p className="text-text-faint opacity-50">Awaiting data...</p>
