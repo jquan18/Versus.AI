@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 
 import type {
   AgentUpdate,
+  AgentThoughtEntry,
   FlowEvent,
   FlowPhase,
   PersistedFlowRunState,
@@ -13,6 +14,7 @@ import type {
 import { normalizeUrl } from '../../lib/utils';
 import SimulatedViewport from './SimulatedViewport';
 import FrustrationBar from './FrustrationBar';
+import FormattedText from './FormattedText';
 
 const PHASES: FlowPhase[] = ['plan', 'gate', 'execute', 'commit', 'refine'];
 const TERMINAL_STATUSES = new Set([
@@ -289,6 +291,35 @@ function runStatusTone(runStatus: string): string {
   return 'text-text-faint';
 }
 
+function latestThoughtEntry(update?: AgentUpdate): AgentThoughtEntry | null {
+  if (!update) return null;
+  const timeline = (update.thought_history || []).filter((entry) => !entry.is_summary);
+  if (timeline.length > 0) return timeline[timeline.length - 1];
+  if (!update.thought && !update.issue_detected) return null;
+
+  return {
+    step_number: update.step_number || 0,
+    timestamp: update.timestamp,
+    current_url: update.current_url || '',
+    thought: update.thought || '',
+    evaluation: '',
+    memory: '',
+    next_goal: '',
+    action: '',
+    metric_value: update.metric_value ?? 0,
+    issue_detected: update.issue_detected,
+    screenshot: update.screenshot || '',
+  };
+}
+
+function recentThoughtEntries(update?: AgentUpdate): AgentThoughtEntry[] {
+  if (!update) return [];
+  return (update.thought_history || [])
+    .filter((entry) => !entry.is_summary)
+    .slice(-4)
+    .reverse();
+}
+
 function kpiSummary(runs: LaneRunData[], allEvents: FlowEvent[]): {
   throughput: number;
   blockedRate: number;
@@ -323,6 +354,87 @@ function kpiSummary(runs: LaneRunData[], allEvents: FlowEvent[]): {
     meanLatency,
     inSyncRate,
   };
+}
+
+function ThoughtStreamPanel({ data }: { data: LaneRunData }) {
+  const current = latestThoughtEntry(data.update);
+  const recent = recentThoughtEntries(data.update);
+  const streamTime = current?.timestamp || data.latestEvent?.ts || null;
+  const streamMode = data.runStatus === 'running' ? 'STREAMING' : 'SNAPSHOT';
+
+  return (
+    <div className="rounded-lg border border-primary/20 bg-surface-darker/55 p-3 h-[400px] xl:h-[440px] flex flex-col">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className={`h-2 w-2 rounded-full ${data.runStatus === 'running' ? 'bg-primary animate-pulse-fast' : 'bg-primary/60'}`} />
+          <span className="text-[10px] uppercase tracking-widest text-primary font-mono">Live Thought Stream</span>
+        </div>
+        <span className="text-[9px] uppercase tracking-widest font-mono text-primary/80">
+          {streamMode} • {formatFlowTime(streamTime)}
+        </span>
+      </div>
+
+      {current ? (
+        <div className="space-y-2 overflow-y-auto pr-1 flex-1 min-h-0">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+            <span className="uppercase tracking-widest text-primary">Step {current.step_number || 0}</span>
+            <span className="text-text-faint truncate">{current.current_url || data.update?.current_url || data.site}</span>
+          </div>
+
+          {current.thought && (
+            <div>
+              <span className="text-xs font-mono font-medium text-primary">Thought:</span>
+              <FormattedText text={current.thought} className="mt-0.5 text-xs text-text-muted leading-relaxed" />
+            </div>
+          )}
+
+          {current.memory && (
+            <div>
+              <span className="text-xs font-mono font-medium text-primary">Memory:</span>
+              <FormattedText text={current.memory} className="mt-0.5 text-xs text-text-muted leading-relaxed" />
+            </div>
+          )}
+
+          {current.next_goal && (
+            <div>
+              <span className="text-xs font-mono font-medium text-success">Next Goal:</span>{' '}
+              <span className="text-xs text-text-muted">{current.next_goal}</span>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3 border-t border-primary/10 pt-2">
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-warning/30 bg-warning/10 text-warning">
+              {Math.min(10, Math.max(0, current.metric_value ?? 0)).toFixed(1)}/10
+            </span>
+            {current.issue_detected && (
+              <span className="text-[10px] text-danger font-mono inline-flex items-center gap-1">
+                <span className="material-icons text-xs">warning</span>
+                {current.issue_detected}
+              </span>
+            )}
+          </div>
+
+          {recent.length > 1 && (
+            <div className="border-t border-primary/10 pt-2">
+              <div className="text-[10px] uppercase tracking-widest text-text-faint font-mono mb-1">Recent Steps</div>
+              <div className="space-y-1">
+                {recent.slice(1).map((entry) => (
+                  <div key={`${entry.step_number}-${entry.timestamp}`} className="text-[11px] text-text-secondary flex items-start gap-2">
+                    <span className="text-primary/70 font-mono shrink-0">#{entry.step_number}</span>
+                    <span className="line-clamp-1">{entry.thought || entry.action || entry.next_goal || 'Processing...'}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 min-h-[170px] flex items-center justify-center text-xs text-text-faint font-mono">
+          Awaiting streamed thought output...
+        </div>
+      )}
+    </div>
+  );
 }
 
 function BrainLaneCard({
@@ -418,7 +530,7 @@ function BrainLaneCard({
         <div className="col-span-4">
           <SimulatedViewport screenshot={data.update?.screenshot} isCritical={data.runStatus.includes('terminated')} />
         </div>
-        <div className="col-span-8 space-y-2">
+        <div className="col-span-8 flex flex-col gap-2 min-h-[420px]">
           <div className="text-[10px] uppercase tracking-widest text-text-faint font-mono">Current Activity</div>
           <p className="text-xs text-text-secondary line-clamp-2">{liveActivity}</p>
           <div className="flex items-center justify-between gap-2">
@@ -434,6 +546,7 @@ function BrainLaneCard({
             </button>
           </div>
           <FrustrationBar value={data.update?.metric_value ?? 0} showLabel size="sm" />
+          <ThoughtStreamPanel data={data} />
         </div>
       </div>
     </article>
