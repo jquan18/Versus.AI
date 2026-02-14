@@ -580,6 +580,37 @@ export default function LiveBrainView({
     });
     return map;
   }, [targets]);
+  const targetById = useMemo(() => {
+    const map = new Map<string, TestTarget>();
+    targets.forEach((t) => {
+      map.set(t.id, t);
+    });
+    return map;
+  }, [targets]);
+
+  // Resolve a target from a site URL. First tries exact URL match,
+  // then falls back to path-based slug matching (needed for CI mode where
+  // targets have path-only URLs like "/signin" but flow events have full
+  // URLs like "http://localhost:PORT/signin").
+  const resolveTarget = (siteUrl: string): TestTarget | undefined => {
+    const normalized = normalizeUrl(siteUrl);
+    // 1. Exact URL match
+    const exact = targetByUrl.get(normalized);
+    if (exact) return exact;
+    // 2. Path-based slug match (extract path, slugify, match target ID)
+    try {
+      const url = new URL(siteUrl);
+      const pathSlug = url.pathname.replace(/^\//, '').replace(/\//g, '_') || 'root';
+      const bySlug = targetById.get(pathSlug);
+      if (bySlug) return bySlug;
+    } catch {
+      // siteUrl might not be a full URL — try treating it as a path
+      const pathSlug = siteUrl.replace(/^\//, '').replace(/\//g, '_') || 'root';
+      const bySlug = targetById.get(pathSlug);
+      if (bySlug) return bySlug;
+    }
+    return undefined;
+  };
 
   const allRuns = useMemo(() => {
     const runsByKey: Record<string, LaneRunData> = {};
@@ -589,10 +620,9 @@ export default function LiveBrainView({
       const latest = sorted[sorted.length - 1] ?? null;
       const persona = latest?.persona || persistedRunsById[runId]?.run?.persona || 'Unknown Persona';
       const site = latest?.site || persistedRunsById[runId]?.run?.site || '';
-      const normalizedSite = normalizeUrl(site);
-      const target = targetByUrl.get(normalizedSite);
+      const target = resolveTarget(site);
       const targetId = target?.id;
-      const updateKey = targetId ? `${persona}-${targetId}` : `${persona}-${normalizedSite}`;
+      const updateKey = targetId ? `${persona}-${targetId}` : `${persona}-${normalizeUrl(site)}`;
       const runStatus = latest?.run_status || persistedRunsById[runId]?.run?.status || 'running';
       const phaseStates = computePhaseStates(sorted);
       const summary = latest?.summary || (persistedRunsById[runId]?.run?.terminal_reason ?? 'Awaiting execution...');
@@ -624,10 +654,9 @@ export default function LiveBrainView({
       if (runsByKey[runId]) continue;
       const persona = persisted.run.persona || 'Unknown Persona';
       const site = persisted.run.site || '';
-      const normalizedSite = normalizeUrl(site);
-      const target = targetByUrl.get(normalizedSite);
+      const target = resolveTarget(site);
       const targetId = target?.id;
-      const updateKey = targetId ? `${persona}-${targetId}` : `${persona}-${normalizedSite}`;
+      const updateKey = targetId ? `${persona}-${targetId}` : `${persona}-${normalizeUrl(site)}`;
       const update = agentUpdates[updateKey];
       const resolvedTargetId = update?.target_id || targetId;
       const siteLabel = resolvedTargetId
@@ -692,7 +721,7 @@ export default function LiveBrainView({
     }
 
     return Object.values(runsByKey).sort((a, b) => a.persona.localeCompare(b.persona));
-  }, [agentUpdates, flowEventsByRun, persistedRunsById, personas, persistenceSnapshotAtMs, targetByUrl, targetLabelById, targets, testRunning]);
+  }, [agentUpdates, flowEventsByRun, persistedRunsById, personas, persistenceSnapshotAtMs, targetByUrl, targetById, targetLabelById, targets, testRunning]);
 
   const allEvents = useMemo(() => Object.values(flowEventsByRun).flat(), [flowEventsByRun]);
   const kpi = kpiSummary(allRuns, allEvents);
