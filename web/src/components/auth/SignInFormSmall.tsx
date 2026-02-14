@@ -102,7 +102,13 @@ export default function SignInFormSmall() {
                 </div>
                 {message && <div className="text-xs text-center text-red-600">{message}</div>}
                 <div>
-                  <button type="submit" className="w-full px-3 py-2 text-xs font-medium text-white rounded-sm bg-brand-500 hover:bg-brand-600">Sign in</button>
+                  <button
+                    type="submit"
+                    className="w-6 h-6 px-0 py-0 text-[9px] font-medium text-white rounded-sm bg-brand-500 hover:bg-brand-600"
+                    aria-label="Sign in"
+                  >
+                    Sign
+                  </button>
                 </div>
               </div>
             </form>
