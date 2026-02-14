@@ -167,6 +167,245 @@ class CIPipeline:
                 except Exception:
                     logger.debug(f"Failed to clean up {work_dir}")
 
+    async def run_on_branch(
+        self,
+        repo_url: str,
+        branch: str,
+        original_issue: str,
+    ) -> Dict[str, Any]:
+        """Run a quick regression test on a fix branch.
+
+        Clones the branch, builds, serves, and runs 1 persona against it
+        to check whether the original issue is resolved and no new regressions
+        were introduced.
+
+        Args:
+            repo_url: GitHub clone URL (e.g. "owner/repo" or full HTTPS URL).
+            branch: Branch name to test (e.g. "fix/ISSUE-abc123").
+            original_issue: Description of the original issue being fixed.
+
+        Returns:
+            Dict with keys: passed, new_issues, original_resolved, details.
+        """
+        REGRESSION_TIMEOUT = 300  # 5 minutes total
+
+        try:
+            result = await asyncio.wait_for(
+                self._run_on_branch_inner(repo_url, branch, original_issue),
+                timeout=REGRESSION_TIMEOUT,
+            )
+            return result
+        except asyncio.TimeoutError:
+            logger.error("Regression test timed out after %ds", REGRESSION_TIMEOUT)
+            return {
+                "passed": False,
+                "new_issues": [],
+                "original_resolved": False,
+                "details": f"Regression test timed out after {REGRESSION_TIMEOUT}s",
+            }
+        except Exception as e:
+            logger.error("Regression test failed: %s", e, exc_info=True)
+            return {
+                "passed": False,
+                "new_issues": [],
+                "original_resolved": False,
+                "details": f"Regression error: {e}",
+            }
+
+    async def _run_on_branch_inner(
+        self,
+        repo_url: str,
+        branch: str,
+        original_issue: str,
+    ) -> Dict[str, Any]:
+        """Inner implementation for run_on_branch (called within timeout)."""
+        work_dir = None
+        server_process = None
+        port = None
+
+        try:
+            # 1. Clone the branch
+            from backend.utils.github_repo import normalize_github_repo
+            repo_name = normalize_github_repo(repo_url)
+            work_dir = await self._clone_repo(repo_name, branch)
+
+            # 2. Detect framework and package manager
+            framework = self._detector.detect_framework(work_dir)
+            pkg_manager = self._detector.detect_package_manager(work_dir)
+
+            if not framework.supported:
+                return {
+                    "passed": False,
+                    "new_issues": [],
+                    "original_resolved": False,
+                    "details": f"Unsupported framework: {framework.name}",
+                }
+
+            # 3. Install dependencies
+            await self._run_command(pkg_manager.install_cmd, work_dir, timeout=120)
+
+            # 4. Build
+            if framework.build_command:
+                build_cmd = f"{pkg_manager.run_cmd} {framework.build_command}"
+                await self._run_command(build_cmd, work_dir, timeout=self._build_timeout)
+
+            # 5. Serve on a free port
+            port = await PortManager.acquire()
+            # Build a minimal project dict for _serve
+            project_stub = {"start_command": None, "target_path": "/"}
+            server_process = await self._serve(work_dir, framework, port, project_stub, pkg_manager)
+
+            # 6. Wait for server ready
+            ready = await self._wait_for_ready(port, timeout=60)
+            if not ready:
+                return {
+                    "passed": False,
+                    "new_issues": [],
+                    "original_resolved": False,
+                    "details": f"Server failed to start on port {port}",
+                }
+
+            # 7. Run a quick 1-persona smoke test
+            test_url = f"http://localhost:{port}/"
+            smoke_result = await self._run_regression_smoke_test(
+                test_url, original_issue
+            )
+
+            return smoke_result
+
+        finally:
+            # Guaranteed cleanup
+            if server_process:
+                self._kill_process(server_process)
+            if port:
+                await PortManager.release(port)
+            if work_dir and work_dir.exists():
+                try:
+                    self._force_rmtree(work_dir)
+                except Exception:
+                    logger.debug("Failed to clean up regression work dir %s", work_dir)
+
+    async def _run_regression_smoke_test(
+        self, test_url: str, original_issue: str
+    ) -> Dict[str, Any]:
+        """Run a single persona against the test URL for regression checking."""
+        try:
+            from backend import services as svc
+            from backend.models.test_config import TestConfig
+
+            orchestrator = svc.orchestrator
+            if not orchestrator:
+                return {
+                    "passed": False,
+                    "new_issues": [],
+                    "original_resolved": False,
+                    "details": "TestOrchestrator not initialized",
+                }
+
+            # Use 1 persona for quick smoke test
+            config = TestConfig(
+                deriv_url=test_url,
+                competitor_url=test_url,  # self-compare for regression
+                network_profile="4G",
+                device_profile="Mobile",
+                enabled_persona_ids=["margaret_67_retiree"],
+            )
+
+            persona_repo = svc.persona_repository
+            if not persona_repo:
+                return {
+                    "passed": False,
+                    "new_issues": [],
+                    "original_resolved": False,
+                    "details": "PersonaRepository not initialized",
+                }
+
+            all_personas = persona_repo.list_personas(enabled_only=False)
+            personas = [p for p in all_personas if p.id == "margaret_67_retiree"]
+            if not personas:
+                # Fallback: use any single enabled persona
+                enabled = persona_repo.list_personas(enabled_only=True)
+                personas = enabled[:1] if enabled else []
+            if not personas:
+                return {
+                    "passed": False,
+                    "new_issues": [],
+                    "original_resolved": False,
+                    "details": "No personas available for regression test",
+                }
+
+            test_id = await orchestrator.start_test(config, personas)
+
+            # Wait for completion (max 3 minutes for single-persona smoke test)
+            for _ in range(180):
+                test_record = orchestrator.get_test_status(test_id)
+                if test_record and test_record.get("status") in (
+                    "completed", "failed", "stopped"
+                ):
+                    break
+                await asyncio.sleep(1)
+            else:
+                # Timed out — stop the test
+                await orchestrator.stop_test(test_id)
+                return {
+                    "passed": False,
+                    "new_issues": [],
+                    "original_resolved": False,
+                    "details": "Regression smoke test timed out after 3 minutes",
+                }
+
+            test_record = orchestrator.get_test_status(test_id)
+            if not test_record:
+                return {
+                    "passed": False,
+                    "new_issues": [],
+                    "original_resolved": False,
+                    "details": "Test record not found after completion",
+                }
+
+            # Analyze results
+            agent_results = test_record.get("agent_results", [])
+            root_causes = test_record.get("root_causes", [])
+
+            # Check for new issues
+            new_issues = []
+            for rc in root_causes:
+                rc_dict = rc if isinstance(rc, dict) else rc.model_dump()
+                new_issues.append(rc_dict.get("root_cause", str(rc_dict)))
+
+            # Check completion rate to determine if original issue persists
+            completion_rate = test_record.get("deriv_completion_rate")
+            # If persona completed the flow successfully (high completion),
+            # the original issue is likely resolved
+            original_resolved = (
+                completion_rate is not None and completion_rate >= 0.8
+            )
+
+            # Passed = no new issues AND original issue appears resolved
+            passed = len(new_issues) == 0 and original_resolved
+
+            details_parts = [
+                f"Completion rate: {completion_rate}",
+                f"New issues found: {len(new_issues)}",
+                f"Original resolved: {original_resolved}",
+            ]
+
+            return {
+                "passed": passed,
+                "new_issues": new_issues,
+                "original_resolved": original_resolved,
+                "details": "; ".join(details_parts),
+            }
+
+        except Exception as e:
+            logger.error("Regression smoke test error: %s", e, exc_info=True)
+            return {
+                "passed": False,
+                "new_issues": [],
+                "original_resolved": False,
+                "details": f"Smoke test error: {e}",
+            }
+
     async def _check_preview_deployment(self, project: dict, sha: str) -> Optional[str]:
         """Check GitHub Deployments API for Vercel/Netlify preview URL."""
         try:

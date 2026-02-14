@@ -38,3 +38,7 @@ export { default as CIPipelineView } from './CIPipelineView';
 // ── Modals ──
 export { default as LogModal } from './LogModal';
 export { default as RecruitModal } from './RecruitModal';
+
+// ── Investigation Review ──
+export { default as CodeDiffViewer } from './CodeDiffViewer';
+export { default as IssueReviewCard } from './IssueReviewCard';

@@ -59,6 +59,9 @@ from backend.utils.flow import (
     ToolResult,
 )
 from backend.utils.flow.stores import EvidenceStore
+from backend.utils.cdp_evidence_collector import CDPEvidenceCollector
+from backend.utils.checkpoint_repository import CheckpointRepository
+from backend.models.issue_evidence import IssueEvidence
 
 class ObservableAgent(Agent):
     """
@@ -165,6 +168,10 @@ class PersonaAgent:
         self.ci_project_id: Optional[str] = None  # Set by CI pipeline for visual regression
         self._issue_screenshots: Dict[str, str] = {}  # issue text → base64 screenshot
 
+        # Crash resilience: checkpoint every N steps to Supabase
+        self._checkpoint_repo = CheckpointRepository()
+        self._checkpoint_interval = 5  # Persist state every 5 steps
+
         # Mobile behavior simulator (only for mobile viewports)
         self.mobile_simulator: Optional[MobileBehaviorSimulator] = None
         if viewport and viewport.get("width", 1024) < 500:
@@ -184,6 +191,8 @@ class PersonaAgent:
         self.current_metric_value = 0  # Starts at 0, increases with frustration
         self.step_count = 0
         self.issues_detected = []
+        self.issue_evidence: list[IssueEvidence] = []
+        self._evidence_collector: CDPEvidenceCollector | None = None
         self._last_issue_index = 0  # Tracks last read position in deduplicated_issues
         self.should_quit = False
         self._throttling_applied = False
@@ -985,6 +994,44 @@ CRITICAL BROWSER INTERACTION RULES:
 
         return issue_detected, emotional_state, parsed_metric
 
+    # ── Evidence collection helpers ──
+
+    def _get_issue_selector(self, issue_text: str) -> str:
+        """Extract a CSS selector from issue context. Falls back to body."""
+        if hasattr(self, 'accessibility_auditor') and self.accessibility_auditor:
+            for v in self.accessibility_auditor.get_all_violations():
+                if v.get("description", "") in issue_text or issue_text in v.get("description", ""):
+                    return v.get("first_selector", "body")
+        if self.state_manager:
+            fs = self.state_manager._faculty_state
+            for key in ("last_selector", "problematic_element"):
+                if key in fs:
+                    return fs[key]
+        return "body"
+
+    async def _collect_evidence_for_issues(
+        self, new_issue_texts: list[str], current_url: str
+    ) -> None:
+        """Collect CDP evidence for a batch of newly detected issues."""
+        if not self._evidence_collector or not new_issue_texts:
+            return
+        for issue_text in new_issue_texts:
+            try:
+                screenshot_b64 = ""
+                if hasattr(self, '_issue_screenshots') and self._issue_screenshots:
+                    screenshot_b64 = self._issue_screenshots.get(issue_text, "")
+                step_number = self.step_count if hasattr(self, 'step_count') else 0
+                evidence = await self._evidence_collector.collect_element_evidence(
+                    issue_text=issue_text,
+                    element_selector=self._get_issue_selector(issue_text),
+                    page_url=current_url or "",
+                    step_number=step_number,
+                    screenshot_b64=screenshot_b64,
+                )
+                self.issue_evidence.append(evidence)
+            except Exception as e:
+                self.logger.warning(f"Evidence collection failed for issue: {e}")
+
     # ── Pipeline Stage: Run reflection ──
 
     async def _run_reflection(
@@ -1008,6 +1055,36 @@ CRITICAL BROWSER INTERACTION RULES:
                 self._handle_reflection_verdict(reflection_result)
         except Exception as e:
             self.logger.warning(f"Step {self.step_count}: Reflection failed: {e}")
+
+    # ── Crash resilience: periodic checkpoint ──
+
+    async def _persist_checkpoint(self, *, on_error: str = None) -> None:
+        """Persist current agent state to agent_checkpoints table.
+
+        Called every ``_checkpoint_interval`` steps and on crash.  Runs as
+        fire-and-forget so checkpoint failures never block the agent.
+        """
+        try:
+            emotional = self.state_manager.emotional_state
+            await self._checkpoint_repo.upsert_checkpoint(
+                test_id=self.test_id,
+                persona=self.persona.name,
+                site=self.site_url,
+                step_number=self.step_count,
+                status="crashed" if on_error else "running",
+                thought_history=[e.model_dump() for e in self.thought_history],
+                action_history=self.action_history,
+                issues_detected=self.issues_detected,
+                issue_evidence=[e.to_dict() for e in self.issue_evidence],
+                current_metric_value=self.current_metric_value,
+                emotional_state=emotional.value if hasattr(emotional, "value") else str(emotional),
+                network_summary=self.network_monitor.get_summary() if self.network_monitor else None,
+                performance_summary=self.performance_monitor.get_summary() if self.performance_monitor else None,
+                accessibility_summary=self.accessibility_auditor.get_summary() if self.accessibility_auditor else None,
+                last_error=on_error,
+            )
+        except Exception as e:
+            self.logger.warning(f"Checkpoint persist failed (non-fatal): {e}")
 
     # ── Pipeline Stage: Broadcast update ──
 
@@ -1043,6 +1120,10 @@ CRITICAL BROWSER INTERACTION RULES:
             emotional_state=emotional_state.value if emotional_state else None,
         )
         self.thought_history.append(thought_entry)
+
+        # Crash resilience: persist checkpoint every N steps (fire-and-forget)
+        if step_number % self._checkpoint_interval == 0 or issue_detected:
+            asyncio.create_task(self._persist_checkpoint())
 
         # Stream update via WebSocket
         if self.websocket_callback:
@@ -1219,6 +1300,7 @@ CRITICAL BROWSER INTERACTION RULES:
 
         # Stage 3: Update metrics (Phase 2) — defaults if fails
         issue_detected, emotional_state, parsed_metric = None, None, None
+        _issues_before_metrics = len(self.issues_detected)
         try:
             issue_detected, emotional_state, parsed_metric = self._update_metrics(
                 ctx["thought"], ctx["action_text"], ctx["current_url"], settings
@@ -1226,8 +1308,25 @@ CRITICAL BROWSER INTERACTION RULES:
         except Exception as e:
             self.logger.error(f"Stage 3 (metrics) failed: {e}", exc_info=True)
 
+        # Collect CDP evidence for issues found during metric update
+        _new_metric_issues = self.issues_detected[_issues_before_metrics:]
+        if _new_metric_issues:
+            try:
+                await self._collect_evidence_for_issues(_new_metric_issues, ctx["current_url"])
+            except Exception as e:
+                self.logger.warning(f"Evidence collection (metrics stage) failed: {e}")
+
         # Stage 3.5: Collect Sprint 1 monitor data (network errors, perf, a11y)
+        _issues_before_monitors = len(self.issues_detected)
         await self._collect_monitor_data(agent, ctx["current_url"])
+
+        # Collect CDP evidence for issues found during monitor collection
+        _new_monitor_issues = self.issues_detected[_issues_before_monitors:]
+        if _new_monitor_issues:
+            try:
+                await self._collect_evidence_for_issues(_new_monitor_issues, ctx["current_url"])
+            except Exception as e:
+                self.logger.warning(f"Evidence collection (monitor stage) failed: {e}")
 
         # Fire-and-forget stores (bounded by _ff_semaphore)
         if self.embedding_memory:
@@ -1503,6 +1602,13 @@ CRITICAL BROWSER INTERACTION RULES:
             page = await agent.browser_session.get_current_page()
             if not page:
                 return
+
+            # CDP evidence collector for rich issue snapshots
+            try:
+                self._evidence_collector = CDPEvidenceCollector(page)
+                self.logger.info("CDPEvidenceCollector initialized")
+            except Exception as e:
+                self.logger.warning(f"CDPEvidenceCollector init failed (non-fatal): {e}")
 
             # Network monitor (CDP-based)
             if settings.NETWORK_MONITOR_ENABLED:
@@ -2541,6 +2647,7 @@ CRITICAL BROWSER INTERACTION RULES:
                 "steps_taken": self.step_count,
                 "final_metric_value": self.current_metric_value,
                 "issues_detected": self.issues_detected,
+                "issue_evidence": [e.to_dict() for e in self.issue_evidence],
                 "final_result": final_result,
                 "thought_history": [e.model_dump() for e in self.thought_history],
                 "reproduction_steps": reproduction_steps,
@@ -2692,6 +2799,15 @@ CRITICAL BROWSER INTERACTION RULES:
                 error=None
             )
 
+            # Final checkpoint: mark agent as completed
+            try:
+                await self._persist_checkpoint()
+                await self._checkpoint_repo.mark_completed(
+                    self.test_id, self.persona.name, self.site_url
+                )
+            except Exception:
+                pass  # Non-fatal
+
             return {
                 "persona": self.persona.name,
                 "site": self.site_url,
@@ -2702,6 +2818,7 @@ CRITICAL BROWSER INTERACTION RULES:
                 "steps_taken": self.step_count,
                 "final_metric_value": self.current_metric_value,
                 "issues_detected": self.issues_detected,
+                "issue_evidence": [e.to_dict() for e in self.issue_evidence],
                 "final_result": final_result,
                 "thought_history": [e.model_dump() for e in self.thought_history],
                 "reproduction_steps": reproduction_steps,
@@ -2716,6 +2833,12 @@ CRITICAL BROWSER INTERACTION RULES:
 
         except Exception as e:
             self.logger.error(f"Agent error for {self.persona.name} on {self.site_url}: {e}", exc_info=True)
+
+            # Crash resilience: persist checkpoint with error state
+            try:
+                await self._persist_checkpoint(on_error=str(e))
+            except Exception:
+                pass  # Never let checkpoint failure mask the original error
 
             # For errors, always try to save video for debugging
             video_path = await self._handle_video_recording(has_issues=True)
@@ -2749,6 +2872,7 @@ CRITICAL BROWSER INTERACTION RULES:
                 "steps_taken": self.step_count,
                 "final_metric_value": self.current_metric_value,
                 "issues_detected": self.issues_detected,
+                "issue_evidence": [e.to_dict() for e in self.issue_evidence],
                 "thought_history": [e.model_dump() for e in self.thought_history],
                 "reproduction_steps": reproduction_steps,
                 "action_history": self.action_history,
