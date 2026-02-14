@@ -843,7 +843,27 @@ class CIPipeline:
             logger.debug(f"Process cleanup error: {e}")
 
     async def _run_command(self, cmd: str, cwd: Path, timeout: int = 300) -> str:
-        """Run a shell command and return stdout."""
+        """Run a shell command and return stdout.
+
+        Uses the ProactorEventLoop helper on Windows (patched by main.py)
+        to avoid 'Future attached to a different loop' errors.
+        """
+        # Use safe helper if available (set by main.py on Windows SelectorEventLoop)
+        _safe_run = getattr(sys.modules.get(__name__), '_run_subprocess_shell', None)
+        if _safe_run is not None:
+            stdout, _, returncode = await _safe_run(
+                cmd,
+                timeout=timeout,
+                cwd=str(cwd),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            output = stdout.decode("utf-8", errors="replace") if stdout else ""
+            if returncode != 0:
+                logger.warning(f"Command failed (rc={returncode}): {cmd}\n{output[:500]}")
+            return output
+
+        # Standard path (ProactorEventLoop or non-Windows)
         process = await asyncio.create_subprocess_shell(
             cmd,
             cwd=str(cwd),

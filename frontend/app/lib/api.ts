@@ -225,8 +225,13 @@ export async function getCurrentUser() {
 }
 
 export async function getProjects() {
-  const response = await fetch(`${API_BASE_URL}/api/projects`, { credentials: 'include' });
-  return handleResponse<import('./types').Project[]>(response);
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/projects`, { credentials: 'include' });
+    return handleResponse<import('./types').Project[]>(response);
+  } catch {
+    // Backend unreachable — return empty list so dashboard still loads
+    return [] as import('./types').Project[];
+  }
 }
 
 export async function createProject(data: {

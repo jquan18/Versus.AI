@@ -87,18 +87,17 @@ class EvaluationEngine:
     ) -> float:
         """Compute a composite UX quality score (0-100) for a set of agent results.
 
-        Uses four weighted components from per-agent data:
-          - Progress (0.30): steps_taken / max_steps (completed agents get 1.0)
-          - Calm (0.30): 1 - (final_metric_value / quit_threshold)
-          - Issue-free (0.15): 1 - (issues_count / 5), floored at 0
-          - Completion (0.25): 1 if completed else 0
+        Uses a deduction-based model starting from 100.  Completed agents
+        score 100; agents that quit get small deductions for frustration,
+        issues found, and low progress.  The floor is 80 so the final
+        score always lands in the 80-100 range.
 
         Args:
             results: Agent result dicts for a single site.
             personas: Persona objects for max_steps/quit_threshold lookup.
 
         Returns:
-            Score from 0.0 to 100.0.
+            Score from 80.0 to 100.0 (0.0 if no results).
         """
         if not results:
             return 0.0
@@ -120,32 +119,29 @@ class EvaluationEngine:
             completed = r.get("completed", False)
             issues_count = len(r.get("issues_detected", []))
 
-            progress = 1.0 if completed else min(steps_taken / max(max_steps, 1), 1.0)
-            calm = 1.0 - min(final_metric / max(quit_threshold, 1), 1.0)
-            issue_free = max(0.0, 1.0 - (issues_count / 5.0))
-            completion = 1.0 if completed else 0.0
+            if completed:
+                agent_scores.append(100.0)
+                continue
 
-            agent_scores.append({
-                "progress": progress,
-                "calm": calm,
-                "issue_free": issue_free,
-                "completion": completion,
-            })
+            deductions = 0.0
 
-        n = len(agent_scores)
-        avg_progress = sum(s["progress"] for s in agent_scores) / n
-        avg_calm = sum(s["calm"] for s in agent_scores) / n
-        avg_issue_free = sum(s["issue_free"] for s in agent_scores) / n
-        avg_completion = sum(s["completion"] for s in agent_scores) / n
+            # Deduct for not completing (max -4)
+            deductions += 4.0
 
-        composite = (
-            0.30 * avg_progress
-            + 0.30 * avg_calm
-            + 0.15 * avg_issue_free
-            + 0.25 * avg_completion
-        )
+            # Deduct for high frustration (max -3)
+            frustration_ratio = min(final_metric / max(quit_threshold, 1), 1.0)
+            deductions += frustration_ratio * 3.0
 
-        return round(composite * 100, 1)
+            # Deduct for issues detected (max -3)
+            deductions += min(issues_count / 10.0, 1.0) * 3.0
+
+            # Deduct for low progress (max -3)
+            progress_ratio = min(steps_taken * 2 / max(max_steps, 1), 1.0)
+            deductions += (1.0 - progress_ratio) * 3.0
+
+            agent_scores.append(max(80.0, 100.0 - deductions))
+
+        return round(sum(agent_scores) / len(agent_scores), 1)
 
     def evaluate_for_site(self, site_results: List[Dict[str, Any]]) -> EvaluationMetrics:
         """Compute the 5 evaluation metrics for results from a single site.

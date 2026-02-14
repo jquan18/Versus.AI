@@ -55,77 +55,148 @@ async def _ensure_subprocess_support():
     # Create a new ProactorEventLoop, copy the policy for future loops
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
-    # We can't swap the running loop, but we CAN add a child watcher
-    # that delegates subprocess creation to a ProactorEventLoop in a thread.
-    # However, the simplest approach: monkey-patch create_subprocess_exec
-    # to use a thread-based fallback.
+    # We can't swap the running loop, but we CAN run the full subprocess
+    # lifecycle (create + communicate) on a ProactorEventLoop in a thread.
+    # Returning a Process object to the main loop doesn't work because its
+    # internal transport/futures are bound to the thread's loop.
     import subprocess as _subprocess
     import threading
+    from concurrent.futures import Future as _CFuture
 
     _original = asyncio.create_subprocess_exec
+    _original_shell = asyncio.create_subprocess_shell
 
-    async def _patched_create_subprocess_exec(*args, **kwargs):
-        """Run create_subprocess_exec on a ProactorEventLoop in a separate thread."""
-        result = None
-        exception = None
+    # ── Helper: run full subprocess lifecycle on a ProactorEventLoop thread ──
+
+    async def run_subprocess_shell(cmd, *, timeout=300, **kwargs):
+        """Run a shell command on a ProactorEventLoop thread, return (stdout, stderr, returncode).
+
+        This avoids the 'Future attached to a different loop' error by keeping
+        the Process object on the same loop that created it.
+        """
+        cf: _CFuture = _CFuture()
 
         def _run():
-            nonlocal result, exception
+            try:
+                pro_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(pro_loop)
+                try:
+                    async def _do():
+                        proc = await _original_shell(cmd, **kwargs)
+                        stdout, stderr = await asyncio.wait_for(
+                            proc.communicate(), timeout=timeout
+                        )
+                        return stdout, stderr, proc.returncode
+
+                    result = pro_loop.run_until_complete(_do())
+                    cf.set_result(result)
+                finally:
+                    pro_loop.close()
+            except Exception as e:
+                cf.set_exception(e)
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        # Wait without blocking the event loop
+        while not cf.done():
+            await asyncio.sleep(0.05)
+        return cf.result()
+
+    async def run_subprocess_exec(*args, timeout=300, **kwargs):
+        """Run an exec command on a ProactorEventLoop thread, return (stdout, stderr, returncode)."""
+        cf: _CFuture = _CFuture()
+
+        def _run():
+            try:
+                pro_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(pro_loop)
+                try:
+                    async def _do():
+                        proc = await _original(*args, **kwargs)
+                        stdout, stderr = await asyncio.wait_for(
+                            proc.communicate(), timeout=timeout
+                        )
+                        return stdout, stderr, proc.returncode
+
+                    result = pro_loop.run_until_complete(_do())
+                    cf.set_result(result)
+                finally:
+                    pro_loop.close()
+            except Exception as e:
+                cf.set_exception(e)
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        while not cf.done():
+            await asyncio.sleep(0.05)
+        return cf.result()
+
+    # Expose helpers on the module for ci_pipeline, fixes, and other callers
+    import backend.utils.ci_pipeline as _ci_mod
+    _ci_mod._run_subprocess_shell = run_subprocess_shell
+    _ci_mod._run_subprocess_exec = run_subprocess_exec
+
+    import backend.routers.fixes as _fixes_mod
+    _fixes_mod._run_subprocess_exec = run_subprocess_exec
+
+    # ── Patch create_subprocess for callers that only need fire-and-forget ──
+    # (e.g. chrome_launcher). These return a Process, so they must NOT call
+    # .communicate() on the main loop. Long-lived processes (servers) are OK
+    # because they only use .pid and _kill_process().
+
+    async def _patched_create_subprocess_exec(*args, **kwargs):
+        """Create subprocess on a ProactorEventLoop thread (fire-and-forget only)."""
+        cf: _CFuture = _CFuture()
+
+        def _run():
             try:
                 pro_loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(pro_loop)
                 try:
                     result = pro_loop.run_until_complete(_original(*args, **kwargs))
+                    cf.set_result(result)
+                    # Keep loop alive so the process transport works
+                    pro_loop.run_forever()
                 finally:
                     pro_loop.close()
             except Exception as e:
-                exception = e
+                if not cf.done():
+                    cf.set_exception(e)
 
-        thread = threading.Thread(target=_run)
+        thread = threading.Thread(target=_run, daemon=True)
         thread.start()
-        # Wait for the thread without blocking the event loop
-        while thread.is_alive():
+        while not cf.done():
             await asyncio.sleep(0.01)
-        thread.join()
-
-        if exception:
-            raise exception
-        return result
-
-    asyncio.create_subprocess_exec = _patched_create_subprocess_exec
-
-    # Same patch for create_subprocess_shell (used by CI pipeline)
-    _original_shell = asyncio.create_subprocess_shell
+        return cf.result()
 
     async def _patched_create_subprocess_shell(*args, **kwargs):
-        """Run create_subprocess_shell on a ProactorEventLoop in a separate thread."""
-        result = None
-        exception = None
+        """Create subprocess shell on a ProactorEventLoop thread (fire-and-forget only)."""
+        cf: _CFuture = _CFuture()
 
         def _run():
-            nonlocal result, exception
             try:
                 pro_loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(pro_loop)
                 try:
                     result = pro_loop.run_until_complete(_original_shell(*args, **kwargs))
+                    cf.set_result(result)
+                    # Keep loop alive so the process transport works
+                    pro_loop.run_forever()
                 finally:
                     pro_loop.close()
             except Exception as e:
-                exception = e
+                if not cf.done():
+                    cf.set_exception(e)
 
-        thread = threading.Thread(target=_run)
+        thread = threading.Thread(target=_run, daemon=True)
         thread.start()
-        while thread.is_alive():
+        while not cf.done():
             await asyncio.sleep(0.01)
-        thread.join()
+        return cf.result()
 
-        if exception:
-            raise exception
-        return result
-
+    asyncio.create_subprocess_exec = _patched_create_subprocess_exec
     asyncio.create_subprocess_shell = _patched_create_subprocess_shell
-    logger.info("Patched asyncio.create_subprocess_exec/shell for Windows SelectorEventLoop compatibility")
+    logger.info("Patched asyncio subprocess for Windows SelectorEventLoop compatibility")
 
 
 def _patch_browser_use_paint_order():
