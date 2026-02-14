@@ -27,7 +27,7 @@ THRESHOLDS = {
 
 # JavaScript to inject — sets up PerformanceObservers and stores results on window
 PERF_OBSERVER_SCRIPT = """
-(() => {
+() => {
   if (window.__versusPerf) return;
   window.__versusPerf = {LCP: null, FID: null, CLS: 0, TTFB: null, FCP: null, INP: null};
 
@@ -80,11 +80,12 @@ PERF_OBSERVER_SCRIPT = """
       window.__versusPerf.TTFB = nav.responseStart - nav.requestStart;
     }
   } catch(e) {}
-})();
+  return true;
+}
 """
 
 PERF_READ_SCRIPT = """
-(() => {
+() => {
   if (!window.__versusPerf) return null;
   // Refresh TTFB from navigation timing (may have updated)
   try {
@@ -94,7 +95,7 @@ PERF_READ_SCRIPT = """
     }
   } catch(e) {}
   return JSON.stringify(window.__versusPerf);
-})();
+}
 """
 
 
