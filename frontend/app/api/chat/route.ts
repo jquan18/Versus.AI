@@ -1,4 +1,4 @@
-import { convertToModelMessages, streamText, tool, type UIMessage } from 'ai';
+import { convertToModelMessages, stepCountIs, streamText, tool, type UIMessage } from 'ai';
 import { openai } from '@ai-sdk/openai';
 import { z } from 'zod';
 
@@ -62,6 +62,7 @@ You have two tools to update the mission configuration:
 ## Instructions
 
 - When the user describes a test setup, extract the relevant parameters and call the appropriate tools
+- **IMPORTANT: After calling any tools, ALWAYS provide a text confirmation message to the user**
 - For targets, accept both full URLs and domain names (add https:// if missing)
 - For personas, accept common names or nicknames:
   - "Margaret", "grandma", "accessibility" → Margaret
@@ -72,6 +73,7 @@ You have two tools to update the mission configuration:
 - Always confirm changes verbally after making them, using military/tactical language
 - Use terminology like "Setting Target Alpha", "Deploying agents", "Mission parameters updated"
 - Be concise and efficient in your responses
+- Every response must include readable text for the user, even when using tools
 
 ## Example Interactions
 
@@ -94,6 +96,8 @@ export async function POST(req: Request) {
     model: openai('gpt-4o'),
     system: systemPrompt,
     messages: await convertToModelMessages(messages),
+    // Allow multiple steps so tool calls can be followed by a text confirmation.
+    stopWhen: stepCountIs(3),
     tools: {
       update_tactical_setup: tool({
         description: 'Update mission targets, network/device profiles, AI instruction, or locale',

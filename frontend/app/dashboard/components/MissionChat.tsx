@@ -52,10 +52,16 @@ export default function MissionChat({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isCiMode = runMode === 'ci';
 
-  const { messages, sendMessage } = useChat({
+  const { messages, sendMessage, error, status } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
     }),
+    onError: (error) => {
+      console.error('[MissionChat] useChat error:', error);
+    },
+    onFinish: (message) => {
+      console.log('[MissionChat] Message finished:', message);
+    },
     initialMessages: [
       {
         id: 'welcome',
@@ -86,6 +92,19 @@ Examples:
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+  
+  // Debug: Log messages and state changes
+  const isLoading = status === 'submitted' || status === 'streaming';
+
+  useEffect(() => {
+    console.log('[MissionChat] State update:', {
+      messagesCount: messages.length,
+      isLoading,
+      status,
+      hasError: !!error,
+      error: error?.message,
+    });
+  }, [messages, isLoading, status, error]);
 
   // Client-side tool sync - process tool calls and update state
   useEffect(() => {
@@ -170,29 +189,55 @@ Examples:
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || disabled || isCiMode) return;
+    
+    console.log('[MissionChat] handleSubmit called', {
+      inputLength: input.trim().length,
+      disabled,
+      isCiMode,
+      runMode,
+    });
+    
+    if (!input.trim()) {
+      console.log('[MissionChat] Input is empty, returning');
+      return;
+    }
+    if (disabled) {
+      console.log('[MissionChat] Component is disabled, returning');
+      return;
+    }
+    if (isCiMode) {
+      console.log('[MissionChat] CI mode is active, returning');
+      return;
+    }
 
+    console.log('[MissionChat] Sending message:', input);
+    
     // Send message with current config state in body
-    sendMessage(
-      { text: input },
-      {
-        body: {
-          configState: {
-            targets,
-            networkProfile,
-            deviceProfile,
-            aiInstruction,
-            locale,
-            personas: personas.map(p => ({
-              id: p.id,
-              name: p.name,
-              enabled: p.enabled,
-              archetype: p.archetype,
-            })),
+    try {
+      sendMessage(
+        { text: input },
+        {
+          body: {
+            configState: {
+              targets,
+              networkProfile,
+              deviceProfile,
+              aiInstruction,
+              locale,
+              personas: personas.map(p => ({
+                id: p.id,
+                name: p.name,
+                enabled: p.enabled,
+                archetype: p.archetype,
+              })),
+            },
           },
-        },
-      }
-    );
+        }
+      );
+      console.log('[MissionChat] sendMessage called successfully');
+    } catch (error) {
+      console.error('[MissionChat] Error calling sendMessage:', error);
+    }
     setInput('');
   };
 
@@ -204,6 +249,20 @@ Examples:
             CI mode active. Mission configuration is read-only.
           </div>
         )}
+        {/* Error display */}
+        {error && (
+          <div className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400">
+            <strong>Error:</strong> {error.message || 'Failed to send message'}
+          </div>
+        )}
+        
+        {/* Loading indicator */}
+        {isLoading && (
+          <div className="mb-3 rounded-lg border border-primary/10 bg-surface-darker/60 px-3 py-2 text-xs text-text-faint">
+            Processing...
+          </div>
+        )}
+        
         {/* Chat messages area */}
         <div className="flex-1 overflow-y-auto space-y-3 mb-4 pr-2">
           {messages.map((message) => (
@@ -211,26 +270,32 @@ Examples:
               key={message.id}
               className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
-              <div
-                className={`max-w-[85%] rounded-lg px-4 py-2 ${
-                  message.role === 'user'
-                    ? 'bg-primary/20 border border-primary/30'
-                    : 'bg-surface-darker border border-primary/10'
-                }`}
-              >
-                {message.parts.map((part, i) => {
-                  switch (part.type) {
-                    case 'text':
-                      return (
-                        <div key={i} className="text-sm text-white font-mono whitespace-pre-wrap">
-                          {part.text}
-                        </div>
-                      );
-                    // Tool parts are invisible to user but trigger state updates
-                    default:
-                      return null;
-                  }
-                })}
+                <div
+                  className={`max-w-[85%] rounded-lg px-4 py-2 ${
+                    message.role === 'user'
+                      ? 'bg-primary/20 border border-primary/30'
+                      : 'bg-surface-darker border border-primary/10'
+                  }`}
+                >
+                {!message.parts || message.parts.length === 0 ? (
+                  <div className="text-sm text-text-faint/50 italic">
+                    Loading...
+                  </div>
+                ) : (
+                  message.parts.map((part, i) => {
+                    switch (part.type) {
+                      case 'text':
+                        return (
+                          <div key={i} className="text-sm text-white leading-relaxed">
+                            {part.text || '(empty response)'}
+                          </div>
+                        );
+                      // Tool parts are invisible to user but trigger state updates
+                      default:
+                        return null;
+                    }
+                  })
+                )}
               </div>
             </div>
           ))}

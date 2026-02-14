@@ -582,18 +582,37 @@ class CIPipeline:
           # Backward compatible default (older projects without configuration)
           persona_ids = ["margaret_67_retiree"]
 
-        targets = project.get("targets") or []
-        if targets:
-            targets = [
-                {
-                    **t,
-                    "id": t.get("id") or str(uuid.uuid4())[:8],
-                    "url": self._append_target_path_if_needed(
-                        t.get("url", ""), project.get("target_path", "/")
-                    ),
-                }
-                for t in targets
-            ]
+        raw_targets = project.get("targets") or []
+        normalized_targets = []
+        invalid_targets = []
+
+        if raw_targets:
+            for t in raw_targets:
+                base_url = t.get("url", "")
+                resolved_url = self._append_target_path_if_needed(
+                    base_url, project.get("target_path", "/")
+                )
+                parsed = urlparse(resolved_url)
+                if not parsed.scheme or not parsed.netloc:
+                    invalid_targets.append(base_url or resolved_url)
+                    continue
+                normalized_targets.append(
+                    {
+                        **t,
+                        "id": t.get("id") or str(uuid.uuid4())[:8],
+                        "url": resolved_url,
+                    }
+                )
+
+        if invalid_targets:
+            logger.warning(
+                "CI run %s: ignoring invalid target URLs: %s",
+                ci_run_id,
+                ", ".join(invalid_targets),
+            )
+
+        if normalized_targets:
+            targets = normalized_targets
         else:
             targets = [TestTarget(id="ci_target", url=test_url, name="CI Build").model_dump(mode="json")]
 

@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import type { Project, CIRun, Persona } from '../../lib/types';
-import { fetchPersonas, getProjectRuns, triggerCITest, updateProject } from '../../lib/api';
+import { fetchPersonas, getProjectRuns, getProjectBranches, triggerCITest, updateProject } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/constants';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -36,11 +36,17 @@ export default function ProjectDetailPage() {
   const [loading, setLoading] = useState(true);
   const [triggering, setTriggering] = useState(false);
   const [triggerRef, setTriggerRef] = useState('main');
+  const [triggerRefTouched, setTriggerRefTouched] = useState(false);
+  const [branches, setBranches] = useState<{ name: string; sha?: string }[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState<string | null>(null);
   const [expandedRun, setExpandedRun] = useState<string | null>(null);
 
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [personasLoading, setPersonasLoading] = useState(false);
+  const [configTargetPath, setConfigTargetPath] = useState('/');
   const [configTargetsText, setConfigTargetsText] = useState('');
+  const [invalidTargets, setInvalidTargets] = useState<string[]>([]);
   const [configPersonaIds, setConfigPersonaIds] = useState<string[]>([]);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -63,6 +69,7 @@ export default function ProjectDetailPage() {
         if (resp.ok) {
           const p = (await resp.json()) as Project;
           setProject(p);
+          setConfigTargetPath(p.target_path || '/');
           const targetUrls = (p.targets || []).map((t) => t.url).filter(Boolean);
           setConfigTargetsText(targetUrls.join(', '));
           setConfigPersonaIds(p.enabled_persona_ids || []);
@@ -108,6 +115,42 @@ export default function ProjectDetailPage() {
     };
   }, [projectId]);
 
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+
+    async function loadBranches() {
+      setBranchesLoading(true);
+      setBranchesError(null);
+      try {
+        const data = await getProjectBranches(projectId);
+        if (cancelled) return;
+        const branchList = data.branches || [];
+        setBranches(branchList);
+        if (!triggerRefTouched) {
+          const names = branchList.map((b) => b.name);
+          const preferred =
+            (names.includes('main') && 'main') ||
+            (names.includes('master') && 'master') ||
+            names[0] ||
+            'main';
+          setTriggerRef(preferred);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setBranchesError('Failed to load branches');
+        }
+      } finally {
+        if (!cancelled) setBranchesLoading(false);
+      }
+    }
+
+    void loadBranches();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, triggerRefTouched]);
+
   function togglePersona(id: string) {
     setConfigPersonaIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -119,18 +162,51 @@ export default function ProjectDetailPage() {
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
-    return urls.map((url, idx) => ({
-      id: (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).slice(0, 8),
-      url,
-    }));
+    const validTargets: { id: string; url: string }[] = [];
+    const invalid: string[] = [];
+
+    for (const raw of urls) {
+      if (raw.startsWith('/')) {
+        invalid.push(raw);
+        continue;
+      }
+
+      let normalized = raw;
+      if (!/^https?:\/\//i.test(normalized)) {
+        normalized = `https://${normalized}`;
+      }
+
+      try {
+        const parsed = new URL(normalized);
+        if (!['http:', 'https:'].includes(parsed.protocol)) {
+          invalid.push(raw);
+          continue;
+        }
+        validTargets.push({
+          id: (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`).slice(0, 8),
+          url: parsed.toString(),
+        });
+      } catch {
+        invalid.push(raw);
+      }
+    }
+
+    return { targets: validTargets, invalid };
   }
 
   async function handleSaveConfig() {
     if (!projectId) return;
+    const { targets, invalid } = buildTargetsFromText(configTargetsText);
+    if (invalid.length > 0) {
+      setInvalidTargets(invalid);
+      alert(`Invalid target URL(s): ${invalid.join(', ')}. Use full URLs (https://...) or move routes to Target path.`);
+      return;
+    }
     setSavingConfig(true);
     try {
       const updated = await updateProject(projectId, {
-        targets: buildTargetsFromText(configTargetsText),
+        target_path: configTargetPath,
+        targets,
         enabled_persona_ids: configPersonaIds,
       });
       setProject(updated);
@@ -142,10 +218,16 @@ export default function ProjectDetailPage() {
   }
 
   async function handleTrigger() {
+    const { targets, invalid } = buildTargetsFromText(configTargetsText);
+    if (invalid.length > 0) {
+      setInvalidTargets(invalid);
+      alert(`Invalid target URL(s): ${invalid.join(', ')}. Use full URLs (https://...) or move routes to Target path.`);
+      return;
+    }
     setTriggering(true);
     try {
       await triggerCITest(projectId, triggerRef, {
-        targets: buildTargetsFromText(configTargetsText),
+        targets,
         enabled_persona_ids: configPersonaIds.length > 0 ? configPersonaIds : undefined,
       });
       await loadRuns();
@@ -197,17 +279,41 @@ export default function ProjectDetailPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
+              <label className="block text-xs text-gray-500 mb-1">Target path (e.g., /signup)</label>
+              <input
+                type="text"
+                value={configTargetPath}
+                onChange={(e) => setConfigTargetPath(e.target.value)}
+                placeholder="/signup"
+                className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded text-sm text-white"
+              />
+              <p className="text-[11px] text-gray-600 mt-1">
+                The route your app should open during CI tests.
+              </p>
+            </div>
+
+            <div>
               <label className="block text-xs text-gray-500 mb-1">Targets (comma-separated URLs)</label>
               <input
                 type="text"
                 value={configTargetsText}
-                onChange={(e) => setConfigTargetsText(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  const { invalid } = buildTargetsFromText(next);
+                  setInvalidTargets(invalid);
+                  setConfigTargetsText(next);
+                }}
                 placeholder="https://competitor.example.com, https://preview.example.com"
                 className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded text-sm text-white"
               />
               <p className="text-[11px] text-gray-600 mt-1">
-                Leave blank to self-compare; results will still track regressions over time.
+                Leave blank to self-compare; use full URLs for competitors or previews.
               </p>
+              {invalidTargets.length > 0 && (
+                <p className="text-[11px] text-red-400 mt-1">
+                  Invalid URL(s): {invalidTargets.join(', ')}. Use full URLs or move routes to Target path.
+                </p>
+              )}
             </div>
 
             <div>
@@ -245,13 +351,32 @@ export default function ProjectDetailPage() {
         {/* Trigger section */}
         <div className="flex items-center gap-3 mb-8 p-4 bg-gray-900 border border-gray-800 rounded-lg">
           <span className="text-sm text-gray-400">Manual trigger:</span>
-          <input
-            type="text"
-            value={triggerRef}
-            onChange={(e) => setTriggerRef(e.target.value)}
-            placeholder="branch or SHA"
-            className="px-3 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm text-white w-48"
-          />
+          <div className="flex flex-col">
+            <input
+              type="text"
+              value={triggerRef}
+              onChange={(e) => {
+                setTriggerRefTouched(true);
+                setTriggerRef(e.target.value);
+              }}
+              placeholder="branch or SHA"
+              list="project-branches"
+              className="px-3 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm text-white w-48"
+            />
+            {branches.length > 0 && (
+              <datalist id="project-branches">
+                {branches.map((branch) => (
+                  <option key={branch.name} value={branch.name} />
+                ))}
+              </datalist>
+            )}
+            {branchesLoading && (
+              <span className="text-[10px] text-gray-600 mt-1">Loading branches…</span>
+            )}
+            {branchesError && (
+              <span className="text-[10px] text-red-400 mt-1">{branchesError}</span>
+            )}
+          </div>
           <button
             onClick={handleTrigger}
             disabled={triggering}
