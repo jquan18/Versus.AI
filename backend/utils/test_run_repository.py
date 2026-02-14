@@ -40,6 +40,22 @@ class TestRunRepository:
         try:
             self.table.insert(record).execute()
         except Exception as e:
+            # Some Supabase deployments wire `test_runs.user_id` to a different users table
+            # (e.g. auth.users) than the one this app writes to. If that FK is misaligned,
+            # we still want to persist the run rather than fail the whole test.
+            msg = str(e)
+            if ("user_id" in msg and "foreign key" in msg) or ("23503" in msg and "user_id" in msg):
+                logger.warning(
+                    f"Failed to create test run {test_id} with user_id={user_id} (FK mismatch). Retrying without user_id. Error: {e}"
+                )
+                try:
+                    record["user_id"] = None
+                    self.table.insert(record).execute()
+                    return
+                except Exception as e2:
+                    logger.error(f"Retry without user_id also failed for test run {test_id}: {e2}")
+                    return
+
             logger.error(f"Failed to create test run {test_id}: {e}")
 
     async def finalize_test_run(
