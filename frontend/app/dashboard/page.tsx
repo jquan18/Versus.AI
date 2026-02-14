@@ -387,6 +387,7 @@ export default function Dashboard() {
               root_causes: (fullResults.root_causes as import('@/app/lib/types').RootCause[]) || [],
               agent_results: (fullResults.agent_results as import('@/app/lib/types').TestCompleteAgentResult[]) || [],
               evaluation: (fullResults.evaluation as import('@/app/lib/types').EvaluationMetrics) || null,
+              summary: (fullResults as Record<string, unknown>).summary as string | null | undefined,
             };
 
             setTestRunning(false);
@@ -641,6 +642,8 @@ export default function Dashboard() {
             target_results: run.target_results || {},
             root_causes: run.root_causes || [],
             agent_results: run.agent_results || [],
+            evaluation: (run as Record<string, unknown>).evaluation as import('@/app/lib/types').EvaluationMetrics | null | undefined,
+            summary: (run as Record<string, unknown>).summary as string | null | undefined,
           };
 
           setTestRunning(false);

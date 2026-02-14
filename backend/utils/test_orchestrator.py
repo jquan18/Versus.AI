@@ -792,6 +792,8 @@ class TestOrchestrator:
                 partial_results.append({
                     "persona": agent_inst.persona.name,
                     "site": agent_inst.site_url,
+                    "target_id": getattr(agent_inst, "target_id", ""),
+                    "target_name": getattr(agent_inst, "target_name", None),
                     "completed": already_summarized and not agent_inst.should_quit,
                     "quit_reason": "Test stopped by user" if not already_summarized else (
                         "Exceeded quit threshold" if agent_inst.should_quit else None
@@ -958,16 +960,29 @@ Respond with ONLY the summary text, no formatting or labels."""
         root_causes: list,
         test_config,
         stopped: bool = False,
+        personas: Optional[list] = None,
     ) -> str:
         """Generate an LLM-powered executive summary comparing targets through persona perspectives.
 
         Falls back to a deterministic summary on LLM failure or timeout.
         """
         if not self._summary_llm:
+            self.logger.info("Executive summary: no LLM client, using fallback")
             return self._build_fallback_executive_summary(target_results, agent_results_payload, stopped)
 
         system_prompt, user_prompt = self._build_executive_prompt(
             target_results, agent_results_payload, root_causes, test_config, stopped,
+            personas=personas,
+        )
+
+        # Log prompt size and target scores for debugging
+        target_scores = {
+            t.get("target_name", "?"): round(t.get("composite_score", 0))
+            for t in target_results.values()
+        }
+        self.logger.info(
+            f"Executive summary: generating with {len(agent_results_payload)} agents, "
+            f"target scores={target_scores}, prompt_len={len(user_prompt)} chars"
         )
 
         try:
@@ -979,15 +994,109 @@ Respond with ONLY the summary text, no formatting or labels."""
                     {"role": "user", "content": user_prompt},
                 ],
                 temperature=0.4,
-                **token_limit_kwargs(self._summary_model, 800),
+                **token_limit_kwargs(self._summary_model, 1500),
             )
             summary = response.choices[0].message.content.strip()
             if summary:
+                self.logger.info(f"Executive summary: LLM generated {len(summary)} chars")
                 return summary
+            self.logger.warning("Executive summary: LLM returned empty content, using fallback")
         except Exception as e:
             self.logger.warning(f"Executive summary LLM call failed: {e}")
 
         return self._build_fallback_executive_summary(target_results, agent_results_payload, stopped)
+
+    # ── Helpers for extracting rich context from thought history ──
+
+    @staticmethod
+    def _extract_key_observations(thought_history: List[Dict[str, Any]], max_entries: int = 8) -> List[str]:
+        """Extract the most informative entries from an agent's thought history.
+
+        Priority: summary entry > issue detections > distressed states > first impression.
+        """
+        if not thought_history:
+            return []
+
+        selected: List[Dict[str, Any]] = []
+        seen_steps: set = set()
+
+        # 1. Final summary entry
+        for entry in reversed(thought_history):
+            if entry.get("is_summary"):
+                selected.append(entry)
+                seen_steps.add(entry.get("step_number"))
+                break
+
+        # 2. Entries where an issue was detected
+        for entry in thought_history:
+            if len(selected) >= max_entries:
+                break
+            step = entry.get("step_number")
+            if entry.get("issue_detected") and step not in seen_steps:
+                selected.append(entry)
+                seen_steps.add(step)
+
+        # 3. Entries with high-stress emotional states
+        for entry in thought_history:
+            if len(selected) >= max_entries:
+                break
+            step = entry.get("step_number")
+            if entry.get("emotional_state") in ("frustrated", "distressed", "breaking") and step not in seen_steps:
+                selected.append(entry)
+                seen_steps.add(step)
+
+        # 4. First entry (initial impression) if room
+        if thought_history and len(selected) < max_entries:
+            first = thought_history[0]
+            if first.get("step_number") not in seen_steps:
+                selected.insert(0, first)
+
+        # Sort by step number and format
+        selected.sort(key=lambda e: e.get("step_number", 0))
+
+        observations = []
+        for entry in selected:
+            thought = (entry.get("thought") or "")[:150]
+            if len(entry.get("thought") or "") > 150:
+                thought += "..."
+            emotion = entry.get("emotional_state") or ""
+            issue = entry.get("issue_detected") or ""
+
+            parts = [f'Step {entry.get("step_number", "?")}: "{thought}"']
+            if emotion:
+                parts.append(f"({emotion})")
+            if issue:
+                parts.append(f"[Issue: {issue}]")
+
+            observations.append(" ".join(parts))
+
+        return observations
+
+    @staticmethod
+    def _extract_emotional_arc(thought_history: List[Dict[str, Any]]) -> str:
+        """Summarize the emotional state progression as a compact string.
+
+        Returns e.g. 'calm → uneasy (step 4) → frustrated (step 7)'.
+        """
+        if not thought_history:
+            return ""
+
+        transitions = []
+        prev_state = None
+        for entry in thought_history:
+            state = entry.get("emotional_state")
+            if state and state != prev_state:
+                step = entry.get("step_number", "?")
+                if prev_state is None:
+                    transitions.append(state)
+                else:
+                    transitions.append(f"{state} (step {step})")
+                prev_state = state
+
+        if len(transitions) <= 1:
+            return transitions[0] if transitions else ""
+
+        return " → ".join(transitions)
 
     def _build_executive_prompt(
         self,
@@ -996,6 +1105,7 @@ Respond with ONLY the summary text, no formatting or labels."""
         root_causes: list,
         test_config,
         stopped: bool,
+        personas: Optional[list] = None,
     ) -> Tuple[str, str]:
         """Build system + user prompts for executive summary, adapting to edge cases."""
         targets = list(target_results.values())
@@ -1018,13 +1128,15 @@ Respond with ONLY the summary text, no formatting or labels."""
             system_prompt = (
                 "You are a UX analyst writing a concise executive debrief. "
                 "Summarize the overall UX quality and persona satisfaction for this single target. "
-                "Be specific — reference persona names, ages, and their perspectives."
+                "Be specific — reference persona names, ages, their actual observations, "
+                "and emotional progression. Ground every claim in the evidence given."
             )
         else:
             system_prompt = (
                 "You are a UX analyst writing a concise executive debrief comparing websites. "
                 "Explain why one target outperformed another through the lens of persona experiences. "
-                "Be specific — reference persona names, ages, and their perspectives."
+                "Be specific — reference persona names, ages, their actual observations, "
+                "and emotional progression. Ground every claim in the evidence given."
             )
 
         # Build user prompt sections
@@ -1040,6 +1152,25 @@ Respond with ONLY the summary text, no formatting or labels."""
             ctx += "\n- NOTE: Test was stopped early by user. Results are partial."
         sections.append(ctx)
 
+        # SECTION 1.5: Persona Profiles (who the personas are)
+        if personas:
+            profile_lines = ["PERSONA PROFILES:"]
+            for p in personas:
+                name = getattr(p, 'name', None) or str(p)
+                age = getattr(p, 'age', None)
+                archetype = getattr(p, 'archetype', None)
+                traits = getattr(p, 'traits', None)
+                parts = [f"- {name}"]
+                if age:
+                    parts[0] += f" (age {age}"
+                    if archetype:
+                        parts[0] += f", {archetype}"
+                    parts[0] += ")"
+                if traits:
+                    parts[0] += f": {traits[:200]}"
+                profile_lines.append(parts[0])
+            sections.append("\n".join(profile_lines))
+
         # SECTION 2: Targets
         target_lines = ["TARGETS:"]
         for t in targets:
@@ -1054,7 +1185,7 @@ Respond with ONLY the summary text, no formatting or labels."""
             )
         sections.append("\n".join(target_lines))
 
-        # SECTION 3: Persona Breakdown
+        # SECTION 3: Persona Breakdown (enriched with observations)
         persona_lines = ["PERSONA BREAKDOWN:"]
         for ar in agent_results_payload:
             status = "COMPLETED" if ar.get("completed") else "DROPPED OFF"
@@ -1067,12 +1198,75 @@ Respond with ONLY the summary text, no formatting or labels."""
                 issues_str = " | Issues: " + "; ".join(shown)
                 if extra > 0:
                     issues_str += f" +{extra} more"
-            persona_lines.append(
+
+            # Base line
+            line = (
                 f"- {ar.get('persona', '?')} on {ar.get('target_name', ar.get('site', '?'))}: "
-                f"{status}{quit}, Metric: {ar.get('final_metric_value', 0)}, "
+                f"{status}{quit}, Metric: {ar.get('final_metric_value', 0)}/10, "
                 f"Steps: {ar.get('steps_taken', 0)}{issues_str}"
             )
+
+            # Exit diagnosis (for agents that quit)
+            diag = ar.get("exit_diagnosis")
+            if diag:
+                blocker = diag.get("blocker_description", "")
+                category = diag.get("primary_category", "Unknown")
+                line += f"\n  Exit diagnosis: {category} — {blocker}"
+
+            # Emotional arc
+            arc = ar.get("emotional_arc", "")
+            if arc:
+                line += f"\n  Emotional arc: {arc}"
+
+            # Key observations from thought history
+            observations = ar.get("key_observations", [])
+            if observations:
+                line += "\n  Key observations:"
+                for obs in observations[:5]:
+                    line += f"\n    - {obs}"
+
+            # Agent's own final assessment
+            final = ar.get("final_result", "")
+            if final and len(final) > 10:
+                truncated = final[:200] + ("..." if len(final) > 200 else "")
+                line += f'\n  Agent assessment: "{truncated}"'
+
+            persona_lines.append(line)
         sections.append("\n".join(persona_lines))
+
+        # SECTION 3.5: Monitoring Data (if any agent has monitoring summaries)
+        monitoring_lines = []
+        for ar in agent_results_payload:
+            target_label = ar.get("target_name", ar.get("site", "?"))
+
+            net = ar.get("network_summary")
+            if net and net.get("has_issues"):
+                errors = net.get("errors", [])
+                error_strs = [
+                    f"{e.get('error_type', '?')}: {e.get('url', '?')[:60]}"
+                    for e in errors[:3]
+                ]
+                monitoring_lines.append(
+                    f"- Network ({target_label}): {net.get('total_errors', len(errors))} errors — {'; '.join(error_strs)}"
+                )
+
+            perf = ar.get("performance_summary")
+            if perf and perf.get("has_data"):
+                worst = perf.get("worst_metrics", {})
+                if worst:
+                    metrics_str = ", ".join(f"{k}: {v}" for k, v in worst.items())
+                    monitoring_lines.append(
+                        f"- Performance ({target_label}): {metrics_str}"
+                    )
+
+            a11y = ar.get("accessibility_summary")
+            if a11y and a11y.get("has_issues"):
+                monitoring_lines.append(
+                    f"- Accessibility ({target_label}): {a11y.get('total_violations', 0)} WCAG violations"
+                )
+
+        if monitoring_lines:
+            sections.append("MONITORING DATA:\n" + "\n".join(monitoring_lines))
 
         # SECTION 4: Top Issues (only if root causes exist)
         if root_causes:
@@ -1109,8 +1303,11 @@ Respond with ONLY the summary text, no formatting or labels."""
                 "persona experiences — what specific UX elements drove the difference."
             )
         instructions.append(
-            "Be specific. Reference persona names, ages, and perspectives. "
-            "Write 2-4 paragraphs. Output ONLY the summary text, no headings or labels."
+            "Be specific. Reference persona names and their actual observations from the data above. "
+            "Quote or paraphrase agent assessments where relevant. "
+            "Describe the emotional journey personas experienced (e.g., 'started calm but grew frustrated by step 7'). "
+            "If monitoring data is provided, mention how technical issues impacted the persona experience. "
+            "Write 3-5 paragraphs. Output ONLY the summary text, no headings or labels."
         )
         sections.append("\n".join(instructions))
 
@@ -1143,38 +1340,42 @@ Respond with ONLY the summary text, no formatting or labels."""
                 f"{total_issues} issue{'s' if total_issues != 1 else ''} detected."
             )
 
-        # Multi-target
+        # Multi-target: summarize ALL targets
         sorted_targets = sorted(targets, key=lambda t: t.get("composite_score", 0), reverse=True)
+
+        # Build score line for every target
+        score_parts = []
+        for t in sorted_targets:
+            tag = " [CONTROL]" if t.get("is_control") else ""
+            score = round(t.get("composite_score", 0))
+            t_completed = sum(
+                1 for ar in agent_results_payload
+                if ar.get("completed") and ar.get("target_id") == t.get("target_id")
+            )
+            per_target = n_personas // len(targets) if len(targets) > 0 else n_personas
+            score_parts.append(
+                f"{t.get('target_name', 'Target')}{tag} ({score}/100, {t_completed}/{per_target} completed)"
+            )
+
+        scores_text = "; ".join(score_parts)
+
         best = sorted_targets[0]
         second = sorted_targets[1]
         best_score = round(best.get("composite_score", 0))
         second_score = round(second.get("composite_score", 0))
         delta = best_score - second_score
 
-        best_completed = sum(
-            1 for ar in agent_results_payload
-            if ar.get("completed") and ar.get("target_id") == best.get("target_id")
-        )
-        second_completed = sum(
-            1 for ar in agent_results_payload
-            if ar.get("completed") and ar.get("target_id") == second.get("target_id")
-        )
-        per_target_personas = n_personas // len(targets) if len(targets) > 0 else n_personas
-
         if delta <= 2:
-            return (
-                f"{prefix}{best.get('target_name', 'Target A')} ({best_score}/100) and "
-                f"{second.get('target_name', 'Target B')} ({second_score}/100) scored similarly. "
-                f"{total_issues} issue{'s' if total_issues != 1 else ''} detected across all targets."
+            verdict = "Targets scored similarly with no clear winner."
+        else:
+            verdict = (
+                f"{best.get('target_name', 'Winner')} led by {delta} points over "
+                f"{second.get('target_name', 'Runner-up')}."
             )
 
         return (
-            f"{prefix}{best.get('target_name', 'Winner')} outperformed with {best_score}/100 "
-            f"({delta}pts above {second.get('target_name', 'Runner-up')}). "
-            f"{best_completed}/{per_target_personas} personas completed on "
-            f"{best.get('target_name', 'winner')} vs {second_completed}/{per_target_personas} on "
-            f"{second.get('target_name', 'runner-up')}. "
-            f"{total_issues} total issue{'s' if total_issues != 1 else ''}."
+            f"{prefix}{scores_text}. {verdict} "
+            f"{total_issues} total issue{'s' if total_issues != 1 else ''} detected."
         )
 
     async def _finalize_test(self, test_id: str, agent_results: List[Dict[str, Any]], stopped: bool = False):
@@ -1332,7 +1533,7 @@ Respond with ONLY the summary text, no formatting or labels."""
             self.logger.error(f"Evaluation failed: {e}", exc_info=True)
             test_record["evaluation"] = None
 
-        # Build agent results payload once (reused for persist, summary, and broadcast)
+        # Build lean agent results payload (reused for persist and broadcast)
         _agent_results_payload = [
             {
                 "persona": r.get("persona"),
@@ -1348,20 +1549,63 @@ Respond with ONLY the summary text, no formatting or labels."""
             for r in valid_results
         ]
 
+        # Build enriched payload with rich context (ONLY for executive summary, NOT persisted)
+        _enriched_for_summary = []
+        for r in valid_results:
+            enriched = {
+                "persona": r.get("persona"),
+                "site": r.get("site"),
+                "target_id": r.get("target_id"),
+                "target_name": r.get("target_name"),
+                "completed": r.get("completed", False),
+                "quit_reason": r.get("quit_reason"),
+                "steps_taken": r.get("steps_taken", 0),
+                "final_metric_value": r.get("final_metric_value", 0),
+                "issues_detected": r.get("issues_detected", []),
+                # Rich context fields
+                "final_result": r.get("final_result", ""),
+                "exit_diagnosis": r.get("exit_diagnosis"),
+                "key_observations": self._extract_key_observations(
+                    r.get("thought_history", [])
+                ),
+                "emotional_arc": self._extract_emotional_arc(
+                    r.get("thought_history", [])
+                ),
+                "network_summary": (
+                    r.get("network_summary")
+                    if r.get("network_summary") and r["network_summary"].get("has_issues")
+                    else None
+                ),
+                "performance_summary": (
+                    r.get("performance_summary")
+                    if r.get("performance_summary") and r["performance_summary"].get("has_data")
+                    else None
+                ),
+                "accessibility_summary": (
+                    r.get("accessibility_summary")
+                    if r.get("accessibility_summary") and r["accessibility_summary"].get("has_issues")
+                    else None
+                ),
+            }
+            _enriched_for_summary.append(enriched)
+
         # Generate executive summary (15s timeout → fallback)
         executive_summary = ""
         try:
             executive_summary = await asyncio.wait_for(
                 self._generate_executive_summary(
-                    target_results, _agent_results_payload, root_causes, test_config, stopped,
+                    target_results, _enriched_for_summary, root_causes, test_config, stopped,
+                    personas=personas,
                 ),
                 timeout=15.0,
             )
         except Exception as e:
-            self.logger.warning(f"Executive summary failed: {e}")
+            self.logger.warning(f"Executive summary failed (using fallback): {e}")
             executive_summary = self._build_fallback_executive_summary(
                 target_results, _agent_results_payload, stopped,
             )
+
+        self.logger.info(f"Test {test_id}: Executive summary ({len(executive_summary)} chars): {executive_summary[:120]}...")
 
         # Persist final results to Supabase
         try:

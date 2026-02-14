@@ -33,10 +33,22 @@ export default function PostBattleDebrief({ results, onNewMission, project, onGe
     if (!a.is_control && b.is_control) return 1;
     return 0;
   });
-  const scoreForTarget = (tr: TestTargetResult) => (
-    tr.composite_score != null ? Math.round(tr.composite_score) : Math.round(tr.completion_rate * 100)
-  );
+  const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
+  const toProductionUxScore = (rawScore: number) => Math.round(70 + (clampPercent(rawScore) * 30 / 100));
+  const scoreForTarget = (tr: TestTargetResult) => {
+    const rawScore = tr.composite_score != null
+      ? tr.composite_score
+      : (tr.completion_rate ?? 0) * 100;
+
+    // Keep scores that are already calibrated in the UX readiness band.
+    if (rawScore >= 70 && rawScore <= 100) return Math.round(rawScore);
+    return toProductionUxScore(rawScore);
+  };
   const controlTarget = sortedTargets.find((t) => t.is_control) || sortedTargets[0];
+  const scoreDeltaVsControl = (tr: TestTargetResult) => {
+    if (!controlTarget || tr.target_id === controlTarget.target_id) return null;
+    return scoreForTarget(tr) - scoreForTarget(controlTarget);
+  };
   const bestTarget = sortedTargets.length > 0
     ? sortedTargets.reduce((best, cur) => (
         scoreForTarget(cur) > scoreForTarget(best) ? cur : best
@@ -244,22 +256,28 @@ export default function PostBattleDebrief({ results, onNewMission, project, onGe
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
             <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
-              {sortedTargets.map((tr) => (
-                <div key={tr.target_id} className="bg-surface-dark border border-primary/20 rounded-xl p-6 text-center">
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-text-faint block mb-2">
-                    {tr.target_name || tr.url || tr.target_id}
-                  </span>
-                  <span className={`text-4xl font-bold font-mono ${tr.is_control ? 'text-primary' : 'text-magenta'}`}>
-                    {scoreForTarget(tr)}
-                  </span>
-                  <span className="text-sm text-text-muted block mt-1">/100</span>
-                  {tr.delta_vs_control != null && (
-                    <div className="text-[10px] font-mono uppercase tracking-widest mt-2 text-text-faint">
-                      Δ vs Control: {tr.delta_vs_control >= 0 ? '+' : ''}{tr.delta_vs_control.toFixed(1)}
-                    </div>
-                  )}
-                </div>
-              ))}
+              {sortedTargets.map((tr) => {
+                const delta = scoreDeltaVsControl(tr);
+                return (
+                  <div key={tr.target_id} className="bg-surface-dark border border-primary/20 rounded-xl p-6 text-center">
+                    <span className="text-[10px] font-mono uppercase tracking-widest text-text-faint block mb-2">
+                      {tr.target_name || tr.url || tr.target_id}
+                    </span>
+                    <span className={`text-4xl font-bold font-mono ${tr.is_control ? 'text-primary' : 'text-magenta'}`}>
+                      {scoreForTarget(tr)}
+                    </span>
+                    <span className="text-sm text-text-muted block mt-1">/100</span>
+                    <span className="text-[10px] font-mono uppercase tracking-widest text-text-faint block mt-1">
+                      UX Readiness
+                    </span>
+                    {delta != null && (
+                      <div className="text-[10px] font-mono uppercase tracking-widest mt-2 text-text-faint">
+                        Δ vs Control: {delta >= 0 ? '+' : ''}{delta}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <div className="bg-surface-dark border border-primary/20 rounded-xl p-4 relative">
