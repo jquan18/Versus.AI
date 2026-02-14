@@ -24,8 +24,9 @@ TEMP_RECORDINGS_DIR = Path(__file__).parent.parent / "recordings" / "temp"
 TEMP_RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
 
 from backend.config import get_settings
-from backend.models import TestConfig, TestResult, TestStatus, Persona
+from backend.models import TestConfig, TestTarget, TestResult, TestStatus, Persona
 from backend.utils.agent_runner import PersonaAgent
+from backend.utils.target_aggregation import aggregate_by_target
 from backend.utils.llm_factory import LLMFactory
 from backend.utils.network_profiles import get_network_profile, NetworkProfile
 from backend.utils.device_profiles import get_device_profile
@@ -39,28 +40,6 @@ from backend.utils.chrome_launcher import (
     find_free_port, launch_chrome_and_wait, kill_chrome, cleanup_temp_profile,
     prepare_profile_with_cookies,
 )
-
-
-def _strip_trailing_slash(url: str) -> str:
-    url = (url or "").strip()
-    if not url:
-        return ""
-    return url[:-1] if url.endswith("/") else url
-
-
-def _get_site_urls_for_run(test_config: TestConfig) -> list[str]:
-    """Return the site URLs that should be tested for this run.
-
-    If competitor_url is missing/blank or equals deriv_url (self-compare), only
-    return deriv_url to avoid launching duplicate agents.
-    """
-    deriv_url = str(test_config.deriv_url)
-    competitor_url = str(getattr(test_config, "competitor_url", "") or "")
-
-    urls = [deriv_url]
-    if competitor_url and _strip_trailing_slash(competitor_url) != _strip_trailing_slash(deriv_url):
-        urls.append(competitor_url)
-    return urls
 
 
 class TestOrchestrator:
@@ -139,8 +118,7 @@ class TestOrchestrator:
         # Persist test run to Supabase
         try:
             config_dict = test_config.model_dump()
-            config_dict["deriv_url"] = str(test_config.deriv_url)
-            config_dict["competitor_url"] = str(test_config.competitor_url)
+            config_dict["targets"] = [t.model_dump(mode="json") for t in test_config.targets]
             await self.test_run_repository.create_test_run(
                 test_id, config_dict, user_id=test_config.user_id
             )
@@ -152,7 +130,7 @@ class TestOrchestrator:
             asyncio.create_task(self.notifier.send_test_started(
                 test_id=test_id,
                 persona_names=[p.name for p in personas],
-                urls=_get_site_urls_for_run(test_config),
+                urls=[str(t.url) for t in test_config.targets],
                 network_profile=test_config.network_profile,
                 device_profile=getattr(test_config, 'device_profile', 'Mobile') or 'Mobile',
                 source="dashboard",
@@ -225,8 +203,9 @@ class TestOrchestrator:
                     extra_chrome_args.extend(ext_args)
 
             for persona in personas:
-                # Create tasks per persona (Deriv + optional Competitor)
-                for site_url_str in _get_site_urls_for_run(test_config):
+                # Create tasks per persona × target
+                for target in test_config.targets:
+                    site_url_str = str(target.url)
 
                     # Extract locale for multi-language testing
                     locale = getattr(test_config, 'locale', 'en-US')
@@ -273,7 +252,7 @@ class TestOrchestrator:
                     task = self._run_agent(
                         test_id=test_id,
                         persona=persona,
-                        site_url=site_url_str,
+                        target=target,
                         network_profile=network_profile,
                         browser_session=agent_browser,
                         ai_instruction=test_config.ai_instruction,
@@ -284,10 +263,10 @@ class TestOrchestrator:
                     )
                     tasks.append(task)
 
-            # Run agents — use batched mode if >6 agents, otherwise parallel
+            # Run agents — use batched mode if >8 agents, otherwise parallel
             self.logger.info(f"Test {test_id}: Starting {len(tasks)} agents")
-            if len(tasks) > 6:
-                agent_results = await self._run_batched(test_id, tasks, batch_size=6)
+            if len(tasks) > 8:
+                agent_results = await self._run_batched(test_id, tasks, batch_size=8)
             else:
                 agent_results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -443,7 +422,7 @@ class TestOrchestrator:
         self,
         test_id: str,
         persona: Persona,
-        site_url: str,
+        target: TestTarget,
         network_profile: NetworkProfile,
         browser_session: Browser,
         ai_instruction: str = None,
@@ -453,12 +432,12 @@ class TestOrchestrator:
         locale: str = "en-US",
     ) -> Dict[str, Any]:
         """
-        Run a single persona agent on a specific site with its own browser.
+        Run a single persona agent on a specific target with its own browser.
 
         Args:
             test_id: Test identifier
             persona: Persona configuration
-            site_url: Target site URL
+            target: TestTarget with URL, id, name
             network_profile: Network throttling profile
             browser_session: Dedicated Browser instance for this agent
             ai_instruction: Custom AI instruction override
@@ -466,6 +445,8 @@ class TestOrchestrator:
         Returns:
             Agent execution result
         """
+        site_url = str(target.url)
+
         # Create LLM instance for this agent
         try:
             llm = self.llm_factory.create_llm(
@@ -517,6 +498,8 @@ class TestOrchestrator:
             pre_solve_future=pre_solve_future,   # Non-blocking: agent waits up to 5s
             auth_cookies=auth_cookies,           # Google Auth cookies for CAPTCHA bypass
             notifier=self.notifier,  # Real-time Telegram alerts
+            target_id=target.id,
+            target_name=target.name,
         )
 
         # Set CI project ID for visual regression (if CI mode)
@@ -603,8 +586,7 @@ class TestOrchestrator:
                 "type": "test_complete",
                 "test_id": test_id,
                 "stopped": True,
-                "deriv_completion_rate": 0.0,
-                "competitor_completion_rate": 0.0,
+                "target_results": {},
                 "root_causes": [],
                 "agent_results": [],
             })
@@ -743,44 +725,65 @@ Respond with ONLY the summary text, no formatting or labels."""
         # Filter out exceptions
         valid_results = [r for r in agent_results if isinstance(r, dict)]
 
-        # Calculate completion rates
+        # Calculate per-target completion rates and composite scores
         test_config = test_record["config"]
-        urls = _get_site_urls_for_run(test_config)
-
-        deriv_url_str = str(test_config.deriv_url)
-        competitor_url_str = str(getattr(test_config, "competitor_url", "") or "")
-        is_self_compare = (
-            not competitor_url_str
-            or _strip_trailing_slash(competitor_url_str) == _strip_trailing_slash(deriv_url_str)
-        )
-
-        # Group results by site URL
-        results_by_site = {}
-        for url in urls:
-            results_by_site[url] = [r for r in valid_results if url in str(r.get("site", ""))]
-
-        deriv_results = results_by_site.get(deriv_url_str, [])
-        competitor_results = results_by_site.get(competitor_url_str, []) if competitor_url_str else []
-
-        deriv_completion_rate = (
-            sum(1 for r in deriv_results if r.get("completed", False)) / len(deriv_results)
-            if deriv_results else 0.0
-        )
-        if is_self_compare:
-            competitor_completion_rate = deriv_completion_rate
-        else:
-            competitor_completion_rate = (
-                sum(1 for r in competitor_results if r.get("completed", False)) / len(competitor_results)
-                if competitor_results else 0.0
-            )
-
-        # Compute composite UX scores (nuanced 0-100)
         personas = test_record.get("personas", [])
-        deriv_composite_score = EvaluationEngine.compute_composite_score(deriv_results, personas)
-        if is_self_compare:
-            competitor_composite_score = deriv_composite_score
-        else:
-            competitor_composite_score = EvaluationEngine.compute_composite_score(competitor_results, personas)
+
+        targets_payload = [t.model_dump(mode="json") for t in test_config.targets]
+        aggregation = aggregate_by_target(
+            valid_results,
+            targets_payload,
+            control_target_id=test_config.control_target_id,
+        )
+        aggregated_targets = aggregation.get("targets", {})
+
+        # Group results by target_id
+        results_by_target: Dict[str, List[Dict[str, Any]]] = {}
+        for r in valid_results:
+            tid = r.get("target_id", "")
+            results_by_target.setdefault(tid, []).append(r)
+
+        # Build target_results dict keyed by target_id
+        target_results: Dict[str, Dict[str, Any]] = {}
+        control_target_id = test_config.control_target_id
+
+        for target in test_config.targets:
+            t_results = results_by_target.get(target.id, [])
+            completion_rate = aggregated_targets.get(target.id, {}).get("completion_rate", 0.0)
+            composite_score = EvaluationEngine.compute_composite_score(t_results, personas)
+
+            # Per-target evaluation
+            t_eval = None
+            try:
+                t_eval = self.evaluation_engine.evaluate_for_site(t_results) if t_results else None
+            except Exception as e:
+                self.logger.error(f"Per-target evaluation failed for {target.id}: {e}", exc_info=True)
+
+            target_results[target.id] = {
+                "target_id": target.id,
+                "target_name": target.name,
+                "url": str(target.url),
+                "is_control": target.is_control or (target.id == control_target_id),
+                "completion_rate": completion_rate,
+                "composite_score": composite_score,
+                "evaluation": asdict(t_eval) if t_eval else None,
+                "agent_results": [
+                    {
+                        "persona": r.get("persona"),
+                        "site": r.get("site"),
+                        "target_id": r.get("target_id"),
+                        "target_name": r.get("target_name"),
+                        "completed": r.get("completed", False),
+                        "quit_reason": r.get("quit_reason"),
+                        "steps_taken": r.get("steps_taken", 0),
+                        "final_metric_value": r.get("final_metric_value", 0),
+                        "issues_detected": r.get("issues_detected", []),
+                    }
+                    for r in t_results
+                ],
+            }
+            if "delta_vs_control" in aggregated_targets.get(target.id, {}):
+                target_results[target.id]["delta_vs_control"] = aggregated_targets[target.id]["delta_vs_control"]
 
         # Aggregate all issues with reproduction steps and video paths
         all_issues = []
@@ -853,10 +856,7 @@ Respond with ONLY the summary text, no formatting or labels."""
             test_record["status"] = TestStatus.COMPLETED
         test_record["completed_at"] = datetime.now(timezone.utc)
         test_record["agent_results"] = valid_results
-        test_record["deriv_completion_rate"] = deriv_completion_rate
-        test_record["competitor_completion_rate"] = competitor_completion_rate
-        test_record["deriv_composite_score"] = deriv_composite_score
-        test_record["competitor_composite_score"] = competitor_composite_score
+        test_record["target_results"] = target_results
         test_record["root_causes"] = root_causes
 
         # SOTA 4.4: Run structured evaluation
@@ -870,30 +870,17 @@ Respond with ONLY the summary text, no formatting or labels."""
             self.logger.error(f"Evaluation failed: {e}", exc_info=True)
             test_record["evaluation"] = None
 
-        # Per-site evaluation metrics for radar chart
-        try:
-            deriv_eval = self.evaluation_engine.evaluate_for_site(deriv_results) if deriv_results else None
-            competitor_eval = (
-                self.evaluation_engine.evaluate_for_site(competitor_results)
-                if competitor_results and not is_self_compare else None
-            )
-            test_record["deriv_evaluation"] = asdict(deriv_eval) if deriv_eval else None
-            test_record["competitor_evaluation"] = asdict(competitor_eval) if competitor_eval else None
-        except Exception as e:
-            self.logger.error(f"Per-site evaluation failed: {e}", exc_info=True)
-            test_record["deriv_evaluation"] = None
-            test_record["competitor_evaluation"] = None
-
         # Persist final results to Supabase
         try:
             await self.test_run_repository.finalize_test_run(test_id, {
                 "status": "stopped" if stopped else "completed",
-                "deriv_completion_rate": deriv_completion_rate,
-                "competitor_completion_rate": competitor_completion_rate,
+                "target_results": target_results,
                 "agent_results": [
                     {
                         "persona": r.get("persona"),
                         "site": r.get("site"),
+                        "target_id": r.get("target_id"),
+                        "target_name": r.get("target_name"),
                         "completed": r.get("completed", False),
                         "quit_reason": r.get("quit_reason"),
                         "steps_taken": r.get("steps_taken", 0),
@@ -904,10 +891,6 @@ Respond with ONLY the summary text, no formatting or labels."""
                 ],
                 "root_causes": [rc.model_dump() for rc in root_causes],
                 "evaluation": test_record.get("evaluation"),
-                "deriv_composite_score": deriv_composite_score,
-                "competitor_composite_score": competitor_composite_score,
-                "deriv_evaluation": test_record.get("deriv_evaluation"),
-                "competitor_evaluation": test_record.get("competitor_evaluation"),
                 "stopped": stopped,
             })
         except Exception as e:
@@ -931,8 +914,7 @@ Respond with ONLY the summary text, no formatting or labels."""
             try:
                 await self.notifier.send_test_summary(
                     test_id=test_id,
-                    deriv_rate=deriv_completion_rate,
-                    competitor_rate=competitor_completion_rate,
+                    target_results=target_results,
                     root_causes=[rc.model_dump() if hasattr(rc, 'model_dump') else rc for rc in root_causes],
                 )
             except Exception as e:
@@ -943,13 +925,14 @@ Respond with ONLY the summary text, no formatting or labels."""
             "type": "test_complete",
             "test_id": test_id,
             "stopped": stopped,
-            "deriv_completion_rate": deriv_completion_rate,
-            "competitor_completion_rate": competitor_completion_rate,
+            "target_results": target_results,
             "root_causes": [rc.model_dump() for rc in root_causes],
             "agent_results": [
                 {
                     "persona": r.get("persona"),
                     "site": r.get("site"),
+                    "target_id": r.get("target_id"),
+                    "target_name": r.get("target_name"),
                     "completed": r.get("completed", False),
                     "quit_reason": r.get("quit_reason"),
                     "steps_taken": r.get("steps_taken", 0),
@@ -959,10 +942,6 @@ Respond with ONLY the summary text, no formatting or labels."""
                 for r in valid_results
             ],
             "evaluation": test_record.get("evaluation"),
-            "deriv_composite_score": deriv_composite_score,
-            "competitor_composite_score": competitor_composite_score,
-            "deriv_evaluation": test_record.get("deriv_evaluation"),
-            "competitor_evaluation": test_record.get("competitor_evaluation"),
         })
 
     def _collect_agent_screenshots(self, test_id: str) -> Dict[str, str]:

@@ -28,7 +28,8 @@ class CreateProjectRequest(BaseModel):
     name: Optional[str] = None
     github_repo: str = Field(..., description="Repository in owner/repo format")
     target_path: str = Field("/", description="URL path to test (e.g., /signup)")
-    competitor_url: Optional[str] = None
+    targets: Optional[List[dict]] = None
+    control_target_id: Optional[str] = None
     build_command: Optional[str] = None
     start_command: Optional[str] = None
     enabled_persona_ids: Optional[List[str]] = None
@@ -49,7 +50,8 @@ class CreateProjectRequest(BaseModel):
 class UpdateProjectRequest(BaseModel):
     name: Optional[str] = None
     target_path: Optional[str] = None
-    competitor_url: Optional[str] = None
+    targets: Optional[List[dict]] = None
+    control_target_id: Optional[str] = None
     build_command: Optional[str] = None
     start_command: Optional[str] = None
     enabled_persona_ids: Optional[List[str]] = None
@@ -64,7 +66,8 @@ class ProjectResponse(BaseModel):
     name: str
     github_repo: str
     target_path: str
-    competitor_url: Optional[str] = None
+    targets: Optional[List[dict]] = None
+    control_target_id: Optional[str] = None
     build_command: Optional[str] = None
     start_command: Optional[str] = None
     enabled_persona_ids: Optional[List[str]] = None
@@ -170,7 +173,8 @@ async def create_project(
         "github_repo": request.github_repo,
         "github_webhook_secret": webhook_secret,
         "target_path": request.target_path,
-        "competitor_url": request.competitor_url,
+        "targets": request.targets,
+        "control_target_id": request.control_target_id,
         "build_command": request.build_command,
         "start_command": request.start_command,
         "enabled_persona_ids": request.enabled_persona_ids,
@@ -225,6 +229,43 @@ async def get_project(project_id: str, user: dict = Depends(get_current_user)):
 
     p = result.data[0]
     return ProjectResponse(**{k: p.get(k) for k in ProjectResponse.model_fields})
+
+
+@router.get("/{project_id}/branches")
+async def list_project_branches(project_id: str, user: dict = Depends(get_current_user)):
+    """List GitHub branches for a project."""
+    result = supabase.table("projects").select("id, github_repo, user_id").eq(
+        "id", project_id
+    ).eq("user_id", user["sub"]).execute()
+
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    project = result.data[0]
+    github_token = await _get_github_token(project["user_id"])
+
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                f"https://api.github.com/repos/{project['github_repo']}/branches",
+                headers={
+                    "Authorization": f"Bearer {github_token}",
+                    "Accept": "application/vnd.github.v3+json",
+                },
+                timeout=15,
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=resp.status_code, detail="Failed to fetch branches")
+            branches = [
+                {"name": b.get("name"), "sha": b.get("commit", {}).get("sha")}
+                for b in resp.json()
+            ]
+            return {"project_id": project_id, "branches": branches}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Branch list error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch branches")
 
 
 @router.patch("/{project_id}", response_model=ProjectResponse)

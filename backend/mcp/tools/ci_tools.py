@@ -74,7 +74,8 @@ async def configure_project(
     network_profile: str = "4G",
     device_profile: str = "Mobile",
     locale: str = "en-US",
-    competitor_url: Optional[str] = None,
+    targets: Optional[List[dict]] = None,
+    control_target_id: Optional[str] = None,
     trigger_on_push: Optional[bool] = None,
     trigger_on_pr: Optional[bool] = None,
     target_path: Optional[str] = None,
@@ -87,7 +88,8 @@ async def configure_project(
         network_profile: Network throttling profile (4G, 3G, Slow3G).
         device_profile: Device emulation profile (Mobile, Desktop, Tablet).
         locale: Browser locale (e.g., "en-US", "zh-CN").
-        competitor_url: Optional competitor URL for A/B comparison.
+        targets: Optional list of target configs (id, name, url, is_control).
+        control_target_id: Optional target ID to use as control.
         trigger_on_push: Auto-test on push to main.
         trigger_on_pr: Auto-test on PR open/update.
         target_path: URL path to test (e.g., "/signup").
@@ -95,8 +97,10 @@ async def configure_project(
     update = {}
     if persona_ids is not None:
         update["enabled_persona_ids"] = persona_ids
-    if competitor_url is not None:
-        update["competitor_url"] = competitor_url
+    if targets is not None:
+        update["targets"] = targets
+    if control_target_id is not None:
+        update["control_target_id"] = control_target_id
     if trigger_on_push is not None:
         update["trigger_on_push"] = trigger_on_push
     if trigger_on_pr is not None:
@@ -185,7 +189,7 @@ async def get_ci_runs(project_id: str, limit: int = 10) -> dict:
     """
     result = supabase.table("ci_runs").select(
         "id, github_event, github_ref, github_sha, status, "
-        "deriv_completion_rate, competitor_completion_rate, "
+        "target_results, control_target_id, "
         "started_at, completed_at, error_message"
     ).eq("project_id", project_id).order(
         "started_at", desc=True
@@ -199,7 +203,8 @@ async def get_ci_runs(project_id: str, limit: int = 10) -> dict:
             "ref": r.get("github_ref", "").replace("refs/heads/", ""),
             "sha": (r.get("github_sha", "") or "")[:8],
             "status": r["status"],
-            "completion_rate": r.get("deriv_completion_rate"),
+            "target_results": r.get("target_results"),
+            "control_target_id": r.get("control_target_id"),
             "started_at": r.get("started_at"),
             "completed_at": r.get("completed_at"),
             "error": r.get("error_message"),
@@ -236,8 +241,8 @@ async def get_ci_results(ci_run_id: str) -> dict:
         "ref": run.get("github_ref"),
         "sha": run.get("github_sha"),
         "pr_number": run.get("github_pr_number"),
-        "deriv_completion_rate": run.get("deriv_completion_rate"),
-        "competitor_completion_rate": run.get("competitor_completion_rate"),
+        "target_results": run.get("target_results"),
+        "control_target_id": run.get("control_target_id"),
         "root_causes": run.get("root_causes", []),
         "agent_results": run.get("agent_results", []),
         "build_log": run.get("build_log", ""),

@@ -79,9 +79,14 @@ class GitHubCIReporter:
         p0_issues = [rc for rc in root_causes if self._get_severity(rc) == "P0"]
         p1_issues = [rc for rc in root_causes if self._get_severity(rc) == "P1"]
 
+        target_results = results.get("target_results") or {}
+        has_low_completion = any(
+            (tr.get("completion_rate", 0) < 0.5) for tr in target_results.values()
+        )
+
         if p0_issues:
             conclusion = "failure"
-        elif p1_issues:
+        elif p1_issues or has_low_completion:
             conclusion = "action_required"
         else:
             conclusion = "success"
@@ -165,19 +170,14 @@ class GitHubCIReporter:
 
     def _build_pr_comment(self, results: Dict[str, Any], sha: str = "") -> str:
         """Build rich markdown PR comment."""
-        deriv_rate = results.get("deriv_completion_rate", 0)
-        comp_rate = results.get("competitor_completion_rate", 0)
+        target_results = results.get("target_results") or {}
         root_causes = results.get("root_causes", [])
         agent_results = results.get("agent_results", [])
 
         lines = ["## Versus.AI — UX Test Results\n"]
 
         # Completion table
-        lines.append("| Metric | Target | Competitor |")
-        lines.append("|--------|--------|------------|")
-        lines.append(
-            f"| Signup Completion | {deriv_rate*100:.0f}% | {comp_rate*100:.0f}% |"
-        )
+        lines.extend(self.format_target_summary(target_results))
 
         # Count issues
         total_issues = sum(len(ar.get("issues_detected", [])) for ar in agent_results)
@@ -244,10 +244,16 @@ class GitHubCIReporter:
     def _build_check_summary(self, results: Dict[str, Any]) -> str:
         """Build summary for GitHub Check Run output."""
         lines = []
-        deriv_rate = results.get("deriv_completion_rate", 0)
+        target_results = results.get("target_results") or {}
         root_causes = results.get("root_causes", [])
 
-        lines.append(f"**Completion Rate:** {deriv_rate*100:.0f}%")
+        if target_results:
+            lines.append("**Completion Rates:**")
+            for tr in target_results.values():
+                name = tr.get("target_name") or tr.get("url") or tr.get("target_id")
+                lines.append(f"- {name}: {tr.get('completion_rate', 0)*100:.0f}%")
+        else:
+            lines.append("**Completion Rates:** N/A")
         lines.append(f"**Issues Found:** {len(root_causes)}")
 
         for rc in root_causes[:5]:
@@ -256,6 +262,27 @@ class GitHubCIReporter:
             lines.append(f"- [{sev}] {text}")
 
         return "\n".join(lines)
+
+    @staticmethod
+    def format_target_summary(target_results: Dict[str, Any]) -> List[str]:
+        if not target_results:
+            return ["| Target | Completion | Score | Delta vs Control |", "|--------|------------|-------|------------------|", "| — | — | — | — |"]
+
+        lines = ["| Target | Completion | Score | Delta vs Control |", "|--------|------------|-------|------------------|"]
+        items = list(target_results.values())
+        items.sort(key=lambda t: (0 if t.get("is_control") else 1, t.get("target_name") or t.get("url") or ""))
+        for tr in items:
+            name = tr.get("target_name") or tr.get("url") or tr.get("target_id", "Target")
+            completion = f"{tr.get('completion_rate', 0)*100:.0f}%"
+            score = (
+                f"{tr.get('composite_score', 0):.0f}"
+                if tr.get("composite_score") is not None
+                else "—"
+            )
+            delta = tr.get("delta_vs_control")
+            delta_display = f"{delta:+.1f}" if delta is not None else "—"
+            lines.append(f"| {name} | {completion} | {score} | {delta_display} |")
+        return lines
 
     @staticmethod
     def _get_severity(rc) -> str:

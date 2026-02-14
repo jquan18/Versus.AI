@@ -10,20 +10,23 @@ type TestStatus = 'pending' | 'running' | 'completed' | 'failed' | 'stopped';
 interface TestRun {
   id: string;
   status: TestStatus;
-  deriv_url: string;
-  competitor_url: string;
+  targets: { id: string; name?: string | null; url: string }[];
+  control_target_id?: string | null;
   network_profile: string;
   device_profile: string;
   ai_instruction: string | null;
-  deriv_completion_rate: number;
-  competitor_completion_rate: number;
-  deriv_composite_score?: number;
-  competitor_composite_score?: number;
+  target_results?: Record<string, {
+    target_id: string;
+    target_name?: string | null;
+    url: string;
+    is_control: boolean;
+    completion_rate: number;
+    composite_score?: number | null;
+    delta_vs_control?: number | null;
+  }>;
   agent_results: AgentResult[];
   root_causes: RootCause[];
   evaluation: EvaluationMetrics | null;
-  deriv_evaluation?: EvaluationMetrics | null;
-  competitor_evaluation?: EvaluationMetrics | null;
   stopped: boolean;
   started_at: string;
   completed_at: string | null;
@@ -230,12 +233,17 @@ export default function HistoryClient({ testRuns: initialRuns, error }: HistoryC
               (sum, r) => sum + (r.issues_detected?.length ?? 0),
               0
             ) ?? 0;
-            const derivPct = run.deriv_composite_score != null
-              ? Math.round(run.deriv_composite_score)
-              : Math.round((run.deriv_completion_rate ?? 0) * 100);
-            const compPct = run.competitor_composite_score != null
-              ? Math.round(run.competitor_composite_score)
-              : Math.round((run.competitor_completion_rate ?? 0) * 100);
+            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+            const targetList = run.targets || [];
+            const labelForTarget = (idx: number, t: { name?: string | null; url: string }) =>
+              (t.name?.trim() || `Target ${alphabet[idx] || idx + 1}`) as string;
+            const targetScores = targetList.map((t, idx) => {
+              const tr = run.target_results?.[t.id];
+              const score = tr?.composite_score != null
+                ? Math.round(tr.composite_score)
+                : Math.round((tr?.completion_rate ?? 0) * 100);
+              return { id: t.id, label: labelForTarget(idx, t), score };
+            });
 
             return (
               <div
@@ -259,10 +267,17 @@ export default function HistoryClient({ testRuns: initialRuns, error }: HistoryC
                           {formatDate(run.started_at)}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 text-sm">
-                        <span className="text-primary font-medium">{truncateUrl(run.deriv_url)}</span>
-                        <span className="text-text-faint">vs</span>
-                        <span className="text-magenta font-medium">{truncateUrl(run.competitor_url)}</span>
+                      <div className="flex items-center gap-2 text-sm flex-wrap">
+                        {targetList.map((t, idx) => (
+                          <React.Fragment key={t.id}>
+                            <span className="text-primary font-medium">
+                              {labelForTarget(idx, t)}
+                            </span>
+                            {idx < targetList.length - 1 && (
+                              <span className="text-text-faint">vs</span>
+                            )}
+                          </React.Fragment>
+                        ))}
                       </div>
                     </div>
                   </div>
@@ -270,19 +285,22 @@ export default function HistoryClient({ testRuns: initialRuns, error }: HistoryC
                   <div className="flex items-center gap-6 flex-shrink-0">
                     {/* Completion rates */}
                     <div className="hidden md:flex items-center gap-4">
-                      <div className="text-center">
-                        <p className={`font-mono text-lg font-bold ${derivPct >= compPct ? 'text-success' : 'text-danger'}`}>
-                          {derivPct}%
-                        </p>
-                        <p className="font-mono text-[9px] text-text-faint uppercase">Alpha</p>
-                      </div>
-                      <span className="text-text-faint text-xs">vs</span>
-                      <div className="text-center">
-                        <p className={`font-mono text-lg font-bold ${compPct >= derivPct ? 'text-success' : 'text-danger'}`}>
-                          {compPct}%
-                        </p>
-                        <p className="font-mono text-[9px] text-text-faint uppercase">Bravo</p>
-                      </div>
+                      {targetScores.slice(0, 3).map((t, idx) => (
+                        <React.Fragment key={t.id}>
+                          <div className="text-center">
+                            <p className="font-mono text-lg font-bold text-success">
+                              {t.score}%
+                            </p>
+                            <p className="font-mono text-[9px] text-text-faint uppercase">{t.label}</p>
+                          </div>
+                          {idx < Math.min(targetScores.length, 3) - 1 && (
+                            <span className="text-text-faint text-xs">vs</span>
+                          )}
+                        </React.Fragment>
+                      ))}
+                      {targetScores.length > 3 && (
+                        <span className="text-[10px] font-mono text-text-faint">+{targetScores.length - 3}</span>
+                      )}
                     </div>
 
                     {/* Issue count */}

@@ -1,13 +1,12 @@
 'use client';
 
 import React from 'react';
-import type { Persona } from '../../lib/types';
+import type { Persona, TestTarget } from '../../lib/types';
 import PanelCard from './PanelCard';
 import PersonaIcon from './PersonaIcon';
 
 interface MissionSummaryProps {
-  derivUrl: string;
-  competitorUrl: string;
+  targets: TestTarget[];
   networkProfile: string;
   deviceProfile: string;
   enabledPersonas: Persona[];
@@ -35,8 +34,7 @@ function ConfigItem({ label, value, ok }: { label: string; value: string; ok: bo
 }
 
 export default function MissionSummary({
-  derivUrl,
-  competitorUrl,
+  targets,
   networkProfile,
   deviceProfile,
   enabledPersonas,
@@ -44,13 +42,23 @@ export default function MissionSummary({
   canStart,
   disabled = false,
 }: MissionSummaryProps) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   return (
     <PanelCard title="Mission Summary" icon="assessment">
       <div className="space-y-4">
         {/* Configuration recap */}
         <div className="space-y-3">
-          <ConfigItem label="Target Alpha" value={derivUrl} ok={!!derivUrl.trim()} />
-          <ConfigItem label="Target Bravo" value={competitorUrl} ok={!!competitorUrl.trim()} />
+          {targets.map((target, idx) => {
+            const label = target.name?.trim() || `Target ${alphabet[idx] || idx + 1}`;
+            return (
+              <ConfigItem
+                key={target.id}
+                label={label}
+                value={target.url}
+                ok={!!target.url.trim()}
+              />
+            );
+          })}
           <ConfigItem label="Network Profile" value={networkProfile} ok={true} />
           <ConfigItem label="Device Profile" value={deviceProfile} ok={true} />
         </div>

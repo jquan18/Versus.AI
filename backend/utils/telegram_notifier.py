@@ -346,8 +346,7 @@ class TelegramNotifier:
     async def send_test_summary(
         self,
         test_id: str,
-        deriv_rate: float,
-        competitor_rate: float,
+        target_results: Optional[Dict[str, dict]] = None,
         root_causes: list,
     ) -> bool:
         """Send end-of-test summary to default group."""
@@ -379,15 +378,26 @@ class TelegramNotifier:
         lines = [
             f"{status_emoji} <b>{status_text} — Test Summary</b>",
             "",
-            f"<b>Target Alpha:</b> {deriv_rate:.0%} completion",
-            f"<b>Target Bravo:</b> {competitor_rate:.0%} completion",
+        ]
+
+        if target_results:
+            for tr in target_results.values():
+                name = tr.get("target_name") or tr.get("url") or tr.get("target_id", "Target")
+                completion = tr.get("completion_rate", 0)
+                delta = tr.get("delta_vs_control")
+                delta_text = f" (Δ {delta:+.1f})" if delta is not None else ""
+                lines.append(f"<b>{self._escape_html(str(name))}:</b> {completion:.0%} completion{delta_text}")
+        else:
+            lines.append("<b>Targets:</b> N/A")
+
+        lines.extend([
             f"<b>Issues:</b> {p0_count} P0 / {p1_count} P1 / {p2_count} P2",
             f"<b>Total:</b> {len(root_causes)} root causes",
             "",
             f"<b>Top Issues:</b>\n{issues_text}",
             "",
             f"<i>Test ID: {test_id} | Versus.AI</i>",
-        ]
+        ])
 
         text = "\n".join(lines)
         success = await self._send_message(self.default_chat_id, text)
@@ -472,8 +482,7 @@ class TelegramNotifier:
         ref: str,
         sha: str,
         status: str,
-        deriv_rate: Optional[float] = None,
-        competitor_rate: Optional[float] = None,
+        target_results: Optional[Dict[str, dict]] = None,
         root_causes: Optional[list] = None,
         pr_number: Optional[int] = None,
         error_message: Optional[str] = None,
@@ -504,10 +513,13 @@ class TelegramNotifier:
         if pr_number:
             lines.append(f"<b>PR:</b> #{pr_number}")
 
-        if deriv_rate is not None:
-            lines.append(f"<b>Target Alpha:</b> {deriv_rate:.0%}")
-        if competitor_rate is not None:
-            lines.append(f"<b>Target Bravo:</b> {competitor_rate:.0%}")
+        if target_results:
+            for tr in target_results.values():
+                name = tr.get("target_name") or tr.get("url") or tr.get("target_id", "Target")
+                completion = tr.get("completion_rate", 0)
+                delta = tr.get("delta_vs_control")
+                delta_text = f" (Δ {delta:+.1f})" if delta is not None else ""
+                lines.append(f"<b>{self._escape_html(str(name))}:</b> {completion:.0%}{delta_text}")
 
         if root_causes:
             top = []

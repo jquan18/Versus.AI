@@ -4,6 +4,7 @@ Pydantic models for Versus.AI application.
 from .llm_config import LLMConfig, LLMProvider
 from .persona import Persona, BrowserConfig
 from .test_config import (
+    TestTarget,
     TestConfig,
     AgentUpdate,
     FlowEvent,
@@ -22,6 +23,7 @@ __all__ = [
     "LLMProvider",
     "Persona",
     "BrowserConfig",
+    "TestTarget",
     "TestConfig",
     "AgentUpdate",
     "FlowEvent",

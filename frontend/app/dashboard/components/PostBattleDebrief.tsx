@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import type { TestComplete, Severity, FixProposal } from '../../lib/types';
+import type { TestComplete, Severity, FixProposal, EvaluationMetrics, TestTargetResult } from '../../lib/types';
 import { API_BASE_URL } from '../../lib/constants';
 import RadarScoreChart from './RadarScoreChart';
 import PersonaDropoff from './PersonaDropoff';
@@ -21,13 +21,22 @@ function inferSeverity(issues: string[]): Severity {
 
 export default function PostBattleDebrief({ results, onNewMission }: Readonly<PostBattleDebriefProps>) {
   const router = useRouter();
-  const derivScore = results.deriv_composite_score != null
-    ? Math.round(results.deriv_composite_score)
-    : Math.round(results.deriv_completion_rate * 100);
-  const compScore = results.competitor_composite_score != null
-    ? Math.round(results.competitor_composite_score)
-    : Math.round(results.competitor_completion_rate * 100);
-  const isVictory = derivScore >= compScore;
+  const targetResults = Object.values(results.target_results || {}) as TestTargetResult[];
+  const sortedTargets = [...targetResults].sort((a, b) => {
+    if (a.is_control && !b.is_control) return -1;
+    if (!a.is_control && b.is_control) return 1;
+    return 0;
+  });
+  const scoreForTarget = (tr: TestTargetResult) => (
+    tr.composite_score != null ? Math.round(tr.composite_score) : Math.round(tr.completion_rate * 100)
+  );
+  const controlTarget = sortedTargets.find((t) => t.is_control) || sortedTargets[0];
+  const bestTarget = sortedTargets.length > 0
+    ? sortedTargets.reduce((best, cur) => (
+        scoreForTarget(cur) > scoreForTarget(best) ? cur : best
+      ), sortedTargets[0])
+    : undefined;
+  const isVictory = controlTarget && bestTarget ? controlTarget.target_id === bestTarget.target_id : false;
 
   // Fix proposals state — try to load existing proposals on mount
   const [fixProposals, setFixProposals] = useState<FixProposal[]>([]);
@@ -70,33 +79,18 @@ export default function PostBattleDebrief({ results, onNewMission }: Readonly<Po
     ) ?? null;
   }
 
-  // Compute radar scores from per-site evaluation, falling back to combined eval
-  const derivEval = results.deriv_evaluation;
-  const compEval = results.competitor_evaluation;
-  const fallbackEval = results.evaluation;
+  const buildRadarScores = (metrics?: EvaluationMetrics | null) => ({
+    speed: Math.round((metrics?.completion_rate ?? results.evaluation?.completion_rate ?? 0.5) * 100),
+    clarity: Math.round((metrics?.metric_consistency ?? results.evaluation?.metric_consistency ?? 0.5) * 100),
+    navigation: Math.round((metrics?.behavioral_diversity ?? results.evaluation?.behavioral_diversity ?? 0.5) * 100),
+    trust: Math.round((metrics?.persona_distinctiveness ?? results.evaluation?.persona_distinctiveness ?? 0.5) * 100),
+    accessibility: Math.round(Math.min(100, (metrics?.issue_detection_rate ?? results.evaluation?.issue_detection_rate ?? 0.1) * 500)),
+  });
 
-  const radarYours = {
-    speed: Math.round((derivEval?.completion_rate ?? fallbackEval?.completion_rate ?? 0.5) * 100),
-    clarity: Math.round((derivEval?.metric_consistency ?? fallbackEval?.metric_consistency ?? 0.5) * 100),
-    navigation: Math.round((derivEval?.behavioral_diversity ?? fallbackEval?.behavioral_diversity ?? 0.5) * 100),
-    trust: Math.round((derivEval?.persona_distinctiveness ?? fallbackEval?.persona_distinctiveness ?? 0.5) * 100),
-    accessibility: Math.round(Math.min(100, (derivEval?.issue_detection_rate ?? fallbackEval?.issue_detection_rate ?? 0.1) * 500)),
-  };
-  const radarCompetitor = compEval
-    ? {
-        speed: Math.round(compEval.completion_rate * 100),
-        clarity: Math.round(compEval.metric_consistency * 100),
-        navigation: Math.round(compEval.behavioral_diversity * 100),
-        trust: Math.round(compEval.persona_distinctiveness * 100),
-        accessibility: Math.round(Math.min(100, compEval.issue_detection_rate * 500)),
-      }
-    : {
-        speed: Math.round(radarYours.speed * 0.7),
-        clarity: Math.round(radarYours.clarity * 0.75),
-        navigation: Math.round(radarYours.navigation * 0.8),
-        trust: Math.round(radarYours.trust * 0.65),
-        accessibility: Math.round(radarYours.accessibility * 0.6),
-      };
+  const radarSeries = sortedTargets.map((tr) => ({
+    label: tr.target_name || tr.url || tr.target_id,
+    scores: buildRadarScores(tr.evaluation as EvaluationMetrics | null),
+  }));
 
   return (
     <div className="min-h-screen bg-background">
@@ -144,36 +138,32 @@ export default function PostBattleDebrief({ results, onNewMission }: Readonly<Po
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
-            {/* Your Score */}
-            <div className="bg-surface-dark border border-primary/20 rounded-xl p-6 text-center">
-              <span className="text-[10px] font-mono uppercase tracking-widest text-text-faint block mb-2">
-                Your Flow
-              </span>
-              <span className="text-5xl font-bold text-primary text-glow font-mono">
-                {derivScore}
-              </span>
-              <span className="text-sm text-text-muted block mt-1">/100</span>
+            <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {sortedTargets.map((tr) => (
+                <div key={tr.target_id} className="bg-surface-dark border border-primary/20 rounded-xl p-6 text-center">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-text-faint block mb-2">
+                    {tr.target_name || tr.url || tr.target_id}
+                  </span>
+                  <span className={`text-4xl font-bold font-mono ${tr.is_control ? 'text-primary' : 'text-magenta'}`}>
+                    {scoreForTarget(tr)}
+                  </span>
+                  <span className="text-sm text-text-muted block mt-1">/100</span>
+                  {tr.delta_vs_control != null && (
+                    <div className="text-[10px] font-mono uppercase tracking-widest mt-2 text-text-faint">
+                      Δ vs Control: {tr.delta_vs_control >= 0 ? '+' : ''}{tr.delta_vs_control.toFixed(1)}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
 
-            {/* Radar Chart */}
             <div className="bg-surface-dark border border-primary/20 rounded-xl p-4 relative">
               {isVictory && !results.stopped && (
                 <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-success text-white text-[10px] font-mono font-bold px-3 py-1 rounded-full shadow-glow-success uppercase tracking-widest z-10">
-                  Victory
+                  Control Leading
                 </div>
               )}
-              <RadarScoreChart yourScores={radarYours} competitorScores={radarCompetitor} />
-            </div>
-
-            {/* Competitor Score */}
-            <div className="bg-surface-dark border border-primary/20 rounded-xl p-6 text-center">
-              <span className="text-[10px] font-mono uppercase tracking-widest text-text-faint block mb-2">
-                Competitor
-              </span>
-              <span className="text-5xl font-bold text-magenta font-mono">
-                {compScore}
-              </span>
-              <span className="text-sm text-text-muted block mt-1">/100</span>
+              <RadarScoreChart series={radarSeries} />
             </div>
           </div>
         </div>

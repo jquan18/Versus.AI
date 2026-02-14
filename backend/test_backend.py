@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from backend.config import get_settings
-from backend.models import Persona, LLMConfig, LLMProvider, TestConfig
+from backend.models import Persona, LLMConfig, LLMProvider, TestConfig, TestTarget
 from backend.utils import (
     PersonaRepository,
     LLMFactory,
@@ -154,8 +154,10 @@ def test_models():
     try:
         # Test TestConfig
         config = TestConfig(
-            deriv_url="https://deriv.com/signup",
-            competitor_url="https://my.exness.com/accounts/sign-up",
+            targets=[
+                TestTarget(url="https://deriv.com/signup", name="Deriv", is_control=True),
+                TestTarget(url="https://my.exness.com/accounts/sign-up", name="Exness"),
+            ],
             network_profile="4G",
             enabled_persona_ids=["margaret_67_retiree"]
         )

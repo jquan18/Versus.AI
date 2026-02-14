@@ -1,10 +1,11 @@
 """
 Test execution configuration and result models.
 """
+import uuid
 from enum import Enum
 from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field, HttpUrl, ConfigDict
+from pydantic import BaseModel, Field, HttpUrl, ConfigDict, model_validator
 
 
 class NetworkProfile(str, Enum):
@@ -24,11 +25,22 @@ class TestStatus(str, Enum):
     STOPPED = "stopped"
 
 
+class TestTarget(BaseModel):
+    """A single test target (URL) in an A/B/n comparison."""
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    name: Optional[str] = None
+    url: HttpUrl
+    type: str = Field("url", description="Target type: 'url' or 'branch'")
+    branch: Optional[str] = None
+    is_control: bool = False
+
+
 class TestConfig(BaseModel):
     """Configuration for a competitive test run."""
 
-    deriv_url: HttpUrl = Field(..., description="Deriv signup URL to test")
-    competitor_url: HttpUrl = Field(..., description="Competitor signup URL to test")
+    targets: List[TestTarget] = Field(..., min_length=1, description="List of target URLs to test")
+    control_target_id: Optional[str] = Field(None, description="ID of the control target for delta comparisons")
     network_profile: NetworkProfile = Field(NetworkProfile.FOUR_G, description="Network throttling profile")
     device_profile: str = Field("Mobile", description="Device emulation profile: 'Mobile', 'Desktop', 'Tablet', 'LowEndAndroid', or 'Pixel'")
     enabled_persona_ids: List[str] = Field(..., description="List of persona IDs to run")
@@ -43,12 +55,34 @@ class TestConfig(BaseModel):
         description="Project ID for CI mode (enables visual regression detection)."
     )
 
+    @model_validator(mode="after")
+    def validate_targets(self):
+        # Unique IDs
+        ids = [t.id for t in self.targets]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Target IDs must be unique")
+        # At most one control
+        controls = [t for t in self.targets if t.is_control]
+        if len(controls) > 1:
+            raise ValueError("At most one target can be marked as control")
+        if self.control_target_id and controls:
+            control_ids = {t.id for t in controls}
+            if self.control_target_id not in control_ids:
+                raise ValueError("control_target_id conflicts with is_control target")
+        # control_target_id must reference an existing target
+        if self.control_target_id:
+            if self.control_target_id not in ids:
+                raise ValueError(f"control_target_id '{self.control_target_id}' does not match any target ID")
+        return self
+
     model_config = ConfigDict(
         use_enum_values=True,
         json_schema_extra={
             "example": {
-                "deriv_url": "https://deriv.com/signup",
-                "competitor_url": "https://my.exness.com/accounts/sign-up",
+                "targets": [
+                    {"url": "https://deriv.com/signup", "name": "Deriv", "is_control": True},
+                    {"url": "https://my.exness.com/accounts/sign-up", "name": "Exness"},
+                ],
                 "network_profile": "4G",
                 "device_profile": "Mobile",
                 "locale": "en-US",
@@ -93,6 +127,10 @@ class AgentUpdate(BaseModel):
     step_number: int = Field(..., ge=1, description="Current step number")
     thought_history: List[Dict[str, Any]] = Field(default_factory=list, description="Full thought history up to this step")
     is_done: bool = Field(False, description="Whether the agent has finished its task")
+
+    # Multi-target fields
+    target_id: str = Field(..., description="Target ID this agent is testing")
+    target_name: Optional[str] = Field(None, description="Target display name")
 
     # Phase 2: Persona Engine fields (additive, won't break existing frontend)
     emotional_state: Optional[str] = Field(None, description="Emotional state (calm/uneasy/frustrated/distressed/breaking)")
@@ -252,8 +290,7 @@ class TestResult(BaseModel):
     status: TestStatus = Field(..., description="Test execution status")
     started_at: datetime = Field(..., description="Test start timestamp")
     completed_at: Optional[datetime] = Field(None, description="Test completion timestamp")
-    deriv_completion_rate: float = Field(..., ge=0.0, le=1.0, description="Deriv completion rate (0-1)")
-    competitor_completion_rate: float = Field(..., ge=0.0, le=1.0, description="Competitor completion rate (0-1)")
+    target_results: Dict[str, Any] = Field(default_factory=dict, description="Per-target results keyed by target ID")
     agent_results: List[Dict[str, Any]] = Field(default_factory=list, description="Per-agent results")
     root_causes: List[RootCause] = Field(default_factory=list, description="Detected issues with root cause analysis")
     network_profile: NetworkProfile = Field(..., description="Network profile used")

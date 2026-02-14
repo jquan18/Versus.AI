@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 
 from backend.utils.supabase_client import get_supabase_client
+from backend.utils.test_run_mappers import build_test_run_record
 
 logger = logging.getLogger(__name__)
 
@@ -24,19 +25,7 @@ class TestRunRepository:
         user_id: Optional[str] = None,
     ) -> None:
         """Insert a new test run row at test start."""
-        record = {
-            "id": test_id,
-            "user_id": user_id,
-            "status": "running",
-            "deriv_url": config.get("deriv_url", ""),
-            "competitor_url": config.get("competitor_url", ""),
-            "network_profile": config.get("network_profile", "4G"),
-            "device_profile": config.get("device_profile", "Mobile"),
-            "ai_instruction": config.get("ai_instruction"),
-            "locale": config.get("locale", "en-US"),
-            "enabled_persona_ids": config.get("enabled_persona_ids", []),
-            "started_at": datetime.now(timezone.utc).isoformat(),
-        }
+        record = build_test_run_record(test_id, config, user_id=user_id)
         try:
             self.table.insert(record).execute()
         except Exception as e:
@@ -66,15 +55,10 @@ class TestRunRepository:
         """Update test run row with final results."""
         update = {
             "status": results.get("status", "completed"),
-            "deriv_completion_rate": results.get("deriv_completion_rate", 0.0),
-            "competitor_completion_rate": results.get("competitor_completion_rate", 0.0),
+            "target_results": results.get("target_results", {}),
             "agent_results": results.get("agent_results", []),
             "root_causes": results.get("root_causes", []),
             "evaluation": results.get("evaluation"),
-            "deriv_composite_score": results.get("deriv_composite_score"),
-            "competitor_composite_score": results.get("competitor_composite_score"),
-            "deriv_evaluation": results.get("deriv_evaluation"),
-            "competitor_evaluation": results.get("competitor_evaluation"),
             "stopped": results.get("stopped", False),
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }

@@ -16,7 +16,7 @@ from backend.config import get_settings
 from backend.utils.connection_manager import ConnectionManager
 from backend.utils.test_orchestrator import TestOrchestrator
 from backend.utils.persona_repository import PersonaRepository
-from backend.models import TestConfig, NetworkProfile, TestStatus
+from backend.models import TestConfig, TestTarget, NetworkProfile, TestStatus
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -91,8 +91,10 @@ async def run_simulation():
 
     # 3. Create Test Configuration
     test_config = TestConfig(
-        deriv_url="https://insectivelab.com/",
-        competitor_url="https://www.bioloop.com.my/",
+        targets=[
+            TestTarget(url="https://insectivelab.com/", name="Target A", is_control=True),
+            TestTarget(url="https://www.bioloop.com.my/", name="Target B"),
+        ],
         network_profile=NetworkProfile.FOUR_G,
         device_profile="Desktop", # Use Desktop for stability in headless
         enabled_persona_ids=[p.id for p in selected_personas],

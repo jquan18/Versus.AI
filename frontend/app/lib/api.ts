@@ -220,7 +220,8 @@ export async function createProject(data: {
   github_repo: string;
   target_path?: string;
   name?: string;
-  competitor_url?: string;
+  targets?: import('./types').TestTarget[];
+  control_target_id?: string;
   enabled_persona_ids?: string[];
 }) {
   const response = await fetch(`${API_BASE_URL}/api/projects`, {
@@ -237,7 +238,8 @@ export async function updateProject(
   data: {
     name?: string;
     target_path?: string;
-    competitor_url?: string;
+    targets?: import('./types').TestTarget[];
+    control_target_id?: string;
     build_command?: string;
     start_command?: string;
     enabled_persona_ids?: string[];
@@ -276,7 +278,8 @@ export async function triggerCITest(
   projectId: string,
   ref: string = 'main',
   options?: {
-    competitor_url?: string;
+    targets?: import('./types').TestTarget[];
+    control_target_id?: string;
     enabled_persona_ids?: string[];
   }
 ) {
@@ -288,7 +291,8 @@ export async function triggerCITest(
       credentials: 'include',
       body: JSON.stringify({
         ref,
-        competitor_url: options?.competitor_url,
+        targets: options?.targets,
+        control_target_id: options?.control_target_id,
         enabled_persona_ids: options?.enabled_persona_ids,
       }),
     },
