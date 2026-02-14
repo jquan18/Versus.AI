@@ -1,11 +1,14 @@
 'use client';
 
 import React from 'react';
-import type { Persona, TestTarget } from '../../lib/types';
+import type { Persona, TestTarget, Project } from '../../lib/types';
 import PanelCard from './PanelCard';
 import PersonaIcon from './PersonaIcon';
 
 interface MissionSummaryProps {
+  runMode: 'live' | 'ci';
+  project?: Project | null;
+  ciRef?: string;
   targets: TestTarget[];
   networkProfile: string;
   deviceProfile: string;
@@ -34,6 +37,9 @@ function ConfigItem({ label, value, ok }: { label: string; value: string; ok: bo
 }
 
 export default function MissionSummary({
+  runMode,
+  project = null,
+  ciRef = 'main',
   targets,
   networkProfile,
   deviceProfile,
@@ -43,24 +49,69 @@ export default function MissionSummary({
   disabled = false,
 }: MissionSummaryProps) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const isCiMode = runMode === 'ci';
+  const projectTargetSummary = project?.targets?.length
+    ? project.targets.map((t) => t.name || t.url || 'Target').join(', ')
+    : 'self';
+  const personaSummary = project?.enabled_persona_ids?.length
+    ? `${project.enabled_persona_ids.length} agents`
+    : 'server defaults';
+
   return (
     <PanelCard title="Mission Summary" icon="assessment">
       <div className="space-y-4">
         {/* Configuration recap */}
         <div className="space-y-3">
-          {targets.map((target, idx) => {
-            const label = target.name?.trim() || `Target ${alphabet[idx] || idx + 1}`;
-            return (
+          {isCiMode ? (
+            <>
               <ConfigItem
-                key={target.id}
-                label={label}
-                value={target.url}
-                ok={!!target.url.trim()}
+                label="Project"
+                value={project?.name || project?.github_repo || 'Select a project'}
+                ok={!!project}
               />
-            );
-          })}
-          <ConfigItem label="Network Profile" value={networkProfile} ok={true} />
-          <ConfigItem label="Device Profile" value={deviceProfile} ok={true} />
+              <ConfigItem
+                label="Repo"
+                value={project?.github_repo || 'Not configured'}
+                ok={!!project?.github_repo}
+              />
+              <ConfigItem
+                label="Target Path"
+                value={project?.target_path || '/'}
+                ok={!!project}
+              />
+              <ConfigItem
+                label="Targets"
+                value={projectTargetSummary}
+                ok={!!project}
+              />
+              <ConfigItem
+                label="Personas"
+                value={personaSummary}
+                ok={!!project}
+              />
+              <ConfigItem
+                label="Git Ref"
+                value={ciRef || 'main'}
+                ok={!!ciRef?.trim()}
+              />
+            </>
+          ) : (
+            <>
+              {targets.map((target, idx) => {
+                const label = target.name?.trim() || `Target ${alphabet[idx] || idx + 1}`;
+                return (
+                  <ConfigItem
+                    key={target.id}
+                    label={label}
+                    value={target.url}
+                    ok={!!target.url.trim()}
+                  />
+                );
+              })}
+              <ConfigItem label="Network Profile" value={networkProfile} ok={true} />
+              <ConfigItem label="Device Profile" value={deviceProfile} ok={true} />
+            </>
+          )}
         </div>
 
         <div className="h-px bg-primary/10" />
@@ -71,7 +122,9 @@ export default function MissionSummary({
             Deployed Agents
           </span>
           {enabledPersonas.length === 0 ? (
-            <p className="text-xs text-text-faint/50 italic">No agents selected</p>
+            <p className="text-xs text-text-faint/50 italic">
+              {isCiMode ? 'Project uses server defaults' : 'No agents selected'}
+            </p>
           ) : (
             <div className="space-y-2">
               {enabledPersonas.map((p) => (

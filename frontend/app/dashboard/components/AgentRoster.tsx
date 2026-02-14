@@ -12,6 +12,7 @@ interface AgentRosterProps {
   onTogglePersona: (id: string) => void;
   disabled?: boolean;
   onOpenRecruit?: () => void;
+  readOnlyNote?: string;
 }
 
 function ToggleSwitch({
@@ -50,6 +51,7 @@ export default function AgentRoster({
   onTogglePersona,
   disabled = false,
   onOpenRecruit,
+  readOnlyNote,
 }: AgentRosterProps) {
   const enabledCount = enabledPersonaIds.length;
 
@@ -79,6 +81,12 @@ export default function AgentRoster({
           </span>
         </div>
       </div>
+
+      {readOnlyNote && (
+        <div className="mb-4 rounded-lg border border-primary/10 bg-surface-darker/60 px-3 py-2 text-[10px] font-mono uppercase tracking-widest text-text-faint">
+          {readOnlyNote}
+        </div>
+      )}
 
       {/* Scrollable agent list */}
       <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">

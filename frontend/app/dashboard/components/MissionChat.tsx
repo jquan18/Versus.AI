@@ -8,6 +8,7 @@ import PanelCard from './PanelCard';
 
 interface MissionChatProps {
   // Current state (read)
+  runMode: 'live' | 'ci';
   targets: TestTarget[];
   networkProfile: NetworkProfile;
   deviceProfile: DeviceProfile;
@@ -28,6 +29,7 @@ interface MissionChatProps {
 }
 
 export default function MissionChat({
+  runMode,
   targets,
   networkProfile,
   deviceProfile,
@@ -48,11 +50,36 @@ export default function MissionChat({
   const [input, setInput] = useState('');
   const processedToolCallsRef = useRef<Set<string>>(new Set());
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const isCiMode = runMode === 'ci';
 
   const { messages, sendMessage } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
     }),
+    initialMessages: [
+      {
+        id: 'welcome',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'text',
+            text: `Mission Control online. Ready to configure your tactical operation.
+
+Current status:
+• ${targets.length} target${targets.length !== 1 ? 's' : ''} configured
+• ${enabledPersonas.length} agent${enabledPersonas.length !== 1 ? 's' : ''} armed
+• Network: ${networkProfile} | Device: ${deviceProfile}
+
+How can I assist with mission setup?
+
+Examples:
+→ "Test deriv.com vs exness on mobile 4G"
+→ "Enable Margaret and Alex"
+→ "Switch to desktop and use 3G"`,
+          },
+        ],
+      },
+    ],
   });
 
   // Auto-scroll to bottom when new messages arrive
@@ -143,7 +170,7 @@ export default function MissionChat({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || disabled) return;
+    if (!input.trim() || disabled || isCiMode) return;
 
     // Send message with current config state in body
     sendMessage(
@@ -172,20 +199,13 @@ export default function MissionChat({
   return (
     <PanelCard title="Mission Control" icon="support_agent">
       <div className="flex flex-col h-[600px]">
+        {isCiMode && (
+          <div className="mb-3 rounded-lg border border-primary/10 bg-surface-darker/60 px-3 py-2 text-[10px] font-mono uppercase tracking-widest text-text-faint">
+            CI mode active. Mission configuration is read-only.
+          </div>
+        )}
         {/* Chat messages area */}
         <div className="flex-1 overflow-y-auto space-y-3 mb-4 pr-2">
-          {messages.length === 0 && (
-            <div className="text-center py-8">
-              <span className="material-icons text-primary/30 text-4xl mb-2">chat</span>
-              <p className="text-xs text-text-faint/50 font-mono">
-                Awaiting instructions...
-              </p>
-              <p className="text-[10px] text-text-faint/30 mt-2 font-mono">
-                Try: "Test deriv.com vs exness on mobile 4G"
-              </p>
-            </div>
-          )}
-
           {messages.map((message) => (
             <div
               key={message.id}
@@ -225,12 +245,12 @@ export default function MissionChat({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Enter mission parameters..."
-              disabled={disabled}
+              disabled={disabled || isCiMode}
               className="flex-1 bg-surface-darker border border-primary/20 rounded-lg px-4 py-2 text-sm text-white placeholder-text-faint/40 focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/30 disabled:opacity-50 disabled:cursor-not-allowed font-mono"
             />
             <button
               type="submit"
-              disabled={!input.trim() || disabled}
+              disabled={!input.trim() || disabled || isCiMode}
               className="px-4 py-2 bg-primary/20 border border-primary/30 rounded-lg text-white hover:bg-primary/30 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
               <span className="material-icons text-lg">send</span>
