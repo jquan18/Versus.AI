@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: str
     SUPABASE_SECRET_KEY: str
     SUPABASE_PUBLISHABLE_KEY: str
+    SUPABASE_DB_URL: Optional[str] = None  # Postgres connection for LangGraph checkpointing
 
     # Security - MUST be set in .env, no default for security reasons
     API_KEY_ENCRYPTION_SECRET: str
@@ -137,6 +138,14 @@ class Settings(BaseSettings):
     AUTO_FIX_GENERATION: bool = True
     AUTO_FIX_MIN_SEVERITY: str = "P1"        # Auto-fix P0 and P1
     FIX_GENERATION_MODEL: str = "gpt-5.2"
+
+    # Investigation Pipeline
+    INVESTIGATION_ENABLED: bool = True
+    INVESTIGATION_MODEL: str = "gpt-5.2"
+    INVESTIGATION_MAX_TRACERS_PARALLEL: int = 10
+    INVESTIGATION_TRACER_TIMEOUT_SEC: int = 60
+    INVESTIGATION_AUTO_MERGE_ENABLED: bool = True
+    INVESTIGATION_MEMORY_THRESHOLD: float = 0.9
 
     # Slack Integration (legacy — replaced by Telegram)
     SLACK_ENABLED: bool = False

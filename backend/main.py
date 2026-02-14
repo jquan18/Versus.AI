@@ -26,6 +26,7 @@ from backend.routers.auth import router as auth_router, init_auth_router
 from backend.routers.auth_github import router as auth_github_router
 from backend.routers.projects import router as projects_router
 from backend.routers.ci import router as ci_router
+from backend.routers.investigation_ws import router as investigation_ws_router
 from backend.utils.google_auth import GoogleAuthManager
 
 # Global connection manager
@@ -92,7 +93,39 @@ async def _ensure_subprocess_support():
         return result
 
     asyncio.create_subprocess_exec = _patched_create_subprocess_exec
-    logger.info("Patched asyncio.create_subprocess_exec for Windows SelectorEventLoop compatibility")
+
+    # Same patch for create_subprocess_shell (used by CI pipeline)
+    _original_shell = asyncio.create_subprocess_shell
+
+    async def _patched_create_subprocess_shell(*args, **kwargs):
+        """Run create_subprocess_shell on a ProactorEventLoop in a separate thread."""
+        result = None
+        exception = None
+
+        def _run():
+            nonlocal result, exception
+            try:
+                pro_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(pro_loop)
+                try:
+                    result = pro_loop.run_until_complete(_original_shell(*args, **kwargs))
+                finally:
+                    pro_loop.close()
+            except Exception as e:
+                exception = e
+
+        thread = threading.Thread(target=_run)
+        thread.start()
+        while thread.is_alive():
+            await asyncio.sleep(0.01)
+        thread.join()
+
+        if exception:
+            raise exception
+        return result
+
+    asyncio.create_subprocess_shell = _patched_create_subprocess_shell
+    logger.info("Patched asyncio.create_subprocess_exec/shell for Windows SelectorEventLoop compatibility")
 
 
 def _patch_browser_use_paint_order():
@@ -559,6 +592,7 @@ app.include_router(auth_router)
 app.include_router(auth_github_router)
 app.include_router(projects_router)
 app.include_router(ci_router)
+app.include_router(investigation_ws_router)
 
 # Mount MCP (Model Context Protocol) server for AI agent access
 from backend.mcp import mcp_http_app

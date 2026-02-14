@@ -33,6 +33,7 @@ from backend.utils.device_profiles import get_device_profile
 from backend.utils.root_cause_analyzer import RootCauseAnalyzer
 from backend.utils.connection_manager import ConnectionManager
 from backend.utils.evaluation import EvaluationEngine
+from backend.utils.checkpoint_repository import CheckpointRepository
 from backend.utils.test_run_repository import TestRunRepository
 from backend.utils.flow.persistence import FlowPersistenceRepository
 from backend.utils.captcha.extension_loader import get_extension_chrome_args, cleanup_extension
@@ -67,6 +68,7 @@ class TestOrchestrator:
         self.evaluation_engine = EvaluationEngine()
         self.test_run_repository = TestRunRepository()
         self.flow_persistence = FlowPersistenceRepository()
+        self.checkpoint_repo = CheckpointRepository()
 
         # LLM client for generating summaries (same as root_cause_analyzer)
         settings = get_settings()
@@ -191,6 +193,8 @@ class TestOrchestrator:
             # Create tasks for parallel execution
             # Each agent gets its own real Chrome process to bypass Cloudflare fingerprinting
             tasks = []
+            # Track persona/site per task index for retry logic
+            task_agents: List[Dict[str, Any]] = []
 
             # Build extra Chrome args (e.g. CapSolver extension)
             extra_chrome_args = []
@@ -243,9 +247,9 @@ class TestOrchestrator:
                     # Connect browser-use to real Chrome via CDP
                     agent_browser = Browser(
                         cdp_url=f"http://127.0.0.1:{port}",
-                        wait_between_actions=1.0,  # Increased from 0.5s to prevent interacting before page settles
-                        minimum_wait_page_load_time=1.5,  # Increased from 0.5s to ensure minimum wait after navigation
-                        wait_for_network_idle_page_load_time=7.0,  # Increased to 7.0s for 4G throttled connections + heavy sites
+                        wait_between_actions=1.0,
+                        minimum_wait_page_load_time=1.5,
+                        wait_for_network_idle_page_load_time=7.0,
                         highlight_elements=False,
                         viewport=device_profile.get("viewport"),
                         device_scale_factor=device_profile.get("device_scale_factor"),
@@ -265,6 +269,11 @@ class TestOrchestrator:
                         locale=locale,
                     )
                     tasks.append(task)
+                    task_agents.append({
+                        "persona": persona,
+                        "site_url": site_url_str,
+                        "locale": locale,
+                    })
 
             # Run agents — use batched mode if >8 agents, otherwise parallel
             self.logger.info(f"Test {test_id}: Starting {len(tasks)} agents")
@@ -273,13 +282,21 @@ class TestOrchestrator:
             else:
                 agent_results = await asyncio.gather(*tasks, return_exceptions=True)
 
-            # Log any agent-level exceptions
-            for i, result in enumerate(agent_results):
-                if isinstance(result, Exception):
-                    self.logger.error(
-                        f"Test {test_id}: Agent {i} failed with {type(result).__name__}: {result}",
-                        exc_info=result
-                    )
+            # ── Crash resilience: retry failed agents up to 3 times ──
+            agent_results = await self._retry_crashed_agents(
+                test_id=test_id,
+                agent_results=agent_results,
+                task_agents=task_agents,
+                test_config=test_config,
+                network_profile=network_profile,
+                device_profile=device_profile,
+                extra_chrome_args=extra_chrome_args,
+                reflection_semaphore=reflection_semaphore,
+                vision_semaphore=vision_semaphore,
+                browsers=browsers,
+                chrome_procs=chrome_procs,
+                settings=settings,
+            )
 
             # Aggregate results
             await self._finalize_test(test_id, agent_results)
@@ -379,6 +396,194 @@ class TestOrchestrator:
             all_results.extend(batch_results)
 
         return all_results
+
+    # ── Crash resilience: transient error detection + retry ──
+
+    _TRANSIENT_PATTERNS = (
+        "timeout", "timed out", "connection reset", "connection refused",
+        "network", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT",
+        "ERR_CONNECTION", "ERR_NAME_NOT_RESOLVED", "ERR_NETWORK",
+        "browser disconnected", "session closed", "target closed",
+        "Protocol error", "WebSocket", "CDP", "page crash",
+        "OOM", "out of memory", "Session expired",
+    )
+
+    @staticmethod
+    def _is_transient_error(error: Exception) -> bool:
+        """Return True if the error looks like a transient/network issue worth retrying."""
+        err_str = str(error).lower()
+        for pattern in TestOrchestrator._TRANSIENT_PATTERNS:
+            if pattern.lower() in err_str:
+                return True
+        # asyncio.TimeoutError and ConnectionError are always transient
+        if isinstance(error, (asyncio.TimeoutError, ConnectionError, OSError)):
+            return True
+        return False
+
+    async def _retry_crashed_agents(
+        self,
+        test_id: str,
+        agent_results: list,
+        task_agents: List[Dict[str, Any]],
+        test_config: TestConfig,
+        network_profile: NetworkProfile,
+        device_profile: dict,
+        extra_chrome_args: list,
+        reflection_semaphore: asyncio.Semaphore,
+        vision_semaphore: asyncio.Semaphore,
+        browsers: List[Browser],
+        chrome_procs: list,
+        settings,
+    ) -> list:
+        """Retry crashed agents up to 3 times for transient failures.
+
+        For each failed agent:
+        1. Check if error is transient (network, timeout, browser crash)
+        2. Check retry_count < 3 from checkpoint
+        3. Load checkpoint data (issues already found, thought history)
+        4. Launch fresh Chrome + agent, merging checkpoint data into result
+        5. If still fails after 3 retries, keep as Exception in results
+
+        Returns updated agent_results list with retried results replacing exceptions.
+        """
+        max_retries = 3
+        results = list(agent_results)
+
+        for attempt in range(max_retries):
+            # Find indices that are still exceptions and transient
+            retry_indices = []
+            for i, result in enumerate(results):
+                if isinstance(result, Exception) and self._is_transient_error(result):
+                    if i < len(task_agents):
+                        agent_meta = task_agents[i]
+                        retry_count = await self.checkpoint_repo.get_retry_count(
+                            test_id, agent_meta["persona"].name, agent_meta["site_url"]
+                        )
+                        if retry_count < max_retries:
+                            retry_indices.append(i)
+
+            if not retry_indices:
+                break
+
+            self.logger.info(
+                f"Test {test_id}: Retry attempt {attempt + 1}/{max_retries} "
+                f"for {len(retry_indices)} crashed agents"
+            )
+
+            # Broadcast retry status
+            await self.connection_manager.broadcast({
+                "type": "agent_retry",
+                "test_id": test_id,
+                "attempt": attempt + 1,
+                "agents": [task_agents[i]["persona"].name for i in retry_indices],
+            })
+
+            # Retry each failed agent sequentially (avoids overwhelming resources)
+            for i in retry_indices:
+                agent_meta = task_agents[i]
+                persona = agent_meta["persona"]
+                site_url = agent_meta["site_url"]
+                locale = agent_meta["locale"]
+
+                self.logger.info(
+                    f"Test {test_id}: Retrying {persona.name} on {site_url} "
+                    f"(attempt {attempt + 1})"
+                )
+
+                # Mark as retrying in checkpoint table
+                await self.checkpoint_repo.mark_retrying(test_id, persona.name, site_url)
+
+                # Load checkpoint for previously collected data
+                checkpoint = await self.checkpoint_repo.load_checkpoint(
+                    test_id, persona.name, site_url
+                )
+
+                try:
+                    # Launch fresh Chrome
+                    port = find_free_port()
+                    temp_profile = tempfile.mkdtemp(prefix="versus_retry_")
+                    cookies_injected = prepare_profile_with_cookies(temp_profile)
+                    agent_ua = None if cookies_injected else device_profile.get("user_agent")
+
+                    chrome_proc = await launch_chrome_and_wait(
+                        port=port,
+                        user_data_dir=temp_profile,
+                        headless=settings.HEADLESS,
+                        user_agent=agent_ua,
+                        extra_args=extra_chrome_args if extra_chrome_args else None,
+                    )
+                    chrome_procs.append((chrome_proc, temp_profile))
+
+                    agent_browser = Browser(
+                        cdp_url=f"http://127.0.0.1:{port}",
+                        wait_between_actions=1.0,
+                        minimum_wait_page_load_time=1.5,
+                        wait_for_network_idle_page_load_time=7.0,
+                        highlight_elements=False,
+                        viewport=device_profile.get("viewport"),
+                        device_scale_factor=device_profile.get("device_scale_factor"),
+                    )
+                    browsers.append(agent_browser)
+
+                    # Run the agent again
+                    retry_result = await self._run_agent(
+                        test_id=test_id,
+                        persona=persona,
+                        site_url=site_url,
+                        network_profile=network_profile,
+                        browser_session=agent_browser,
+                        ai_instruction=test_config.ai_instruction,
+                        viewport=device_profile.get("viewport"),
+                        reflection_semaphore=reflection_semaphore,
+                        vision_semaphore=vision_semaphore,
+                        locale=locale,
+                    )
+
+                    # Merge checkpoint data: combine previously found issues
+                    if checkpoint and isinstance(retry_result, dict):
+                        prev_issues = checkpoint.get("issues_detected", [])
+                        if prev_issues:
+                            # Deduplicate: add checkpoint issues not already in retry result
+                            existing = set(retry_result.get("issues_detected", []))
+                            for prev_issue in prev_issues:
+                                if prev_issue not in existing:
+                                    retry_result.setdefault("issues_detected", []).append(prev_issue)
+                            self.logger.info(
+                                f"Test {test_id}: Merged {len(prev_issues)} checkpoint issues "
+                                f"into retry result for {persona.name}"
+                            )
+
+                    results[i] = retry_result
+                    self.logger.info(
+                        f"Test {test_id}: Retry succeeded for {persona.name} on {site_url}"
+                    )
+
+                except Exception as retry_err:
+                    self.logger.error(
+                        f"Test {test_id}: Retry failed for {persona.name} on {site_url}: {retry_err}",
+                        exc_info=True
+                    )
+                    # Mark crashed again with updated error
+                    await self.checkpoint_repo.mark_crashed(
+                        test_id, persona.name, site_url, str(retry_err)
+                    )
+                    results[i] = retry_err
+
+        # Final log of non-retryable failures
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                if i < len(task_agents):
+                    meta = task_agents[i]
+                    self.logger.error(
+                        f"Test {test_id}: Agent {meta['persona'].name} on {meta['site_url']} "
+                        f"failed permanently: {type(result).__name__}: {result}"
+                    )
+                else:
+                    self.logger.error(
+                        f"Test {test_id}: Agent {i} failed permanently: {type(result).__name__}: {result}"
+                    )
+
+        return results
 
     async def _pre_solve_captcha(self, test_id: str, site_url: str, persona_name: str) -> Optional[dict]:
         """
@@ -817,6 +1022,7 @@ Respond with ONLY the summary text, no formatting or labels."""
                 merged_a11y_summary = result["accessibility_summary"]  # Use last non-empty
 
         # Run root cause analysis with test_id for storage + monitoring context
+        # NOTE: This creates historical_issues records and assigns issue_ids
         net_profile_str = test_config.network_profile if hasattr(test_config, 'network_profile') else None
         root_causes = await self.root_cause_analyzer.analyze_issues(
             all_issues, test_id=test_id, network_profile=net_profile_str,
@@ -825,22 +1031,51 @@ Respond with ONLY the summary text, no formatting or labels."""
             accessibility_summary=merged_a11y_summary,
         )
 
+        # Persist CDP evidence to Supabase AFTER root cause analysis
+        # (historical_issues records must exist before we can link issue_ids)
+        await self._persist_issue_evidence(
+            test_id, valid_results, root_causes,
+            network_errors=all_network_errors,
+            performance_summary=merged_perf_summary,
+        )
+
         # Auto-generate fix proposals for high-priority issues
         settings = get_settings()
         if settings.AUTO_FIX_GENERATION and root_causes:
             try:
-                from backend.utils.fix_generator import FixGenerator
-                fix_generator = FixGenerator()
                 severity_threshold = {"P0": 0, "P1": 1, "P2": 2}
                 min_sev = severity_threshold.get(settings.AUTO_FIX_MIN_SEVERITY, 1)
                 high_priority = [
                     rc for rc in root_causes
                     if severity_threshold.get(rc.severity, 2) <= min_sev
                 ]
-                screenshots_map = self._collect_agent_screenshots(test_id)
-                fix_proposals = await fix_generator.generate_fixes(
-                    high_priority, test_id, screenshots_map
-                )
+
+                # Try LangGraph investigation pipeline first (if project has a repo)
+                fix_proposals = []
+                try:
+                    from backend.routers.fixes import (
+                        _get_repo_info_for_test, _run_investigation_pipeline,
+                    )
+                    repo_path, repo_info = await _get_repo_info_for_test(test_record)
+                    if repo_path and repo_info:
+                        fix_proposals = await _run_investigation_pipeline(
+                            high_priority, test_id, repo_path, repo_info
+                        )
+                        self.logger.info(
+                            f"Investigation pipeline generated {len(fix_proposals)} proposals"
+                        )
+                except Exception as inv_err:
+                    self.logger.warning(f"Investigation pipeline unavailable: {inv_err}")
+
+                # Fall back to LLM-only fix generation if pipeline didn't produce results
+                if not fix_proposals:
+                    from backend.utils.fix_generator import FixGenerator
+                    fix_generator = FixGenerator()
+                    screenshots_map = self._collect_agent_screenshots(test_id)
+                    fix_proposals = await fix_generator.generate_fixes(
+                        high_priority, test_id, screenshots_map
+                    )
+
                 test_record["fix_proposals"] = [
                     fp.model_dump(mode="json") for fp in fix_proposals
                 ]
@@ -948,6 +1183,188 @@ Respond with ONLY the summary text, no formatting or labels."""
             ],
             "evaluation": test_record.get("evaluation"),
         })
+
+        # ── Crash resilience: conditional checkpoint cleanup ──
+        # Only clear checkpoints if the website had ZERO issues detected.
+        # If issues were found, keep checkpoints for debugging/audit trail.
+        try:
+            total_issues = sum(
+                len(r.get("issues_detected", [])) for r in valid_results
+            )
+            if total_issues == 0:
+                deleted = await self.checkpoint_repo.cleanup_test_checkpoints(
+                    test_id, force=True,
+                )
+                self.logger.info(
+                    f"Test {test_id}: No issues found — cleared {deleted} checkpoints"
+                )
+            else:
+                self.logger.info(
+                    f"Test {test_id}: {total_issues} issues found — "
+                    f"keeping checkpoints for audit trail"
+                )
+        except Exception as e:
+            self.logger.warning(f"Checkpoint cleanup failed for {test_id}: {e}")
+
+    async def _persist_issue_evidence(
+        self,
+        test_id: str,
+        valid_results: List[Dict[str, Any]],
+        root_causes: list = None,
+        network_errors: List[Dict] = None,
+        performance_summary: Dict = None,
+    ) -> None:
+        """Persist CDP evidence from agent results to the issue_evidence table.
+
+        Called AFTER root_cause_analyzer so historical_issues records already exist
+        and issue_ids can be properly linked. Also enriches evidence with network/
+        console data from Sprint 1 monitors.
+        """
+        try:
+            from backend.supabase_client import supabase
+
+            # Build issue_id lookup from root_causes (already assigned by analyzer)
+            rc_issue_ids: Dict[str, str] = {}
+            if root_causes:
+                for rc in root_causes:
+                    rc_dict = rc.model_dump() if hasattr(rc, "model_dump") else rc
+                    issue_id = rc_dict.get("issue_id", "")
+                    issue_text = rc_dict.get("issue_text", rc_dict.get("root_cause", ""))
+                    if issue_id and issue_text:
+                        # Normalize for matching
+                        rc_issue_ids[issue_text.lower().strip()[:150]] = issue_id
+
+            # Collect per-agent network/console data for enrichment
+            agent_network_errors: Dict[str, List] = {}
+            agent_console_errors: Dict[str, List] = {}
+            agent_perf_entries: Dict[str, List] = {}
+            for result in valid_results:
+                agent_key = f"{result.get('persona', '')}@{result.get('site', '')}"
+
+                # Network errors from network_summary
+                net_summary = result.get("network_summary", {})
+                if net_summary and net_summary.get("has_issues"):
+                    agent_network_errors[agent_key] = net_summary.get("errors", [])
+
+                # Console errors from thought_history
+                console_errs = []
+                for entry in result.get("thought_history", []):
+                    if isinstance(entry, dict):
+                        issue = entry.get("issue_detected", "")
+                        if issue and any(kw in issue.lower() for kw in [
+                            "error", "exception", "uncaught", "typeerror",
+                            "referenceerror", "syntaxerror", "console",
+                        ]):
+                            console_errs.append(issue)
+                if console_errs:
+                    agent_console_errors[agent_key] = console_errs
+
+                # Performance entries
+                perf = result.get("performance_summary", {})
+                if perf and perf.get("has_data"):
+                    entries = []
+                    for metric in ["lcp", "fid", "cls", "ttfb"]:
+                        val = perf.get(metric)
+                        if val is not None:
+                            entries.append({"metric": metric, "value": val})
+                    if entries:
+                        agent_perf_entries[agent_key] = entries
+
+            rows_to_insert = []
+            for result in valid_results:
+                evidence_list = result.get("issue_evidence", [])
+                persona_name = result.get("persona", "")
+                site = result.get("site", "")
+                agent_key = f"{persona_name}@{site}"
+
+                for ev in evidence_list:
+                    if not isinstance(ev, dict):
+                        continue
+
+                    issue_text = ev.get("issue_text", "")
+
+                    # Match issue_id from root_causes (direct text match)
+                    issue_id = None
+                    normalized_text = issue_text.lower().strip()[:150]
+                    for rc_text, rc_id in rc_issue_ids.items():
+                        # Check if evidence text is contained in or matches root cause
+                        if normalized_text in rc_text or rc_text in normalized_text:
+                            issue_id = rc_id
+                            break
+
+                    # Fallback: query historical_issues directly
+                    if not issue_id:
+                        try:
+                            match = (
+                                supabase.table("historical_issues")
+                                .select("id")
+                                .eq("test_id", test_id)
+                                .ilike("issue_text", f"%{issue_text[:80]}%")
+                                .limit(1)
+                                .execute()
+                            )
+                            if match.data:
+                                issue_id = match.data[0]["id"]
+                        except Exception:
+                            pass
+
+                    # Enrich evidence with network/console/perf data from monitors
+                    enriched_network = ev.get("network_errors", [])
+                    enriched_console = ev.get("console_errors", [])
+                    enriched_perf = ev.get("performance_entries", [])
+
+                    if not enriched_network and agent_key in agent_network_errors:
+                        enriched_network = agent_network_errors[agent_key]
+                    if not enriched_console and agent_key in agent_console_errors:
+                        enriched_console = agent_console_errors[agent_key]
+                    if not enriched_perf and agent_key in agent_perf_entries:
+                        enriched_perf = agent_perf_entries[agent_key]
+
+                    row = {
+                        "test_id": test_id,
+                        "issue_id": issue_id,
+                        "issue_text": issue_text[:2000],
+                        "issue_category": ev.get("issue_category", "unknown"),
+                        "element_selector": ev.get("element_selector"),
+                        "element_classes": ev.get("element_classes", []),
+                        "element_id": ev.get("element_id"),
+                        "element_tag": ev.get("element_tag"),
+                        "element_text": (ev.get("element_text") or "")[:500],
+                        "element_dom_path": ev.get("element_dom_path"),
+                        "element_attributes": ev.get("element_attributes", {}),
+                        "element_bounding_box": ev.get("element_bounding_box", {}),
+                        "computed_styles": ev.get("computed_styles", {}),
+                        "matched_css_rules": ev.get("matched_css_rules", []),
+                        "framework": ev.get("framework"),
+                        "component_name": ev.get("component_name"),
+                        "page_url": ev.get("page_url"),
+                        "viewport": ev.get("viewport", {}),
+                        "screenshot_b64": None,  # Skip to avoid bloat
+                        "network_errors": enriched_network,
+                        "console_errors": enriched_console,
+                        "performance_entries": enriched_perf,
+                        "step_number": ev.get("step_number"),
+                        "persona": persona_name,
+                        "site": site,
+                    }
+                    rows_to_insert.append(row)
+
+            if rows_to_insert:
+                supabase.table("issue_evidence").insert(rows_to_insert).execute()
+                linked = sum(1 for r in rows_to_insert if r["issue_id"])
+                enriched_net = sum(1 for r in rows_to_insert if r["network_errors"])
+                self.logger.info(
+                    "Persisted %d evidence records for test %s "
+                    "(%d linked to issue_id, %d enriched with network data)",
+                    len(rows_to_insert), test_id, linked, enriched_net,
+                )
+            else:
+                self.logger.debug("No issue evidence to persist for test %s", test_id)
+
+        except Exception as e:
+            self.logger.warning(
+                "Failed to persist issue evidence for test %s: %s", test_id, e
+            )
 
     def _collect_agent_screenshots(self, test_id: str) -> Dict[str, str]:
         """Build a mapping of issue text -> base64 screenshot from agent instances."""

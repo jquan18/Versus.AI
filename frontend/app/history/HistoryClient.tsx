@@ -101,7 +101,8 @@ function formatDate(iso: string) {
     ' ' + d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 }
 
-function truncateUrl(url: string) {
+function truncateUrl(url: string | undefined | null) {
+  if (!url) return '—';
   try {
     return new URL(url).hostname;
   } catch {
