@@ -160,12 +160,16 @@ class EvaluationEngine:
         """Spearman correlation between metric trajectory and URL-change events.
 
         High positive = metric increases when page quality issues appear.
+        Requires at least 8 data points per agent for meaningful correlation;
+        short tests get a confidence-weighted discount.
         """
         try:
             from scipy.stats import spearmanr
         except ImportError:
             logger.warning("scipy not available, metric_consistency=0.0")
             return 0.0
+
+        MIN_STEPS_FULL_CONFIDENCE = 8
 
         correlations = []
         for r in results:
@@ -189,10 +193,16 @@ class EvaluationEngine:
             if len(metrics) < 4:
                 continue
 
+            # Need at least 2 distinct URLs for meaningful correlation
+            if sum(url_changes) < 2:
+                continue
+
             try:
                 corr, _ = spearmanr(metrics, url_changes)
                 if not math.isnan(corr):
-                    correlations.append(abs(corr))
+                    # Confidence discount for short tests
+                    confidence = min(len(metrics) / MIN_STEPS_FULL_CONFIDENCE, 1.0)
+                    correlations.append(abs(corr) * confidence)
             except Exception:
                 pass
 
@@ -202,7 +212,15 @@ class EvaluationEngine:
         """Cosine distance between issue-type frequency vectors per agent.
 
         Higher = more distinct issue profiles between personas.
+        Note: Low scores are expected when all agents share the same persona/archetype.
         """
+        # Check if all agents share the same archetype — low distinctiveness is expected
+        archetypes = set(r.get("archetype", "") for r in results if r.get("archetype"))
+        if len(archetypes) == 1:
+            logger.info(
+                f"All agents share archetype '{archetypes.pop()}'; "
+                "persona_distinctiveness will be low by design"
+            )
         try:
             import numpy as np
         except ImportError:
