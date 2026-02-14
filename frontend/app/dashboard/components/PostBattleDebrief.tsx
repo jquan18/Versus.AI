@@ -9,8 +9,8 @@ import PersonaDropoff from './PersonaDropoff';
 import ActionableInsights from './ActionableInsights';
 
 interface PostBattleDebriefProps {
-  results: TestComplete;
-  onNewMission: () => void;
+  readonly results: TestComplete;
+  readonly onNewMission: () => void;
 }
 
 function inferSeverity(issues: string[]): Severity {
@@ -19,7 +19,7 @@ function inferSeverity(issues: string[]): Severity {
   return 'P2';
 }
 
-export default function PostBattleDebrief({ results, onNewMission }: PostBattleDebriefProps) {
+export default function PostBattleDebrief({ results, onNewMission }: Readonly<PostBattleDebriefProps>) {
   const router = useRouter();
   const derivScore = Math.round(results.deriv_completion_rate * 100);
   const compScore = Math.round(results.competitor_completion_rate * 100);
@@ -205,13 +205,13 @@ export default function PostBattleDebrief({ results, onNewMission }: PostBattleD
                   onClick={handleGenerateAllFixes}
                   className="bg-primary/10 border border-primary/30 text-primary text-[10px] font-mono font-bold px-4 py-1.5 rounded cursor-pointer hover:bg-primary/20 transition-colors uppercase tracking-wider flex items-center gap-2"
                 >
-                  <span className="material-icons text-sm">auto_fix_high</span>
+                    <span className="material-icons text-sm">auto_fix_high</span>{' '}
                   Generate All Fixes
                 </button>
               )}
               {allFixesStatus === 'generating' && (
                 <span className="text-[10px] font-mono text-primary/60 flex items-center gap-2">
-                  <span className="material-icons text-sm animate-spin">autorenew</span>
+                  <span className="material-icons text-sm animate-spin">autorenew</span>{' '}
                   Generating fixes for all issues...
                 </span>
               )}

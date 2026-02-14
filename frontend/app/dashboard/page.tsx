@@ -49,6 +49,7 @@ export default function Dashboard() {
 
   // ── Test state ──
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
+  const [completedAgents, setCompletedAgents] = useState<Set<string>>(new Set());
   const [testRunning, setTestRunning] = useState(false);
   const [testStopping, setTestStopping] = useState(false);
   const [testId, setTestId] = useState<string | null>(null);
@@ -62,6 +63,7 @@ export default function Dashboard() {
   // ── WebSocket ──
   const wsRef = useRef<WebSocket | null>(null);
   const testIdRef = useRef<string | null>(null);
+  const completedAgentsRef = useRef<Set<string>>(new Set());
   const [wsConnected, setWsConnected] = useState(false);
   const screenshotMapRef = useRef<Record<string, Record<number, string>>>({});
   const agentUpdatesRef = useRef<Record<string, AgentUpdate>>({});
@@ -200,6 +202,7 @@ export default function Dashboard() {
             setCompletedAgents((prev) => {
               const updated = new Set(prev);
               updated.add(key);
+              completedAgentsRef.current = updated;
               return updated;
             });
           }
@@ -237,6 +240,12 @@ export default function Dashboard() {
           setTestRunning(false);
           setTestStopping(false);
           setTestResults(completeMessage);
+          // mark all known agents as completed
+          const allAgentKeys = new Set(
+            Object.keys(agentUpdatesRef.current).map((k) => `${agentUpdatesRef.current[k].persona}-${normalizeUrl(agentUpdatesRef.current[k].site)}`)
+          );
+          setCompletedAgents(allAgentKeys);
+          completedAgentsRef.current = allAgentKeys;
         }
       } catch (e) {
         console.error('Failed to parse WebSocket message:', e);
