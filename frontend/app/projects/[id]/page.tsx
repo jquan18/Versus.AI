@@ -2,8 +2,9 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useParams } from 'next/navigation';
-import type { Project, CIRun } from '../../lib/types';
-import { getProjectRuns, triggerCITest } from '../../lib/api';
+import Link from 'next/link';
+import type { Project, CIRun, Persona } from '../../lib/types';
+import { fetchPersonas, getProjectRuns, triggerCITest, updateProject } from '../../lib/api';
 import { API_BASE_URL } from '../../lib/constants';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -37,6 +38,12 @@ export default function ProjectDetailPage() {
   const [triggerRef, setTriggerRef] = useState('main');
   const [expandedRun, setExpandedRun] = useState<string | null>(null);
 
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [personasLoading, setPersonasLoading] = useState(false);
+  const [configCompetitorUrl, setConfigCompetitorUrl] = useState('');
+  const [configPersonaIds, setConfigPersonaIds] = useState<string[]>([]);
+  const [savingConfig, setSavingConfig] = useState(false);
+
   const loadRuns = useCallback(async () => {
     if (!projectId) return;
     try {
@@ -54,7 +61,10 @@ export default function ProjectDetailPage() {
           credentials: 'include',
         });
         if (resp.ok) {
-          setProject(await resp.json());
+          const p = (await resp.json()) as Project;
+          setProject(p);
+          setConfigCompetitorUrl(p.competitor_url || '');
+          setConfigPersonaIds(p.enabled_persona_ids || []);
         }
         await loadRuns();
       } finally {
@@ -68,10 +78,64 @@ export default function ProjectDetailPage() {
     return () => clearInterval(interval);
   }, [projectId, loadRuns]);
 
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    async function loadPersonas() {
+      setPersonasLoading(true);
+      try {
+        const p = await fetchPersonas();
+        if (cancelled) return;
+        setPersonas(p);
+
+        // If project has no explicit persona list yet, default to enabled ones
+        setConfigPersonaIds((prev) => {
+          if (prev.length > 0) return prev;
+          const enabledIds = p.filter((x) => x.enabled).map((x) => x.id);
+          return enabledIds;
+        });
+      } catch {
+        if (!cancelled) setPersonas([]);
+      } finally {
+        if (!cancelled) setPersonasLoading(false);
+      }
+    }
+
+    loadPersonas();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  function togglePersona(id: string) {
+    setConfigPersonaIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  async function handleSaveConfig() {
+    if (!projectId) return;
+    setSavingConfig(true);
+    try {
+      const updated = await updateProject(projectId, {
+        competitor_url: configCompetitorUrl.trim() || undefined,
+        enabled_persona_ids: configPersonaIds,
+      });
+      setProject(updated);
+    } catch (err) {
+      alert(`Failed to save config: ${err}`);
+    } finally {
+      setSavingConfig(false);
+    }
+  }
+
   async function handleTrigger() {
     setTriggering(true);
     try {
-      await triggerCITest(projectId, triggerRef);
+      await triggerCITest(projectId, triggerRef, {
+        competitor_url: configCompetitorUrl.trim() || undefined,
+        enabled_persona_ids: configPersonaIds.length > 0 ? configPersonaIds : undefined,
+      });
       await loadRuns();
     } catch (err) {
       alert(`Failed to trigger: ${err}`);
@@ -93,9 +157,9 @@ export default function ProjectDetailPage() {
       {/* Header */}
       <header className="border-b border-gray-800 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <a href="/projects" className="text-gray-400 hover:text-white">
+          <Link href="/projects" className="text-gray-400 hover:text-white">
             &larr; Projects
-          </a>
+          </Link>
           <span className="text-gray-700">|</span>
           <h1 className="text-xl font-bold">{project?.name || 'Project'}</h1>
           <span className="text-sm text-gray-500">{project?.github_repo}</span>
@@ -106,6 +170,66 @@ export default function ProjectDetailPage() {
       </header>
 
       <main className="max-w-5xl mx-auto px-6 py-8">
+        {/* Configuration */}
+        <div className="mb-4 p-4 bg-gray-900 border border-gray-800 rounded-lg">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-gray-300">Run Configuration</h2>
+            <button
+              onClick={handleSaveConfig}
+              disabled={savingConfig}
+              className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 rounded text-sm disabled:opacity-50"
+            >
+              {savingConfig ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Compare Against (optional competitor URL)</label>
+              <input
+                type="text"
+                value={configCompetitorUrl}
+                onChange={(e) => setConfigCompetitorUrl(e.target.value)}
+                placeholder="https://competitor.example.com"
+                className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded text-sm text-white"
+              />
+              <p className="text-[11px] text-gray-600 mt-1">
+                Leave blank to self-compare; results will still track regressions over time.
+              </p>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs text-gray-500">Agents (personas)</label>
+                {personasLoading && <span className="text-xs text-gray-500">Loading...</span>}
+              </div>
+              {personas.length === 0 ? (
+                <p className="text-xs text-gray-600">No personas loaded. Saved IDs will still be used if set.</p>
+              ) : (
+                <div className="max-h-40 overflow-auto border border-gray-800 rounded-lg">
+                  {personas.map((p) => (
+                    <label
+                      key={p.id}
+                      className={`flex items-center gap-2 px-3 py-2 border-b border-gray-800 last:border-b-0 cursor-pointer hover:bg-gray-800/40 ${
+                        p.enabled ? '' : 'opacity-60'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={configPersonaIds.includes(p.id)}
+                        onChange={() => togglePersona(p.id)}
+                        className="accent-blue-600"
+                      />
+                      <span className="text-sm text-gray-200">{p.name}</span>
+                      <span className="text-xs text-gray-500">({p.id})</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
         {/* Trigger section */}
         <div className="flex items-center gap-3 mb-8 p-4 bg-gray-900 border border-gray-800 rounded-lg">
           <span className="text-sm text-gray-400">Manual trigger:</span>

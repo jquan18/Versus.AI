@@ -221,9 +221,34 @@ export async function createProject(data: {
   target_path?: string;
   name?: string;
   competitor_url?: string;
+  enabled_persona_ids?: string[];
 }) {
   const response = await fetch(`${API_BASE_URL}/api/projects`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(data),
+  });
+  return handleResponse<import('./types').Project>(response);
+}
+
+export async function updateProject(
+  projectId: string,
+  data: {
+    name?: string;
+    target_path?: string;
+    competitor_url?: string;
+    build_command?: string;
+    start_command?: string;
+    enabled_persona_ids?: string[];
+    trigger_on_push?: boolean;
+    trigger_on_pr?: boolean;
+    trigger_on_release?: boolean;
+    trigger_branches?: string[];
+  }
+) {
+  const response = await fetch(`${API_BASE_URL}/api/projects/${projectId}`, {
+    method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     body: JSON.stringify(data),
@@ -247,14 +272,25 @@ export async function getCIRunResults(projectId: string, runId: string) {
   return handleResponse<import('./types').CIRun>(response);
 }
 
-export async function triggerCITest(projectId: string, ref = 'main') {
+export async function triggerCITest(
+  projectId: string,
+  ref: string = 'main',
+  options?: {
+    competitor_url?: string;
+    enabled_persona_ids?: string[];
+  }
+) {
   const response = await fetch(
     `${API_BASE_URL}/api/projects/${projectId}/trigger`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ ref }),
+      body: JSON.stringify({
+        ref,
+        competitor_url: options?.competitor_url,
+        enabled_persona_ids: options?.enabled_persona_ids,
+      }),
     },
   );
   return handleResponse<import('./types').CIRun>(response);

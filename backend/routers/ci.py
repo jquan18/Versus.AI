@@ -47,6 +47,14 @@ class CIRunResponse(BaseModel):
 
 class TriggerRequest(BaseModel):
     ref: str = Field("main", description="Git ref to test (branch, tag, or SHA)")
+    competitor_url: Optional[str] = Field(
+        None,
+        description="Optional competitor URL to compare against for this run. If omitted, uses project setting or self-compare.",
+    )
+    enabled_persona_ids: Optional[List[str]] = Field(
+        None,
+        description="Optional persona IDs to run for this trigger. If omitted, uses project setting or defaults.",
+    )
 
 
 # ── Webhook Verification ──
@@ -264,6 +272,12 @@ async def trigger_ci_run(
         raise HTTPException(status_code=404, detail="Project not found")
 
     project = project_result.data[0]
+
+    # Apply per-run overrides (do not persist to project)
+    if request.competitor_url is not None:
+        project = {**project, "competitor_url": request.competitor_url}
+    if request.enabled_persona_ids is not None:
+        project = {**project, "enabled_persona_ids": request.enabled_persona_ids}
 
     # Create CI run
     ci_run_data = {

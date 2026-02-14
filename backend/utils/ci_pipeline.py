@@ -17,6 +17,7 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse, urlunparse
 from typing import Optional, Dict, Any
 
 import httpx
@@ -337,8 +338,23 @@ class CIPipeline:
             raise RuntimeError("TestOrchestrator not initialized")
 
         # Build test config from project settings
-        persona_ids = project.get("enabled_persona_ids") or ["margaret_67_retiree"]
-        competitor_url = project.get("competitor_url") or test_url  # Self-compare if no competitor
+        persona_ids = project.get("enabled_persona_ids")
+        if persona_ids is None:
+          # Backward compatible default (older projects without configuration)
+          persona_ids = ["margaret_67_retiree"]
+
+        competitor_url = project.get("competitor_url")
+        if competitor_url:
+            competitor_url = self._append_target_path_if_needed(
+                competitor_url,
+                project.get("target_path", "/"),
+            )
+        else:
+            competitor_url = test_url  # Self-compare if no competitor
+
+        logger.info(
+            f"CI run {ci_run_id}: enabled_persona_ids={persona_ids} competitor_url={competitor_url}"
+        )
 
         # Resolve the project owner's user_id so the test_run is visible via RLS
         project_user_id = project.get("user_id")
@@ -399,6 +415,31 @@ class CIPipeline:
             return test_record
 
         return None  # Signal to _finalize that no results are available
+
+    @staticmethod
+    def _append_target_path_if_needed(base_url: str, target_path: str) -> str:
+        """Append project target_path to competitor base URL if it has no path.
+
+        If base_url already contains a non-root path, it is returned unchanged.
+        """
+        try:
+            parsed = urlparse(base_url)
+            # If it's not an absolute URL, leave it as-is and let TestConfig validate/fail
+            if not parsed.scheme or not parsed.netloc:
+                return base_url
+
+            existing_path = parsed.path or ""
+            if existing_path not in ("", "/"):
+                return base_url
+
+            path = target_path or "/"
+            if not path.startswith("/"):
+                path = "/" + path
+
+            updated = parsed._replace(path=path)
+            return urlunparse(updated)
+        except Exception:
+            return base_url
 
     async def _finalize(self, ci_run_id: str, project: dict, results: Optional[Dict], build_log: str):
         """Update CI run with results and post to GitHub."""
