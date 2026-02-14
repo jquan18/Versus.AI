@@ -315,6 +315,7 @@ export interface TestComplete {
   type: 'test_complete';
   test_id: string;
   stopped?: boolean;
+  error?: string;
   target_results: Record<string, TestTargetResult>;
   root_causes: RootCause[];
   agent_results: TestCompleteAgentResult[];

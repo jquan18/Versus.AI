@@ -337,6 +337,21 @@ class TestOrchestrator:
                     error_message=str(e),
                     test_id=test_id,
                 ))
+            # Always broadcast test_complete so frontend can transition out of
+            # the battle view. Without this, the dashboard stays stuck on the
+            # Live Battle Feed when _finalize_test throws.
+            try:
+                await self.connection_manager.broadcast({
+                    "type": "test_complete",
+                    "test_id": test_id,
+                    "stopped": False,
+                    "error": str(e),
+                    "target_results": {},
+                    "root_causes": [],
+                    "agent_results": [],
+                })
+            except Exception as broadcast_err:
+                self.logger.error(f"Failed to broadcast test_complete on error: {broadcast_err}")
         finally:
             # Kill Chrome subprocesses FIRST (synchronous, guaranteed to close windows)
             for i, (proc, temp_dir) in enumerate(chrome_procs):

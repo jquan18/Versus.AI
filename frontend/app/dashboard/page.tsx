@@ -446,6 +446,34 @@ export default function Dashboard() {
     };
   }, [testId, testRunning, recoveredFromPersistence]);
 
+  // Fallback: if all agents reported is_done but test_complete never arrived,
+  // force the transition after a grace period. This handles the case where
+  // _finalize_test throws an exception and the test_complete broadcast is lost.
+  useEffect(() => {
+    if (!testRunning || !testId || totalAgents === 0) return;
+    if (completedAgents.size < totalAgents) return;
+    // All agents done — wait a short grace period for test_complete to arrive
+    const timer = setTimeout(() => {
+      // Re-check: testRunning may have been cleared by test_complete arriving
+      if (!testIdRef.current) return;
+      console.warn(
+        `All ${totalAgents} agents done but no test_complete received — forcing debrief`
+      );
+      setTestRunning(false);
+      setTestStopping(false);
+      setTestResults({
+        type: 'test_complete',
+        test_id: testId,
+        stopped: false,
+        error: 'Test finalization timed out on backend',
+        target_results: {},
+        root_causes: [],
+        agent_results: [],
+      });
+    }, 10_000); // 10s grace period for backend finalization
+    return () => clearTimeout(timer);
+  }, [testRunning, testId, totalAgents, completedAgents.size]);
+
   // Elapsed timer
   useEffect(() => {
     if (testRunning) {
@@ -504,6 +532,8 @@ export default function Dashboard() {
       setTestResults(null);
       setAgentUpdates({});
       agentUpdatesRef.current = {};
+      setCompletedAgents(new Set());
+      completedAgentsRef.current = new Set();
       screenshotMapRef.current = {};
       emotionalTimelineRef.current = {};
       flowEventIdsRef.current = new Set();
@@ -591,6 +621,8 @@ export default function Dashboard() {
     setTestResults(null);
     setAgentUpdates({});
     agentUpdatesRef.current = {};
+    setCompletedAgents(new Set());
+    completedAgentsRef.current = new Set();
     screenshotMapRef.current = {};
     emotionalTimelineRef.current = {};
     flowEventIdsRef.current = new Set();
