@@ -3,7 +3,7 @@ Application configuration using Pydantic Settings.
 """
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,7 +16,9 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     # LLM API Keys
-    MAYNOR_API_KEY: Optional[str] = None  # Primary: MaynorAPI (OpenAI-compatible proxy)
+    OPENAI_API_KEY: Optional[str] = None  # Official OpenAI API key
+    PRIMARY_AI_PROVIDER: Literal["official", "maynor"] = "official"  # Default provider preference
+    MAYNOR_API_KEY: Optional[str] = None  # MaynorAPI (OpenAI-compatible proxy) fallback
     MAYNOR_BASE_URL: str = "https://apipro.maynor1024.live"  # MaynorAPI base URL
     GOOGLE_API_KEY: Optional[str] = None  # Fallback (new name as of 2025-05)
     GEMINI_API_KEY: Optional[str] = None  # Fallback (deprecated)
@@ -70,9 +72,9 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
-    # LLM Model Configuration (via MaynorAPI - OpenAI compatible)
-    DEFAULT_LLM_MODEL: str = "kimi-k2.5"
-    ROOT_CAUSE_ANALYSIS_MODEL: str = "kimi-k2.5"
+    # LLM Model Configuration (Maynor-compatible defaults; official OpenAI can override)
+    DEFAULT_LLM_MODEL: str = "gpt-5.2"
+    ROOT_CAUSE_ANALYSIS_MODEL: str = "gpt-5.2"
     VISION_MODEL: str = "gpt-4.1-nano"            # Phase 4: Screenshot analysis
     EMBEDDING_MODEL: str = "text-embedding-3-large"  # Embedding memory & knowledge base
     MEMORY_SCORING_MODEL: str = "gpt-4.1-nano"    # Batch importance scoring (cheap)
@@ -85,6 +87,12 @@ class Settings(BaseSettings):
     ENABLE_VISION_ANALYSIS: bool = True  # Phase 4: Screenshot analysis via Gemini Flash
     ENABLE_PLANNING: bool = True          # Phase 5: Strategic planning agent
     ENABLE_NAVIGATION_CONTROL: bool = False  # Phase 6: Intermittent LLM guidance (experimental)
+
+    # Flow-managed runtime (PlanningFlow direct cutover)
+    FLOW_MANAGED_RUNTIME: bool = True
+    FLOW_MAX_ACTIONS_PER_STEP: int = 4
+    FLOW_STEP_TIMEOUT_SEC: int = 120
+    FLOW_PERSISTENCE_ENABLED: bool = True
 
     # CAPTCHA Bypass Configuration
     # FlareSolverr (self-hosted Cloudflare solver)
@@ -197,6 +205,17 @@ class Settings(BaseSettings):
             raise ValueError(f"LOG_LEVEL must be one of {valid_levels}")
         return v_upper
 
+    @field_validator("PRIMARY_AI_PROVIDER", mode="before")
+    @classmethod
+    def validate_primary_ai_provider(cls, v: str) -> str:
+        """Normalize and validate primary AI provider toggle."""
+        if not isinstance(v, str):
+            raise ValueError("PRIMARY_AI_PROVIDER must be 'official' or 'maynor'")
+        normalized = v.strip().lower()
+        if normalized not in {"official", "maynor"}:
+            raise ValueError("PRIMARY_AI_PROVIDER must be 'official' or 'maynor'")
+        return normalized
+
     model_config = SettingsConfigDict(
         env_file=str(ENV_FILE),
         env_file_encoding="utf-8",
@@ -207,6 +226,14 @@ class Settings(BaseSettings):
     def get_maynor_api_key(self) -> Optional[str]:
         """Get MaynorAPI key."""
         return self.MAYNOR_API_KEY
+
+    def get_openai_api_key(self) -> Optional[str]:
+        """Get official OpenAI API key."""
+        return self.OPENAI_API_KEY
+
+    def get_primary_ai_provider(self) -> Literal["official", "maynor"]:
+        """Get primary AI provider preference."""
+        return self.PRIMARY_AI_PROVIDER
 
     def get_google_api_key(self) -> Optional[str]:
         """Get Google API key (tries GOOGLE_API_KEY first, then GEMINI_API_KEY)."""

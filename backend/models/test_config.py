@@ -118,6 +118,77 @@ class AgentUpdate(BaseModel):
     )
 
 
+class FlowPolicyDecision(BaseModel):
+    """Policy evaluation metadata for flow gate decisions."""
+
+    decision: Optional[str] = Field(None, description="Gate decision (allow/requires_confirmation/policy_blocked)")
+    policy_id: Optional[str] = Field(None, description="Policy identifier")
+    trace_id: Optional[str] = Field(None, description="Trace ID for policy evaluation")
+    rationale: Optional[str] = Field(None, description="Policy rationale")
+    confidence: Optional[float] = Field(None, description="Policy confidence (0-1)")
+
+
+class FlowToolMeta(BaseModel):
+    """Tool execution metadata for execute phase."""
+
+    name: Optional[str] = Field(None, description="Tool name")
+    action_index: Optional[int] = Field(None, description="Action index inside step")
+    status: Optional[str] = Field(None, description="Tool result status")
+    latency_ms: Optional[int] = Field(None, description="Tool latency in milliseconds")
+    page_before_url: Optional[str] = Field(None, description="URL before tool execution")
+    page_after_url: Optional[str] = Field(None, description="URL after tool execution")
+    observation_before_hash: Optional[str] = Field(None, description="Observation fingerprint before execution")
+    observation_after_hash: Optional[str] = Field(None, description="Observation fingerprint after execution")
+
+
+class FlowVersionMeta(BaseModel):
+    """Version boundaries around commit operations."""
+
+    persona_before: Optional[int] = Field(None, description="Persona version before commit")
+    persona_after: Optional[int] = Field(None, description="Persona version after commit")
+    task_before: Optional[int] = Field(None, description="Task version before commit")
+    task_after: Optional[int] = Field(None, description="Task version after commit")
+
+
+class FlowErrorMeta(BaseModel):
+    """Structured error metadata for flow events."""
+
+    code: Optional[str] = Field(None, description="Error code")
+    message: Optional[str] = Field(None, description="Error message")
+
+
+class FlowEvent(BaseModel):
+    """Real-time PlanningFlow event message sent via WebSocket."""
+
+    type: Literal["flow_event"] = "flow_event"
+    test_id: Optional[str] = Field(None, description="Test run identifier")
+    run_id: str = Field(..., description="Flow run identifier")
+    persona: Optional[str] = Field(None, description="Persona display name")
+    site: Optional[str] = Field(None, description="Site URL")
+    event_id: str = Field(..., description="Unique event ID")
+    ts: str = Field(..., description="Event timestamp (ISO UTC)")
+
+    phase: Literal["plan", "gate", "execute", "commit", "refine"] = Field(..., description="Flow phase")
+    phase_status: Literal["start", "progress", "end", "error"] = Field(
+        ...,
+        description="Phase event status",
+    )
+
+    step_id: Optional[str] = Field(None, description="Step ID")
+    step_order: Optional[int] = Field(None, description="Step order in plan")
+    plan_revision: Optional[int] = Field(None, description="Current plan revision")
+
+    plan_step_status: Optional[str] = Field(None, description="Step status in plan store")
+    run_status: Optional[str] = Field(None, description="Run status")
+    summary: Optional[str] = Field(None, description="Human-readable event summary")
+
+    policy: Optional[FlowPolicyDecision] = Field(None, description="Policy metadata")
+    tool: Optional[FlowToolMeta] = Field(None, description="Tool metadata")
+    versions: Optional[FlowVersionMeta] = Field(None, description="Version metadata")
+    error: Optional[FlowErrorMeta] = Field(None, description="Structured error metadata")
+    evidence_bundle_id: Optional[str] = Field(None, description="Issue evidence bundle ID")
+
+
 class RelatedIssue(BaseModel):
     """Reference to a similar historical issue."""
 

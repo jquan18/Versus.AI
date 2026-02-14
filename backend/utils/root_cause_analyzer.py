@@ -35,16 +35,17 @@ class RootCauseAnalyzer:
 
     def __init__(self):
         """Initialize LLM client and IssueRepository for root cause analysis via MaynorAPI."""
+        from backend.utils.llm_factory import LLMFactory
+        from backend.config import get_settings
+
         settings = get_settings()
-        api_key = settings.get_maynor_api_key()
-        if not api_key:
-            raise ValueError(
-                "MAYNOR_API_KEY must be set for root cause analysis"
+        factory = LLMFactory()
+        self.client = factory.get_primary_async_client()
+
+        if not self.client:
+             raise ValueError(
+                "No primary AI provider configured. Set OPENAI_API_KEY (official) or MAYNOR_API_KEY (maynor)."
             )
-        self.client = AsyncOpenAI(
-            api_key=api_key,
-            base_url=settings.MAYNOR_BASE_URL + "/v1"
-        )
         self.model_name = settings.ROOT_CAUSE_ANALYSIS_MODEL
         self.logger = logging.getLogger(__name__)
 

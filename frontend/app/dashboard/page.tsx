@@ -5,7 +5,20 @@ import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
-import type { Persona, AgentUpdate, TestConfig, TestComplete, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState, AlertSent } from '@/app/lib/types';
+import type {
+  Persona,
+  AgentUpdate,
+  TestConfig,
+  TestComplete,
+  AgentThoughtEntry,
+  NetworkProfile,
+  DeviceProfile,
+  EmotionalState,
+  AlertSent,
+  FlowEvent,
+  PersistedFlowRunState,
+  WebSocketMessage,
+} from '@/app/lib/types';
 
 import {
   Header,
@@ -13,7 +26,7 @@ import {
   AgentRoster,
   MissionSummary,
   BattleHeader,
-  LiveBattleFeed,
+  LiveBrainView,
   PostBattleDebrief,
   LogModal,
   RecruitModal,
@@ -36,17 +49,24 @@ export default function Dashboard() {
 
   // ── Test state ──
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
-  const [completedAgents, setCompletedAgents] = useState<Set<string>>(new Set());
   const [testRunning, setTestRunning] = useState(false);
   const [testStopping, setTestStopping] = useState(false);
   const [testId, setTestId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<TestComplete | null>(null);
+  const [flowEventsByRun, setFlowEventsByRun] = useState<Record<string, FlowEvent[]>>({});
+  const [persistedRunsById, setPersistedRunsById] = useState<Record<string, PersistedFlowRunState>>({});
+  const [persistenceSnapshotAtMs, setPersistenceSnapshotAtMs] = useState<number | null>(null);
+  const [recoveredFromPersistence, setRecoveredFromPersistence] = useState(false);
+  const [recoveryBannerDismissed, setRecoveryBannerDismissed] = useState(false);
 
   // ── WebSocket ──
   const wsRef = useRef<WebSocket | null>(null);
+  const testIdRef = useRef<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const screenshotMapRef = useRef<Record<string, Record<number, string>>>({});
   const agentUpdatesRef = useRef<Record<string, AgentUpdate>>({});
+  const flowEventIdsRef = useRef<Set<string>>(new Set());
+  const flowEventCountRef = useRef(0);
 
   // ── Emotional state tracking ──
   const emotionalTimelineRef = useRef<Record<string, Record<number, string>>>({});
@@ -122,6 +142,9 @@ export default function Dashboard() {
           margaret: '/icons/grandma.png',
           alex: '/icons/teenage.png',
           david: '/icons/tech.png',
+          wei: '/icons/chinese_uncle.png',
+          aisha: '/icons/aisha.png',
+          siti: '/icons/siti.png',
         };
         return ICON_MAP[nameKey] ?? p.icon;
       };
@@ -132,6 +155,10 @@ export default function Dashboard() {
     });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    testIdRef.current = testId;
+  }, [testId]);
 
   // WebSocket connection
   useEffect(() => {
@@ -144,7 +171,7 @@ export default function Dashboard() {
 
     ws.onmessage = (event) => {
       try {
-        const message = JSON.parse(event.data);
+        const message = JSON.parse(event.data) as WebSocketMessage;
         if (message.type === 'agent_update') {
           const update = message as AgentUpdate;
           const key = `${update.persona}-${normalizeUrl(update.site)}`;
@@ -189,14 +216,27 @@ export default function Dashboard() {
               timestamp: alertMsg.timestamp,
             },
           ]);
+        } else if (message.type === 'flow_event') {
+          const flowEvent = message as FlowEvent;
+          if (testIdRef.current && flowEvent.test_id && flowEvent.test_id !== testIdRef.current) return;
+          if (!flowEvent.run_id || !flowEvent.event_id) return;
+          if (flowEventIdsRef.current.has(flowEvent.event_id)) return;
+          flowEventIdsRef.current.add(flowEvent.event_id);
+          flowEventCountRef.current += 1;
+
+          setFlowEventsByRun((prev) => {
+            const current = prev[flowEvent.run_id] || [];
+            const next = [...current, flowEvent]
+              .sort((a, b) => Date.parse(a.ts || '') - Date.parse(b.ts || ''))
+              .slice(-200);
+            return { ...prev, [flowEvent.run_id]: next };
+          });
         } else if (message.type === 'test_complete') {
+          const completeMessage = message as TestComplete;
+          if (testIdRef.current && completeMessage.test_id !== testIdRef.current) return;
           setTestRunning(false);
           setTestStopping(false);
-          setTestResults(message as TestComplete);
-          const allAgentKeys = new Set(
-            Object.keys(agentUpdatesRef.current).map((k) => `${agentUpdatesRef.current[k].persona}-${normalizeUrl(agentUpdatesRef.current[k].site)}`)
-          );
-          setCompletedAgents(allAgentKeys);
+          setTestResults(completeMessage);
         }
       } catch (e) {
         console.error('Failed to parse WebSocket message:', e);
@@ -209,6 +249,48 @@ export default function Dashboard() {
     wsRef.current = ws;
     return () => { ws.close(); };
   }, []);
+
+  // Poll thin persistent flow runtime snapshots while a mission is active.
+  useEffect(() => {
+    if (!testId || !testRunning) return;
+    let cancelled = false;
+
+    const loadFlowRuns = async () => {
+      try {
+        const response = await apiClient.getFlowRuns(testId);
+        if (cancelled) return;
+
+        const byRunId: Record<string, PersistedFlowRunState> = {};
+        for (const state of response.runs || []) {
+          const runId = state?.run?.run_id;
+          if (runId) byRunId[runId] = state;
+        }
+
+        setPersistedRunsById(byRunId);
+        setPersistenceSnapshotAtMs(Date.now());
+
+        if (
+          !recoveredFromPersistence &&
+          flowEventCountRef.current === 0 &&
+          Object.keys(byRunId).length > 0
+        ) {
+          setRecoveredFromPersistence(true);
+        }
+      } catch (error) {
+        if (testRunning) {
+          console.error('Failed to load persisted flow runs:', error);
+        }
+      }
+    };
+
+    void loadFlowRuns();
+    const pollId = setInterval(() => { void loadFlowRuns(); }, 3000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(pollId);
+    };
+  }, [testId, testRunning, recoveredFromPersistence]);
 
   // Elapsed timer
   useEffect(() => {
@@ -268,9 +350,15 @@ export default function Dashboard() {
       setTestResults(null);
       setAgentUpdates({});
       agentUpdatesRef.current = {};
-      setCompletedAgents(new Set());
       screenshotMapRef.current = {};
       emotionalTimelineRef.current = {};
+      flowEventIdsRef.current = new Set();
+      flowEventCountRef.current = 0;
+      setFlowEventsByRun({});
+      setPersistedRunsById({});
+      setPersistenceSnapshotAtMs(null);
+      setRecoveredFromPersistence(false);
+      setRecoveryBannerDismissed(false);
       setElapsed(0);
     } catch (error) {
       console.error('Failed to start test:', error);
@@ -314,9 +402,16 @@ export default function Dashboard() {
     setTestResults(null);
     setAgentUpdates({});
     agentUpdatesRef.current = {};
-    setCompletedAgents(new Set());
     screenshotMapRef.current = {};
     emotionalTimelineRef.current = {};
+    flowEventIdsRef.current = new Set();
+    flowEventCountRef.current = 0;
+    setFlowEventsByRun({});
+    setPersistedRunsById({});
+    setPersistenceSnapshotAtMs(null);
+    setRecoveredFromPersistence(false);
+    setRecoveryBannerDismissed(false);
+    setTestId(null);
     setElapsed(0);
   };
 
@@ -333,6 +428,9 @@ export default function Dashboard() {
         margaret: '/icons/grandma.png',
         alex: '/icons/teenage.png',
         david: '/icons/tech.png',
+        wei: '/icons/chinese_uncle.png',
+        aisha: '/icons/aisha.png',
+        siti: '/icons/siti.png',
       };
       return ICON_MAP[nameKey] ?? p.icon;
     };
@@ -425,11 +523,17 @@ export default function Dashboard() {
             testRunning={testRunning}
           />
           <div className="flex-1 min-h-0 overflow-y-auto">
-            <LiveBattleFeed
+            <LiveBrainView
               agentUpdates={agentUpdates}
               personas={enabledPersonas}
               derivUrl={derivUrl}
               competitorUrl={competitorUrl}
+              flowEventsByRun={flowEventsByRun}
+              persistedRunsById={persistedRunsById}
+              persistenceSnapshotAtMs={persistenceSnapshotAtMs}
+              testRunning={testRunning}
+              recoveredFromPersistence={recoveredFromPersistence && !recoveryBannerDismissed}
+              onDismissRecoveryBanner={() => setRecoveryBannerDismissed(true)}
               onViewLogs={handleViewLogs}
             />
           </div>

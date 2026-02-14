@@ -163,6 +163,121 @@ export interface AgentUpdate {
   objective_metric?: number | null;
 }
 
+export type FlowPhase = 'plan' | 'gate' | 'execute' | 'commit' | 'refine';
+export type FlowPhaseStatus = 'start' | 'progress' | 'end' | 'error';
+export type FlowRunStatus =
+  | 'running'
+  | 'completed'
+  | 'terminated_refusal'
+  | 'terminated_error'
+  | 'terminated_abandoned'
+  | 'terminated_policy_block'
+  | 'terminated_confirmation_required';
+export type FlowPlanStepStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'completed'
+  | 'blocked'
+  | 'failed'
+  | 'refused'
+  | 'abandoned';
+
+export interface FlowPolicyDecision {
+  decision?: string | null;
+  policy_id?: string | null;
+  trace_id?: string | null;
+  rationale?: string | null;
+  confidence?: number | null;
+}
+
+export interface FlowToolMeta {
+  name?: string | null;
+  action_index?: number | null;
+  status?: string | null;
+  latency_ms?: number | null;
+  page_before_url?: string | null;
+  page_after_url?: string | null;
+  observation_before_hash?: string | null;
+  observation_after_hash?: string | null;
+}
+
+export interface FlowVersionMeta {
+  persona_before?: number | null;
+  persona_after?: number | null;
+  task_before?: number | null;
+  task_after?: number | null;
+}
+
+export interface FlowErrorMeta {
+  code?: string | null;
+  message?: string | null;
+}
+
+export interface FlowEvent {
+  type: 'flow_event';
+  test_id?: string | null;
+  run_id: string;
+  persona?: string | null;
+  site?: string | null;
+  event_id: string;
+  ts: string;
+  phase: FlowPhase;
+  phase_status: FlowPhaseStatus;
+  step_id?: string | null;
+  step_order?: number | null;
+  plan_revision?: number | null;
+  plan_step_status?: FlowPlanStepStatus | string | null;
+  run_status?: FlowRunStatus | string | null;
+  summary?: string | null;
+  policy?: FlowPolicyDecision | null;
+  tool?: FlowToolMeta | null;
+  versions?: FlowVersionMeta | null;
+  error?: FlowErrorMeta | null;
+  evidence_bundle_id?: string | null;
+}
+
+export interface PersistedFlowRun {
+  run_id: string;
+  test_id?: string | null;
+  persona?: string | null;
+  site?: string | null;
+  goal?: string | null;
+  plan_id?: string | null;
+  plan_revision?: number | null;
+  current_step_id?: string | null;
+  status?: FlowRunStatus | string | null;
+  persona_version?: number | null;
+  task_version?: number | null;
+  terminal_reason?: string | null;
+  policy_trace_id?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface PersistedFlowStep {
+  run_id: string;
+  step_id: string;
+  step_order?: number | null;
+  step_text?: string | null;
+  status?: FlowPlanStepStatus | string | null;
+  summary?: string | null;
+  policy_id?: string | null;
+  safety_decision?: string | null;
+  policy_trace_id?: string | null;
+  updated_at?: string | null;
+}
+
+export interface PersistedFlowRunState {
+  run: PersistedFlowRun;
+  steps: PersistedFlowStep[];
+  resumable: boolean;
+}
+
+export interface FlowRunsResponse {
+  test_id: string;
+  runs: PersistedFlowRunState[];
+}
+
 export interface EvaluationMetrics {
   completion_rate: number;
   issue_detection_rate: number;
@@ -190,7 +305,7 @@ export interface AlertSent {
   timestamp: number;
 }
 
-export type WebSocketMessage = AgentUpdate | TestComplete | AlertSent;
+export type WebSocketMessage = AgentUpdate | TestComplete | AlertSent | FlowEvent;
 
 // ============================================
 // Fix Proposal Types

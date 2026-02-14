@@ -19,6 +19,7 @@ export { default as MissionSummary } from './MissionSummary';
 export { default as BattleHeader } from './BattleHeader';
 export { default as BattleAgentCard } from './BattleAgentCard';
 export { default as LiveBattleFeed } from './LiveBattleFeed';
+export { default as LiveBrainView } from './LiveBrainView';
 
 // ── Post-Battle Debrief ──
 export { default as RadarScoreChart } from './RadarScoreChart';

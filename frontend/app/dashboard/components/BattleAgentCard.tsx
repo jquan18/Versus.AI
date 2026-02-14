@@ -98,7 +98,6 @@ export default function BattleAgentCard({
           <LogTerminal
             entries={logEntries}
             glowColor={isCritical ? 'danger' : 'primary'}
-            maxHeight="180px"
           />
           <FrustrationBar value={frustrationValue} showLabel size="sm" />
         </div>

@@ -366,13 +366,9 @@ async def generate_personas(
     """
     llm_client = None
     if use_llm:
-        settings = get_settings()
-        api_key = settings.get_maynor_api_key()
-        if api_key:
-            llm_client = AsyncOpenAI(
-                api_key=api_key,
-                base_url=settings.MAYNOR_BASE_URL + "/v1"
-            )
+        from backend.utils.llm_factory import LLMFactory
+        factory = LLMFactory()
+        llm_client = factory.get_primary_async_client()
 
     engine = PopulationEngine(llm_client=llm_client)
     if use_llm and llm_client:

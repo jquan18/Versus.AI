@@ -10,7 +10,6 @@ export interface LogEntry {
 interface LogTerminalProps {
   entries: LogEntry[];
   glowColor?: 'primary' | 'warning' | 'danger';
-  maxHeight?: string;
 }
 
 const SEVERITY_COLORS: Record<LogEntry['severity'], string> = {
@@ -29,7 +28,6 @@ const GLOW_COLORS: Record<string, string> = {
 export default function LogTerminal({
   entries,
   glowColor = 'primary',
-  maxHeight = '200px',
 }: LogTerminalProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -40,7 +38,7 @@ export default function LogTerminal({
   }, [entries]);
 
   return (
-    <div className="bg-black/40 rounded border border-slate-700 p-3 font-mono text-xs relative overflow-hidden flex-1 break-words">
+    <div className="bg-black/40 rounded border border-slate-700 p-3 font-mono text-xs relative overflow-hidden flex-1 min-h-0 flex flex-col break-words">
       {/* Top glow bar */}
       <div
         className={`absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent ${GLOW_COLORS[glowColor]} to-transparent`}
@@ -54,8 +52,7 @@ export default function LogTerminal({
       {/* Log entries */}
       <div
         ref={scrollRef}
-        className="space-y-1 overflow-y-auto"
-        style={{ maxHeight }}
+        className="space-y-1 overflow-y-auto flex-1 min-h-0 max-h-162"
       >
         {entries.length === 0 ? (
           <p className="text-text-faint opacity-50">Awaiting data...</p>

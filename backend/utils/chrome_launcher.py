@@ -23,6 +23,10 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+# Module-level registry of active Chrome subprocesses for emergency cleanup
+# (e.g., when browser_use calls os._exit on Windows Ctrl+C)
+_active_chrome_procs: set[subprocess.Popen] = set()
+
 
 def find_chrome_binary() -> Optional[str]:
     """Find the real Chrome executable on the system."""
@@ -427,7 +431,9 @@ def launch_chrome(
     args.append(url)
 
     logger.info(f"Launching Chrome: port={port}, profile={user_data_dir}, headless={headless}")
-    return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _active_chrome_procs.add(proc)
+    return proc
 
 
 async def launch_chrome_and_wait(
@@ -480,6 +486,17 @@ def kill_chrome(proc: subprocess.Popen, timeout: int = 5) -> None:
             proc.kill()
         except Exception:
             pass
+    _active_chrome_procs.discard(proc)
+
+
+def kill_all_tracked_chrome() -> None:
+    """Kill all tracked Chrome subprocesses. Used for emergency cleanup on hard exit."""
+    for proc in list(_active_chrome_procs):
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    _active_chrome_procs.clear()
 
 
 def cleanup_temp_profile(profile_dir: str) -> None:
