@@ -110,7 +110,7 @@ export default function TacticalSetup({
         className="pointer-events-none absolute inset-x-6 top-0 h-28 rounded-full bg-primary/10 blur-3xl"
       />
 
-      <div className="relative space-y-5">
+      <div className="relative space-y-5 max-h-[72vh] overflow-y-auto pr-2">
         {/* Run Mode Toggle */}
         <div className="space-y-2">
           <label className={sectionLabelClass}>Run Mode</label>
