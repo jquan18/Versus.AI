@@ -142,6 +142,9 @@ export default function Dashboard() {
           margaret: '/icons/grandma.png',
           alex: '/icons/teenage.png',
           david: '/icons/tech.png',
+          wei: '/icons/chinese_uncle.png',
+          aisha: '/icons/aisha.png',
+          siti: '/icons/siti.png',
         };
         return ICON_MAP[nameKey] ?? p.icon;
       };
@@ -425,6 +428,9 @@ export default function Dashboard() {
         margaret: '/icons/grandma.png',
         alex: '/icons/teenage.png',
         david: '/icons/tech.png',
+        wei: '/icons/chinese_uncle.png',
+        aisha: '/icons/aisha.png',
+        siti: '/icons/siti.png',
       };
       return ICON_MAP[nameKey] ?? p.icon;
     };
