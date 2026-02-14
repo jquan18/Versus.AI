@@ -90,9 +90,9 @@ class SpeedMetricStrategy(MetricStrategy):
                 score += 2.0
             elif ctx.page_load_time_ms > 1000:
                 score += 1.0
-        # Too many form fields (wasted time)
-        if len(ctx.form_fields) > 5:
-            score += min((len(ctx.form_fields) - 5) * 0.5, 3.0)
+        # Too many form fields (wasted time) — threshold 8 to ignore typical hidden/utility inputs
+        if len(ctx.form_fields) > 8:
+            score += min((len(ctx.form_fields) - 8) * 0.4, 3.0)
         # Resource bloat
         if ctx.resource_count > 100:
             score += 2.0
@@ -104,7 +104,7 @@ class SpeedMetricStrategy(MetricStrategy):
         issues = []
         if ctx.page_load_time_ms is not None and ctx.page_load_time_ms > 2000:
             issues.append(f"Page load time: {ctx.page_load_time_ms:.0f}ms (over 2s threshold)")
-        if len(ctx.form_fields) > 5:
+        if len(ctx.form_fields) > 8:
             issues.append(f"Signup requires {len(ctx.form_fields)} fields — too many steps")
         if ctx.resource_count > 50:
             issues.append(f"Page loads {ctx.resource_count} resources — bloated")

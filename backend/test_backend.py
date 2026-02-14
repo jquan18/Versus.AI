@@ -22,7 +22,9 @@ def test_config():
     print("\n=== Testing Configuration ===")
     try:
         settings = get_settings()
-        assert settings.GEMINI_API_KEY, "GEMINI_API_KEY not set"
+        assert (settings.get_openai_api_key() or settings.get_maynor_api_key()), (
+            "No LLM API key configured. Set OPENAI_API_KEY or MAYNOR_API_KEY."
+        )
         assert settings.SUPABASE_URL, "SUPABASE_URL not set"
         assert settings.SUPABASE_SECRET_KEY, "SUPABASE_SECRET_KEY not set"
         print("✓ Configuration loaded successfully")
@@ -69,19 +71,18 @@ def test_llm_factory():
     try:
         factory = LLMFactory()
 
-        # Test with default (Gemini)
+        # Test with platform default (OpenAI official or Maynor based on settings)
         llm = factory.create_llm(None)
         print(f"✓ Created default LLM: {type(llm).__name__}")
 
-        # Test with explicit Gemini config
-        gemini_config = LLMConfig(
-            provider=LLMProvider.GOOGLE,
-            model="gemini-2.0-flash-exp",
+        # Test with explicit OpenAI config
+        openai_config = LLMConfig(
+            provider=LLMProvider.OPENAI,
+            model="gpt-4.1-mini",
             temperature=0.7,
-            max_tokens=2048
         )
-        llm_gemini = factory.create_llm(gemini_config)
-        print(f"✓ Created Gemini LLM: {type(llm_gemini).__name__}")
+        llm_openai = factory.create_llm(openai_config)
+        print(f"✓ Created OpenAI LLM: {type(llm_openai).__name__}")
 
         return True
     except Exception as e:
@@ -163,8 +164,8 @@ def test_models():
 
         # Test LLMConfig
         llm_config = LLMConfig(
-            provider=LLMProvider.GOOGLE,
-            model="gemini-2.0-flash-exp"
+            provider=LLMProvider.OPENAI,
+            model="gpt-4.1-mini"
         )
         print(f"✓ LLMConfig validation passed")
         print(f"  - Provider: {llm_config.provider}")

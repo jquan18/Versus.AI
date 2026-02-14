@@ -84,7 +84,7 @@ class Settings(BaseSettings):
     ENABLE_PAGE_CONTEXT: bool = True     # Phase 1: DOM extraction
     ENABLE_STATE_MANAGER: bool = True    # Phase 2: Metric blending + emotional state
     ENABLE_REFLECTION: bool = True       # Phase 3: Self-correction loop
-    ENABLE_VISION_ANALYSIS: bool = True  # Phase 4: Screenshot analysis via Gemini Flash
+    ENABLE_VISION_ANALYSIS: bool = True  # Phase 4: Screenshot analysis via vision-capable LLM
     ENABLE_PLANNING: bool = True          # Phase 5: Strategic planning agent
     ENABLE_NAVIGATION_CONTROL: bool = False  # Phase 6: Intermittent LLM guidance (experimental)
 

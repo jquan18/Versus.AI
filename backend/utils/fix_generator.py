@@ -12,6 +12,7 @@ from openai import AsyncOpenAI
 
 from backend.config import get_settings
 from backend.models import RootCause
+from backend.utils.openai_compat import token_limit_kwargs
 from backend.models.fix_models import CodeFix, FixProposal
 
 
@@ -119,8 +120,8 @@ class FixGenerator:
             resp = await self.client.chat.completions.create(
                 model=self.model_name,
                 messages=[{"role": "user", "content": prompt}],
-                max_tokens=10,
                 temperature=0,
+                **token_limit_kwargs(self.model_name, 10),
             )
             answer = resp.choices[0].message.content.strip().lower()
             if answer in ("css", "html", "javascript", "multi"):
@@ -195,8 +196,8 @@ class FixGenerator:
             resp = await self.client.chat.completions.create(
                 model=self.model_name,
                 messages=messages,
-                max_tokens=1500,
                 temperature=0.2,
+                **token_limit_kwargs(self.model_name, 1500),
             )
             raw = resp.choices[0].message.content.strip()
 

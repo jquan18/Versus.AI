@@ -658,6 +658,7 @@ Do NOT mention that the test was stopped early. Just summarize the findings as-i
 Respond with ONLY the summary text, no formatting or labels."""
 
         try:
+            from backend.utils.openai_compat import token_limit_kwargs
             response = await self._summary_llm.chat.completions.create(
                 model=self._summary_model,
                 messages=[
@@ -665,7 +666,7 @@ Respond with ONLY the summary text, no formatting or labels."""
                     {"role": "user", "content": prompt}
                 ],
                 temperature=0.3,
-                max_tokens=256
+                **token_limit_kwargs(self._summary_model, 256),
             )
             summary = response.choices[0].message.content.strip()
             if summary:

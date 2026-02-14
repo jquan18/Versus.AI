@@ -112,7 +112,7 @@ _EXTRACT_ALL_JS = """() => {
         text: (h.textContent || '').slice(0, 100).trim()
     }));
 
-    const inputs = Array.from(document.querySelectorAll('input,select,textarea')).slice(0, 30);
+    const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]),select,textarea')).slice(0, 30);
     result.dom.form_fields = inputs.map(el => ({
         tag: el.tagName,
         type: el.type || '',

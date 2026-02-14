@@ -10,6 +10,8 @@ from typing import Optional, List
 from openai import AsyncOpenAI
 from pydantic import BaseModel, TypeAdapter
 
+from backend.utils.openai_compat import token_limit_kwargs
+
 logger = logging.getLogger(__name__)
 
 
@@ -132,7 +134,7 @@ Example:
                 model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.3,
-                max_tokens=400,
+                **token_limit_kwargs(self.model, 400),
             )
 
             plan_text = response.choices[0].message.content.strip()

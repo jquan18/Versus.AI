@@ -10,10 +10,11 @@ from typing import Optional, List
 
 import httpx
 from fastapi import APIRouter, HTTPException, status, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.supabase_client import supabase
 from backend.utils.auth_middleware import get_current_user
+from backend.utils.github_repo import normalize_github_repo
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,14 @@ class CreateProjectRequest(BaseModel):
     trigger_on_pr: bool = True
     trigger_on_release: bool = True
     trigger_branches: List[str] = Field(default_factory=lambda: ["main", "master"])
+
+    @field_validator("github_repo")
+    @classmethod
+    def _normalize_repo(cls, v: str) -> str:
+        normalized = normalize_github_repo(v)
+        if not normalized or "/" not in normalized:
+            raise ValueError("github_repo must be a GitHub repository like 'owner/repo' or a GitHub URL")
+        return normalized
 
 
 class UpdateProjectRequest(BaseModel):
