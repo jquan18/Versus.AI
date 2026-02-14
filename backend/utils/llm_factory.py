@@ -185,11 +185,10 @@ class LLMFactory:
         Build default LLM config from provider preference and available API keys.
 
         Precedence:
-        - PRIMARY_AI_PROVIDER=official: OpenAI -> Maynor -> Google
-        - PRIMARY_AI_PROVIDER=maynor: Maynor -> OpenAI -> Google
+        - PRIMARY_AI_PROVIDER=official: OpenAI -> Maynor
+        - PRIMARY_AI_PROVIDER=maynor: Maynor -> OpenAI
         """
         default_openai_target = self._resolve_default_openai_target()
-        google_key = self.settings.get_google_api_key()
 
         if default_openai_target == "official":
             openai_default_model = self.defaults.get("openai", {}).get("default_model", "gpt-4.1-mini")
@@ -206,15 +205,8 @@ class LLMFactory:
                 base_url=self._maynor_v1_base_url(),
             )
 
-        if google_key:
-            return LLMConfig(
-                provider=LLMProvider.GOOGLE,
-                model="gemini-2.0-flash",
-            )
-
         raise ValueError(
-            "No LLM credentials configured. Set OPENAI_API_KEY and/or MAYNOR_API_KEY "
-            "(optional GOOGLE_API_KEY as final fallback)."
+            "No LLM credentials configured. Set OPENAI_API_KEY and/or MAYNOR_API_KEY."
         )
 
     def _resolve_openai_endpoint(self, explicit_base_url: Optional[str]) -> Tuple[str, str]:

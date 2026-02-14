@@ -381,15 +381,26 @@ class PersonaAgent:
     def _create_fallback_llm(self):
         """Create fallback LLM for when primary LLM fails.
 
-        Since Gemini is now primary, fallback to MaynorAPI (OpenAI-compatible).
-        If primary is already OpenAI, fallback to Gemini.
+        Fallback chain: Official OpenAI <-> MaynorAPI (whichever is not primary).
         """
         try:
-            from browser_use import ChatOpenAI, ChatGoogle
+            from browser_use import ChatOpenAI
             settings = get_settings()
 
-            # Check if primary is Gemini (Google) — fallback to Maynor
-            if isinstance(self.llm, ChatGoogle):
+            # If primary is using Maynor, fallback to official OpenAI
+            primary_base = getattr(self.llm, 'openai_api_base', '') or ''
+            if 'maynor' in primary_base.lower():
+                openai_key = settings.get_openai_api_key()
+                if openai_key:
+                    self.logger.info("Official OpenAI fallback LLM configured")
+                    return ChatOpenAI(
+                        model="gpt-4.1-mini",
+                        api_key=openai_key,
+                        base_url="https://api.openai.com/v1",
+                        temperature=0.7
+                    )
+            else:
+                # Primary is official OpenAI — fallback to Maynor
                 maynor_key = settings.get_maynor_api_key()
                 if maynor_key:
                     self.logger.info("MaynorAPI fallback LLM configured")
@@ -397,16 +408,6 @@ class PersonaAgent:
                         model=settings.DEFAULT_LLM_MODEL,
                         api_key=maynor_key,
                         base_url=settings.MAYNOR_BASE_URL + "/v1",
-                        temperature=0.7
-                    )
-            else:
-                # Primary is OpenAI/Maynor — fallback to Gemini
-                google_key = settings.get_google_api_key()
-                if google_key:
-                    self.logger.info("Gemini fallback LLM configured")
-                    return ChatGoogle(
-                        model="gemini-2.0-flash",
-                        api_key=google_key,
                         temperature=0.7
                     )
         except Exception as e:
@@ -2467,16 +2468,6 @@ CRITICAL BROWSER INTERACTION RULES:
         """
         # Record start time for time requirement enforcement
         self._start_time = time.time()
-
-        # If Gemini is primary and Maynor/OpenAI fallback exists, prefer the
-        # fallback as primary to avoid repeated Gemini 429 quota failures.
-        try:
-            from browser_use import ChatGoogle, ChatOpenAI
-            if isinstance(self.llm, ChatGoogle) and isinstance(self.fallback_llm, ChatOpenAI):
-                self.logger.info("Switching primary LLM to MaynorAPI (Gemini kept as fallback)")
-                self.llm, self.fallback_llm = self.fallback_llm, self.llm
-        except Exception:
-            pass
 
         if self._is_flow_managed_enabled():
             return await self._run_with_flow_runtime()
