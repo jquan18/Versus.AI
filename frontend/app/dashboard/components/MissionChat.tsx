@@ -62,14 +62,18 @@ export default function MissionChat({
     onFinish: (message) => {
       console.log('[MissionChat] Message finished:', message);
     },
-    initialMessages: [
-      {
-        id: 'welcome',
-        role: 'assistant',
-        parts: [
-          {
-            type: 'text',
-            text: `Mission Control online. Ready to configure your tactical operation.
+  });
+
+  type ChatMessage = (typeof messages)[number];
+
+  const welcomeMessage = React.useMemo<ChatMessage>(() => {
+    return {
+      id: 'welcome',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'text',
+          text: `Mission Control online. Ready to configure your tactical operation.
 
 Current status:
 • ${targets.length} target${targets.length !== 1 ? 's' : ''} configured
@@ -82,16 +86,19 @@ Examples:
 → "Test deriv.com vs exness on mobile 4G"
 → "Enable Margaret and Alex"
 → "Switch to desktop and use 3G"`,
-          },
-        ],
-      },
-    ],
-  });
+        },
+      ],
+    } as ChatMessage;
+  }, [targets.length, enabledPersonas.length, networkProfile, deviceProfile]);
+
+  const displayedMessages = React.useMemo<ChatMessage[]>(() => {
+    return [welcomeMessage, ...messages];
+  }, [welcomeMessage, messages]);
 
   // Auto-scroll to bottom when new messages arrive
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [displayedMessages]);
   
   // Debug: Log messages and state changes
   const isLoading = status === 'submitted' || status === 'streaming';
@@ -265,7 +272,7 @@ Examples:
         
         {/* Chat messages area */}
         <div className="flex-1 overflow-y-auto space-y-3 mb-4 pr-2">
-          {messages.map((message) => (
+          {displayedMessages.map((message) => (
             <div
               key={message.id}
               className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
