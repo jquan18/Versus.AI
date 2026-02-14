@@ -309,6 +309,43 @@ def _patch_browser_use_screenshot_capture():
         return False
 
 
+def _patch_browser_use_signal_handler():
+    """
+    Monkey patch browser_use SignalHandler to kill tracked Chrome processes
+    before os._exit() on Windows Ctrl+C.
+
+    browser_use registers a Windows SIGINT handler that calls os._exit(0),
+    which bypasses all Python cleanup (lifespan, finally blocks, atexit).
+    This patch injects Chrome cleanup into that exit path.
+    """
+    logger = logging.getLogger(__name__)
+    try:
+        from browser_use.utils import SignalHandler
+        from backend.utils.chrome_launcher import kill_all_tracked_chrome
+
+        _original_register = SignalHandler.register
+
+        def _patched_register(self):
+            # Wrap the custom_exit_callback to include Chrome cleanup
+            original_callback = self.custom_exit_callback
+
+            def _cleanup_and_exit():
+                kill_all_tracked_chrome()
+                if original_callback:
+                    original_callback()
+
+            self.custom_exit_callback = _cleanup_and_exit
+            _original_register(self)
+
+        SignalHandler.register = _patched_register
+        logger.info("Applied browser_use signal handler Chrome cleanup patch")
+        return True
+
+    except Exception as e:
+        logger.warning(f"Could not patch browser_use signal handler: {e}")
+        return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -336,6 +373,9 @@ async def lifespan(app: FastAPI):
 
     # Patch browser_use screenshot state capture to avoid watchdog timeout exceptions
     _patch_browser_use_screenshot_capture()
+
+    # Patch browser_use signal handler to kill Chrome on Windows Ctrl+C
+    _patch_browser_use_signal_handler()
 
     # Load default personas if table is empty
     repository = PersonaRepository()
@@ -433,7 +473,27 @@ async def lifespan(app: FastAPI):
         logger.info("MCP server initialized at /mcp")
         yield
 
-    # Shutdown
+    # Shutdown — cancel active tests so their finally blocks kill Chrome
+    for test_id, record in list(orchestrator.active_tests.items()):
+        task = record.get("task_handle")
+        if task and not task.done():
+            task.cancel()
+            logger.info(f"Cancelling active test {test_id}")
+
+    # Give tasks time to run their finally cleanup (kill Chrome, temp profiles)
+    cancelled = [r["task_handle"] for r in orchestrator.active_tests.values()
+                 if r.get("task_handle") and not r["task_handle"].done()]
+    if cancelled:
+        await asyncio.gather(*cancelled, return_exceptions=True)
+        logger.info(f"Cleaned up {len(cancelled)} active test(s)")
+
+    # Close Google Auth browser if open
+    if auth_manager:
+        try:
+            await auth_manager.close()
+        except Exception as e:
+            logger.warning(f"Auth manager cleanup error: {e}")
+
     logger.info("Shutting down Versus.AI Backend")
 
 
