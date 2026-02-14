@@ -82,8 +82,9 @@ export default function Dashboard() {
     type: 'url',
   });
   const [targets, setTargets] = useState<TestTarget[]>([
-    buildTarget('https://deriv.com/signup', 'Deriv'),
-    buildTarget('https://my.exness.com/accounts/sign-up', 'Competitor'),
+    buildTarget('http://localhost:5000/signin', 'Signin'),
+    buildTarget('http://localhost:5000/signinbug', 'Signin Bug'),
+    buildTarget('http://localhost:5000/signinsmall', 'Signin Small'),
   ]);
   const [controlTargetId, setControlTargetId] = useState<string | null>(null);
   const [networkProfile, setNetworkProfile] = useState<NetworkProfile>('4G');
