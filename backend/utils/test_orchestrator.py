@@ -50,16 +50,16 @@ class TestOrchestrator:
     - 1 WebSocket connection manager for streaming
     """
 
-    def __init__(self, connection_manager: ConnectionManager, slack_notifier=None):
+    def __init__(self, connection_manager: ConnectionManager, notifier=None):
         """
         Initialize test orchestrator.
 
         Args:
             connection_manager: WebSocket connection manager for streaming
-            slack_notifier: Optional SlackNotifier for team-routed alerts
+            notifier: Optional TelegramNotifier for team-routed alerts
         """
         self.connection_manager = connection_manager
-        self.slack_notifier = slack_notifier
+        self.notifier = notifier
         self.llm_factory = LLMFactory()
         self.root_cause_analyzer = RootCauseAnalyzer()
         self.evaluation_engine = EvaluationEngine()
@@ -126,6 +126,17 @@ class TestOrchestrator:
             )
         except Exception as e:
             self.logger.warning(f"Failed to persist test run {test_id}: {e}")
+
+        # Send "test started" notification (fire-and-forget)
+        if self.notifier:
+            asyncio.create_task(self.notifier.send_test_started(
+                test_id=test_id,
+                persona_names=[p.name for p in personas],
+                urls=[str(test_config.deriv_url), str(test_config.competitor_url)],
+                network_profile=test_config.network_profile,
+                device_profile=getattr(test_config, 'device_profile', 'Mobile') or 'Mobile',
+                source="dashboard",
+            ))
 
         # Start test execution in background and store task handle
         task = asyncio.create_task(self._run_test(test_id, test_config, personas))
@@ -288,6 +299,13 @@ class TestOrchestrator:
                 if test_id in self.active_tests:
                     self.active_tests[test_id]["status"] = TestStatus.FAILED
                     self.active_tests[test_id]["error"] = str(e)
+            # Send error alert
+            if self.notifier:
+                asyncio.create_task(self.notifier.send_error_alert(
+                    context="Test Run",
+                    error_message=str(e),
+                    test_id=test_id,
+                ))
         finally:
             # Clean up browser-use Browser wrappers
             for i, b in enumerate(browsers):
@@ -479,7 +497,7 @@ class TestOrchestrator:
             captcha_solver=self.captcha_solver,  # Pass solver for real-time solving
             pre_solve_future=pre_solve_future,   # Non-blocking: agent waits up to 5s
             auth_cookies=auth_cookies,           # Google Auth cookies for CAPTCHA bypass
-            slack_notifier=self.slack_notifier,  # Real-time Slack alerts
+            notifier=self.notifier,  # Real-time Telegram alerts
         )
 
         # Set CI project ID for visual regression (if CI mode)
@@ -767,7 +785,7 @@ Respond with ONLY the summary text, no formatting or labels."""
                     rc for rc in root_causes
                     if severity_threshold.get(rc.severity, 2) <= min_sev
                 ]
-                screenshots_map = self._collect_issue_screenshots(valid_results)
+                screenshots_map = self._collect_agent_screenshots(test_id)
                 fix_proposals = await fix_generator.generate_fixes(
                     high_priority, test_id, screenshots_map
                 )
@@ -831,29 +849,30 @@ Respond with ONLY the summary text, no formatting or labels."""
         except Exception as e:
             self.logger.warning(f"Failed to finalize test run {test_id}: {e}")
 
-        # Send Slack alerts for root causes + test summary
-        if self.slack_notifier:
-            screenshots_map = self._collect_issue_screenshots(valid_results)
+        # Send Telegram alerts for root causes + test summary
+        if self.notifier:
+            # Collect screenshots from agent instances (saved before del screenshot_b64)
+            screenshots_map = self._collect_agent_screenshots(test_id)
             for rc in root_causes:
                 try:
                     rc_dict = rc.model_dump() if hasattr(rc, 'model_dump') else rc
                     screenshot = screenshots_map.get(rc_dict.get("root_cause", ""))
-                    await self.slack_notifier.send_issue_alert(
+                    await self.notifier.send_issue_alert(
                         root_cause=rc_dict,
                         test_id=test_id,
                         screenshot_b64=screenshot,
                     )
                 except Exception as e:
-                    self.logger.warning(f"Slack issue alert failed: {e}")
+                    self.logger.warning(f"Issue alert failed: {e}")
             try:
-                await self.slack_notifier.send_test_summary(
+                await self.notifier.send_test_summary(
                     test_id=test_id,
                     deriv_rate=deriv_completion_rate,
                     competitor_rate=competitor_completion_rate,
                     root_causes=[rc.model_dump() if hasattr(rc, 'model_dump') else rc for rc in root_causes],
                 )
             except Exception as e:
-                self.logger.warning(f"Slack test summary failed: {e}")
+                self.logger.warning(f"Test summary alert failed: {e}")
 
         # Broadcast final results
         await self.connection_manager.broadcast({
@@ -878,9 +897,17 @@ Respond with ONLY the summary text, no formatting or labels."""
             "evaluation": test_record.get("evaluation"),
         })
 
+    def _collect_agent_screenshots(self, test_id: str) -> Dict[str, str]:
+        """Build a mapping of issue text -> base64 screenshot from agent instances."""
+        screenshots: Dict[str, str] = {}
+        agent_instances = self.active_tests.get(test_id, {}).get("agent_instances", [])
+        for agent in agent_instances:
+            screenshots.update(getattr(agent, '_issue_screenshots', {}))
+        return screenshots
+
     @staticmethod
     def _collect_issue_screenshots(agent_results: List[Dict[str, Any]]) -> Dict[str, str]:
-        """Build a mapping of issue text → base64 screenshot from agent results."""
+        """Build a mapping of issue text -> base64 screenshot from agent results (legacy fallback)."""
         screenshots: Dict[str, str] = {}
         for result in agent_results:
             if not isinstance(result, dict):

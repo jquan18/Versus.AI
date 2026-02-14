@@ -343,15 +343,15 @@ async def lifespan(app: FastAPI):
     if loaded_count > 0:
         logger.info(f"Loaded {loaded_count} default personas")
 
-    # Initialize Slack notifier
-    slack_notifier = None
-    if settings.SLACK_ENABLED:
-        from backend.utils.slack_notifier import SlackNotifier
-        slack_notifier = SlackNotifier(websocket_broadcast=manager.broadcast)
-        logger.info("Slack notifier initialized")
+    # Initialize Telegram notifier
+    notifier = None
+    if settings.TELEGRAM_ENABLED:
+        from backend.utils.telegram_notifier import TelegramNotifier
+        notifier = TelegramNotifier(websocket_broadcast=manager.broadcast)
+        logger.info("Telegram notifier initialized")
 
     # Initialize test orchestrator
-    orchestrator = TestOrchestrator(manager, slack_notifier=slack_notifier)
+    orchestrator = TestOrchestrator(manager, notifier=notifier)
     init_test_router(orchestrator, repository)
     init_fixes_router(orchestrator)
     logger.info("Test orchestrator initialized")
@@ -425,6 +425,7 @@ async def lifespan(app: FastAPI):
     svc_registry.captcha_solver = captcha_solver
     svc_registry.connection_manager = manager
     svc_registry.auth_manager = auth_manager
+    svc_registry.notifier = notifier
     logger.info("Service registry populated")
 
     # Start MCP session manager (must wrap the yield so its task group stays alive)

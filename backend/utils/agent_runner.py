@@ -102,7 +102,7 @@ class PersonaAgent:
         pre_solve_data: Optional[Dict[str, Any]] = None,  # pre-solved cookies/tokens (legacy)
         pre_solve_future: Optional[asyncio.Future] = None,  # non-blocking pre-solve future
         auth_cookies: Optional[List[Dict]] = None,  # Google Auth cookies for CAPTCHA bypass
-        slack_notifier=None,  # SlackNotifier for real-time alerts
+        notifier=None,  # TelegramNotifier for real-time alerts
     ):
         """
         Initialize PersonaAgent.
@@ -142,8 +142,9 @@ class PersonaAgent:
         self.pre_solve_future = pre_solve_future
         self.auth_cookies = auth_cookies
         self._captcha_applied = False
-        self.slack_notifier = slack_notifier
+        self.notifier = notifier
         self.ci_project_id: Optional[str] = None  # Set by CI pipeline for visual regression
+        self._issue_screenshots: Dict[str, str] = {}  # issue text → base64 screenshot
 
         # Mobile behavior simulator (only for mobile viewports)
         self.mobile_simulator: Optional[MobileBehaviorSimulator] = None
@@ -927,22 +928,26 @@ CRITICAL BROWSER INTERACTION RULES:
             except Exception as e:
                 self.logger.error(f"Step {self.step_count}: WebSocket broadcast error: {e}")
 
-        # Send real-time Slack alert when issue detected
-        if issue_detected and self.slack_notifier:
+        # Send real-time alert when issue detected
+        if issue_detected and self.notifier:
             try:
                 asyncio.create_task(
-                    self.slack_notifier.send_realtime_issue(
+                    self.notifier.send_realtime_issue(
                         persona_name=self.persona.name,
                         site_url=self.site_url,
                         issue=issue_detected,
                         step=self.step_count,
-                        screenshot_b64=screenshot_b64[:100] if screenshot_b64 else None,
+                        screenshot_b64=screenshot_b64 if screenshot_b64 else None,
                         emotional_state=emotional_state.value if emotional_state else None,
                         metric_value=self.current_metric_value,
                     )
                 )
             except Exception as e:
-                self.logger.debug(f"Real-time Slack alert failed: {e}")
+                self.logger.debug(f"Real-time alert failed: {e}")
+
+        # Save screenshot for this issue before it gets freed (for post-test alerts)
+        if issue_detected and screenshot_b64:
+            self._issue_screenshots[issue_detected] = screenshot_b64
 
         # Visual regression check (CI mode only, every 3rd step to limit storage)
         if self.ci_project_id and screenshot_b64 and self.step_count % 3 == 1:

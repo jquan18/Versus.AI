@@ -27,8 +27,8 @@ export { default as ActionableInsights } from './ActionableInsights';
 export { default as PostBattleDebrief } from './PostBattleDebrief';
 
 // ── Notifications ──
-export { default as SlackAlertToast } from './SlackAlertToast';
-export type { SlackToast } from './SlackAlertToast';
+export { default as AlertToast } from './AlertToast';
+export type { AlertToastData } from './AlertToast';
 
 // ── CI/CD ──
 export { default as ProjectSelector } from './ProjectSelector';

@@ -5,7 +5,7 @@ import { apiClient } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
-import type { Persona, AgentUpdate, TestConfig, TestComplete, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState, SlackAlertSent } from '@/app/lib/types';
+import type { Persona, AgentUpdate, TestConfig, TestComplete, AgentThoughtEntry, NetworkProfile, DeviceProfile, EmotionalState, AlertSent } from '@/app/lib/types';
 
 import {
   Header,
@@ -17,9 +17,9 @@ import {
   PostBattleDebrief,
   LogModal,
   RecruitModal,
-  SlackAlertToast,
+  AlertToast,
 } from './components';
-import type { SlackToast } from './components';
+import type { AlertToastData } from './components';
 
 
 
@@ -67,9 +67,9 @@ export default function Dashboard() {
   // ── Recruit modal ──
   const [recruitModalOpen, setRecruitModalOpen] = useState(false);
 
-  // ── Slack alert toasts ──
-  const [slackToasts, setSlackToasts] = useState<SlackToast[]>([]);
-  const slackToastIdRef = useRef(0);
+  // ── Alert toasts ──
+  const [alertToasts, setAlertToasts] = useState<AlertToastData[]>([]);
+  const alertToastIdRef = useRef(0);
 
   // ── Elapsed timer ──
   const [elapsed, setElapsed] = useState(0);
@@ -176,10 +176,10 @@ export default function Dashboard() {
               return updated;
             });
           }
-        } else if (message.type === 'slack_alert_sent') {
-          const alertMsg = message as SlackAlertSent;
-          const toastId = ++slackToastIdRef.current;
-          setSlackToasts((prev) => [
+        } else if (message.type === 'alert_sent') {
+          const alertMsg = message as AlertSent;
+          const toastId = ++alertToastIdRef.current;
+          setAlertToasts((prev) => [
             ...prev.slice(-4),
             {
               id: toastId,
@@ -461,10 +461,10 @@ export default function Dashboard() {
         onPersonasSaved={handlePersonasSaved}
       />
 
-      {/* ── Slack Alert Toasts ── */}
-      <SlackAlertToast
-        toasts={slackToasts}
-        onDismiss={(id) => setSlackToasts((prev) => prev.filter((t) => t.id !== id))}
+      {/* ── Alert Toasts ── */}
+      <AlertToast
+        toasts={alertToasts}
+        onDismiss={(id) => setAlertToasts((prev) => prev.filter((t) => t.id !== id))}
       />
     </div>
   );

@@ -182,15 +182,15 @@ export interface TestComplete {
   evaluation?: EvaluationMetrics | null;
 }
 
-export interface SlackAlertSent {
-  type: 'slack_alert_sent';
+export interface AlertSent {
+  type: 'alert_sent';
   channel: string;
   severity: string;
   team: string;
   timestamp: number;
 }
 
-export type WebSocketMessage = AgentUpdate | TestComplete | SlackAlertSent;
+export type WebSocketMessage = AgentUpdate | TestComplete | AlertSent;
 
 // ============================================
 // Fix Proposal Types

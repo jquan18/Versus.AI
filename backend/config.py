@@ -130,7 +130,7 @@ class Settings(BaseSettings):
     AUTO_FIX_MIN_SEVERITY: str = "P1"        # Auto-fix P0 and P1
     FIX_GENERATION_MODEL: str = "gpt-5.2"
 
-    # Slack Integration (live alerting)
+    # Slack Integration (legacy — replaced by Telegram)
     SLACK_ENABLED: bool = False
     SLACK_DEFAULT_WEBHOOK_URL: str = ""
     SLACK_FRONTEND_WEBHOOK_URL: str = ""
@@ -138,6 +138,16 @@ class Settings(BaseSettings):
     SLACK_UX_WEBHOOK_URL: str = ""
     SLACK_INFRA_WEBHOOK_URL: str = ""
     SLACK_MOBILE_WEBHOOK_URL: str = ""
+
+    # Telegram Integration (live alerting)
+    TELEGRAM_ENABLED: bool = False
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_DEFAULT_CHAT_ID: str = ""
+    TELEGRAM_FRONTEND_CHAT_ID: str = ""
+    TELEGRAM_BACKEND_CHAT_ID: str = ""
+    TELEGRAM_UX_CHAT_ID: str = ""
+    TELEGRAM_INFRA_CHAT_ID: str = ""
+    TELEGRAM_MOBILE_CHAT_ID: str = ""
 
     # Google Auth (pre-login for CAPTCHA bypass on sites like Exness)
     GOOGLE_AUTH_ENABLED: bool = False

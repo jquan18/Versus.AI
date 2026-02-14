@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 
-interface SlackToast {
+interface AlertToastData {
   id: number;
   channel: string;
   severity: string;
@@ -10,8 +10,8 @@ interface SlackToast {
   timestamp: number;
 }
 
-interface SlackAlertToastProps {
-  toasts: SlackToast[];
+interface AlertToastProps {
+  toasts: AlertToastData[];
   onDismiss: (id: number) => void;
 }
 
@@ -21,6 +21,9 @@ const SEVERITY_COLORS: Record<string, string> = {
   P2: 'border-yellow-500 bg-yellow-500/10 text-yellow-400',
   LIVE: 'border-cyan-500 bg-cyan-500/10 text-cyan-400',
   SUMMARY: 'border-green-500 bg-green-500/10 text-green-400',
+  STARTED: 'border-blue-500 bg-blue-500/10 text-blue-400',
+  ERROR: 'border-red-700 bg-red-700/10 text-red-500',
+  CI: 'border-purple-500 bg-purple-500/10 text-purple-400',
 };
 
 const SEVERITY_ICONS: Record<string, string> = {
@@ -29,11 +32,14 @@ const SEVERITY_ICONS: Record<string, string> = {
   P2: 'info',
   LIVE: 'bolt',
   SUMMARY: 'assessment',
+  STARTED: 'rocket_launch',
+  ERROR: 'error_outline',
+  CI: 'build',
 };
 
-export type { SlackToast };
+export type { AlertToastData };
 
-export default function SlackAlertToast({ toasts, onDismiss }: SlackAlertToastProps) {
+export default function AlertToast({ toasts, onDismiss }: AlertToastProps) {
   return (
     <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none">
       {toasts.map((toast) => (
@@ -43,7 +49,7 @@ export default function SlackAlertToast({ toasts, onDismiss }: SlackAlertToastPr
   );
 }
 
-function ToastItem({ toast, onDismiss }: { toast: SlackToast; onDismiss: (id: number) => void }) {
+function ToastItem({ toast, onDismiss }: { toast: AlertToastData; onDismiss: (id: number) => void }) {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -71,7 +77,7 @@ function ToastItem({ toast, onDismiss }: { toast: SlackToast; onDismiss: (id: nu
       <span className="material-icons text-lg">{icon}</span>
       <div className="flex flex-col">
         <span className="text-xs font-mono font-bold uppercase tracking-wider">
-          Slack Alert Sent
+          Alert Sent
         </span>
         <span className="text-[10px] font-mono opacity-75">
           {toast.channel} ({toast.team})

@@ -29,7 +29,7 @@ Versus.AI simulates **real users with distinct personalities** testing your sign
 | 🎭 **Persona Swarms** | 3 default personas (Accessibility, Speed, Security) + custom builder |
 | 🔄 **Competitive Testing** | Side-by-side comparison: Deriv vs Competitor |
 | 📡 **Real-time Streaming** | Live screenshots, thought bubbles, frustration meters |
-| 🧠 **Smart Root Cause Analysis** | AI classifies bugs and routes to correct team via Slack |
+| 🧠 **Smart Root Cause Analysis** | AI classifies bugs and routes to correct team via Telegram |
 | 🌐 **Network Simulation** | Test under 4G, 3G, or Slow 3G conditions |
 | 🎨 **Modern UI** | Next.js dashboard with TypeScript + Tailwind CSS |
 
@@ -76,7 +76,7 @@ Versus.AI simulates **real users with distinct personalities** testing your sign
 - **AI/LLM:** Google Gemini 3 Flash (via `google-generativeai`)
 - **Browser Engine:** Playwright (Chromium)
 - **MCP Server:** [FastMCP](https://github.com/jlowin/fastmcp) (IDE/Agent integration)
-- **Alerts:** Slack SDK
+- **Alerts:** Telegram Bot API
 
 ### Ecosystem Flow: MCP → CI/CD → Dashboard
 
@@ -119,7 +119,7 @@ The three layers of Versus.AI work together as a closed feedback loop:
 │                              ▼                                                        │
 │              ┌───────────────┼────────────────┐                                       │
 │              ▼               ▼                ▼                                       │
-│         Root Cause      Fix Proposals    Slack Alerts                                 │
+│         Root Cause      Fix Proposals    Telegram Alerts                              │
 │         Analysis        (AI-generated)   (per-team)                                  │
 │              │               │                                                        │
 │              ▼               ▼                                                        │
@@ -150,11 +150,11 @@ The three layers of Versus.AI work together as a closed feedback loop:
    - **Persona Tools** — list and inspect AI test personas
    - **System Tools** — health checks, CAPTCHA provider status
 
-2. **CI/CD Pipeline** runs automatically on GitHub push/PR via webhooks, or manually via MCP/dashboard. It clones the repo, detects the framework (Next.js, Vite, etc.), builds locally, serves on a dynamic port, and unleashes persona agents to test the signup flow. Results are posted as GitHub PR comments and routed to Slack channels by team.
+2. **CI/CD Pipeline** runs automatically on GitHub push/PR via webhooks, or manually via MCP/dashboard. It clones the repo, detects the framework (Next.js, Vite, etc.), builds locally, serves on a dynamic port, and unleashes persona agents to test the signup flow. Results are posted as GitHub PR comments and routed to Telegram groups by team.
 
 3. **Dashboard** provides real-time visibility into everything — live agent viewports during tests, CI pipeline status with build logs, historical run trends, and project configuration. Test results from both manual and CI runs appear in the same unified history view.
 
-**The feedback loop:** Developer pushes code → CI tests automatically → Issues posted to PR + Slack → Developer uses MCP to generate fixes → Fixes pushed as new PR → CI tests again.
+**The feedback loop:** Developer pushes code → CI tests automatically → Issues posted to PR + Telegram → Developer uses MCP to generate fixes → Fixes pushed as new PR → CI tests again.
 
 ---
 
@@ -167,7 +167,7 @@ The three layers of Versus.AI work together as a closed feedback loop:
 - **16GB+ RAM** (for running 6 parallel agents)
 - **API Keys:**
   - [Gemini API Key](https://ai.google.dev/) (Google AI Studio)
-  - [Slack Bot Token](https://api.slack.com/apps) (optional, for alerts)
+  - [Telegram Bot Token](https://t.me/BotFather) (optional, for alerts)
 
 ---
 
@@ -270,7 +270,7 @@ versus-ai/
 │       ├── ci_pipeline.py        # Clone → Build → Serve → Test pipeline
 │       ├── github_integration.py # GitHub API (issues, PRs)
 │       ├── github_ci_reporter.py # Post results to PRs & Check Runs
-│       ├── slack_notifier.py     # Team-routed Slack alerts
+│       ├── telegram_notifier.py  # Team-routed Telegram alerts
 │       ├── auth_middleware.py    # JWT authentication
 │       ├── fix_generator.py      # AI-powered fix suggestions
 │       └── network_profiles.py   # Network throttling configs
@@ -371,7 +371,9 @@ npm run format
 **Backend (`.env`):**
 ```bash
 GEMINI_API_KEY=your_gemini_api_key
-SLACK_BOT_TOKEN=xoxb-your-slack-token  # Optional
+TELEGRAM_ENABLED=true                    # Optional, for alerts
+TELEGRAM_BOT_TOKEN=your_bot_token        # From @BotFather
+TELEGRAM_DEFAULT_CHAT_ID=-100123456789   # Your alert group
 HEADLESS=true
 DEBUG=true
 ```
@@ -410,7 +412,7 @@ Each agent streams via WebSocket:
 ### 4. Smart Analysis
 When agent quits:
 - **Root Cause Analysis:** Gemini 3 Flash analyzes why
-- **Team Routing:** Auto-posts to correct Slack channel (#mobile-team, #ux-team)
+- **Team Routing:** Auto-routes to correct Telegram group (Frontend, UX, Backend, etc.)
 - **Severity Scoring:** P0/P1/P2 classification
 - **Reproduction Steps:** Exact steps to recreate issue
 
@@ -525,7 +527,7 @@ GitHub Push/PR ──→ Webhook ──→ Versus.AI Backend
                                     │
                     ┌───────────────┼───────────────┐
                     ▼               ▼               ▼
-              GitHub PR        Slack Alert      Dashboard
+              GitHub PR      Telegram Alert    Dashboard
               Comment          (per-team)       CI View
 ```
 
@@ -608,24 +610,46 @@ On the project detail page, configure which events trigger tests:
 
 You can also manually trigger a test from the project detail page by entering a branch name or commit SHA.
 
-### Slack Notifications (Optional)
+### Telegram Notifications (Optional)
 
-To receive real-time alerts routed to team-specific channels:
+To receive real-time alerts routed to team-specific Telegram groups:
+
+#### Setup
+
+1. **Create a bot** via [@BotFather](https://t.me/BotFather) → `/newbot` → copy the bot token
+2. **Create Telegram groups** and add the bot to each
+3. **Get chat IDs**: add [@getmyid_bot](https://t.me/getmyid_bot) to each group to retrieve the chat ID
+
+#### Configure
+
+Add to `backend/.env`:
 
 ```bash
-# Enable Slack
-SLACK_ENABLED=true
-SLACK_DEFAULT_WEBHOOK_URL=https://hooks.slack.com/services/T.../B.../xxx
+# Enable Telegram
+TELEGRAM_ENABLED=true
+TELEGRAM_BOT_TOKEN=7123456789:AAFxxx
+TELEGRAM_DEFAULT_CHAT_ID=-1001234567890
 
-# Team-specific channels (optional)
-SLACK_FRONTEND_WEBHOOK_URL=https://hooks.slack.com/services/...
-SLACK_BACKEND_WEBHOOK_URL=https://hooks.slack.com/services/...
-SLACK_UX_WEBHOOK_URL=https://hooks.slack.com/services/...
-SLACK_INFRA_WEBHOOK_URL=https://hooks.slack.com/services/...
-SLACK_MOBILE_WEBHOOK_URL=https://hooks.slack.com/services/...
+# Team-specific groups (optional — falls back to default)
+TELEGRAM_FRONTEND_CHAT_ID=-100...
+TELEGRAM_BACKEND_CHAT_ID=-100...
+TELEGRAM_UX_CHAT_ID=-100...
+TELEGRAM_INFRA_CHAT_ID=-100...
+TELEGRAM_MOBILE_CHAT_ID=-100...
 ```
 
-Issues are automatically classified by severity (P0/P1/P2) and routed to the correct team channel.
+#### What Gets Sent
+
+| Alert | Destination | Trigger |
+|-------|-------------|---------|
+| Test Started | Default group | Test run begins |
+| Live Issue | Team group (or default) | Issue detected during test (rate-limited) |
+| Issue Alert | Team group (or default) | Per root cause with screenshot |
+| Test Summary | Default group | Test completes |
+| CI Result | Default group | CI pipeline finishes |
+| Error Alert | Default group | Test or CI failure |
+
+Issues are automatically classified by severity (P0/P1/P2) and routed to the correct team group via keyword matching.
 
 ### GitHub PR Comments
 
@@ -660,14 +684,14 @@ When a CI run is triggered by a pull request, Versus.AI automatically posts a co
 - [x] Real-time streaming
 - [x] CI/CD pipeline with GitHub webhooks
 - [x] GitHub PR comments with test results
-- [x] Slack team-routed alerts
+- [x] Telegram team-routed alerts (with screenshot/GIF uploads)
 - [x] Visual regression detection
 
 ### v4.2 (Next Sprint)
 - [ ] Video replay recording
 - [ ] A/B test comparison mode
 - [ ] Performance metrics dashboard
-- [ ] Email alerts (in addition to Slack)
+- [ ] Email alerts (in addition to Telegram)
 
 ### v4.3 (Future)
 - [ ] Multi-language persona support
