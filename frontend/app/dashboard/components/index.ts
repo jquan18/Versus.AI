@@ -36,6 +36,7 @@ export type { AlertToastData } from './AlertToast';
 // ── CI/CD ──
 export { default as ProjectSelector } from './ProjectSelector';
 export { default as CIPipelineView } from './CIPipelineView';
+export { default as CIFixReview } from './CIFixReview';
 
 // ── Modals ──
 export { default as LogModal } from './LogModal';

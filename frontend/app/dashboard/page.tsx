@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { apiClient, getProjects, triggerCITest, getCIRunResults, getTestStatus, getTestResults } from '@/app/lib/api';
-import { WS_URL } from '@/app/lib/constants';
+import { apiClient, getProjects, createProject, triggerCITest, getCIRunResults, getTestStatus, getTestResults } from '@/app/lib/api';
+import { API_BASE_URL, WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
 import type {
@@ -22,6 +22,7 @@ import type {
   Project,
   CIRun,
   CIPipelinePhase,
+  FixProposal,
 } from '@/app/lib/types';
 
 import {
@@ -33,6 +34,7 @@ import {
   LiveBrainView,
   PostBattleDebrief,
   CIPipelineProgress,
+  CIFixReview,
   LogModal,
   RecruitModal,
   AlertToast,
@@ -65,6 +67,11 @@ export default function Dashboard() {
   const [ciPhase, setCiPhase] = useState<CIPipelinePhase>('idle');
   const [ciError, setCiError] = useState<string | null>(null);
   const ciPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // ── CI Fix Review ──
+  const [ciFixReviewActive, setCiFixReviewActive] = useState(false);
+  const [ciFixProposals, setCiFixProposals] = useState<FixProposal[]>([]);
+  const [ciFixGenerating, setCiFixGenerating] = useState(false);
 
   // ── Test state ──
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
@@ -792,7 +799,44 @@ export default function Dashboard() {
     setCiPhase('idle');
     setCiRun(null);
     setCiError(null);
+    setCiFixReviewActive(false);
+    setCiFixProposals([]);
     stopCIPoll();
+  };
+
+  // ── CI Fix Generation ──
+  const handleGenerateFix = async () => {
+    const tid = testId || ciRun?.test_id;
+    if (!tid) return;
+    setCiFixGenerating(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/fixes/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ test_id: tid }),
+      });
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(`Failed to generate fixes: ${detail}`);
+      }
+      const data = await res.json();
+      const proposals: FixProposal[] = data.proposals || [];
+      if (proposals.length === 0) {
+        alert('No fix proposals were generated. The AI could not determine code changes for the detected issues.');
+        return;
+      }
+      setCiFixProposals(proposals);
+      setCiFixReviewActive(true);
+    } catch (err) {
+      console.error('Generate fix error:', err);
+      alert(err instanceof Error ? err.message : 'Failed to generate fixes');
+    } finally {
+      setCiFixGenerating(false);
+    }
+  };
+
+  const handleFixReviewBack = () => {
+    setCiFixReviewActive(false);
   };
 
   const handlePersonasSaved = (newPersonas: Persona[]) => {
@@ -924,8 +968,19 @@ export default function Dashboard() {
       {/* ── Battle View (unified for live + CI) ── */}
       {view === 'battle' && (
         <div className="flex-1 flex flex-col min-h-0 animate-fade-in">
+          {/* CI Fix Review: shown when fix proposals are being reviewed */}
+          {runMode === 'ci' && ciFixReviewActive && selectedProject && (
+            <div className="flex-1 overflow-y-auto">
+              <CIFixReview
+                proposals={ciFixProposals}
+                project={selectedProject}
+                onBack={handleFixReviewBack}
+              />
+            </div>
+          )}
+
           {/* Pipeline progress: shown for CI before testing starts */}
-          {runMode === 'ci' && ciPhase !== 'idle' && !testRunning && selectedProject && (
+          {runMode === 'ci' && ciPhase !== 'idle' && !testRunning && !ciFixReviewActive && selectedProject && (
             <div className="flex-1 overflow-y-auto">
               <CIPipelineProgress
                 project={selectedProject}
@@ -933,12 +988,15 @@ export default function Dashboard() {
                 phase={ciPhase}
                 error={ciError}
                 buildLog={ciRun?.build_log}
+                testId={testId || ciRun?.test_id}
+                fixGenerating={ciFixGenerating}
                 onBack={() => {
                   setCiPhase('idle');
                   setCiRun(null);
                   setCiError(null);
                   stopCIPoll();
                 }}
+                onGenerateFix={handleGenerateFix}
               />
             </div>
           )}
