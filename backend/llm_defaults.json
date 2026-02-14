@@ -13,7 +13,7 @@
   },
   "openai": {
     "base_url": "https://api.openai.com/v1",
-    "default_model": "gpt-5.3",
+    "default_model": "gpt-5.2",
     "supported_models": [
       "gpt-4o",
       "gpt-4o-mini",
@@ -26,8 +26,7 @@
       "o3",
       "o3-mini",
       "o4-mini",
-      "gpt-5.2",
-      "gpt-5.3"
+      "gpt-5.2"
     ],
     "requires_api_key": true,
     "supports_vision": true,

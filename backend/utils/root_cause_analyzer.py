@@ -36,6 +36,9 @@ class RootCauseAnalyzer:
     def __init__(self):
         """Initialize LLM client and IssueRepository for root cause analysis via MaynorAPI."""
         from backend.utils.llm_factory import LLMFactory
+        from backend.config import get_settings
+
+        settings = get_settings()
         factory = LLMFactory()
         self.client = factory.get_primary_async_client()
 
