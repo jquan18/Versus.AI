@@ -11,6 +11,7 @@ from typing import Optional, List
 
 from backend.mcp.server import mcp
 from backend.supabase_client import supabase
+from backend.utils.github_repo import normalize_github_repo
 
 
 @mcp.tool()
@@ -31,6 +32,7 @@ async def connect_repo(
     """
     import secrets
 
+    github_repo = normalize_github_repo(github_repo)
     project_name = name or github_repo.split("/")[-1]
     webhook_secret = secrets.token_hex(32)
 

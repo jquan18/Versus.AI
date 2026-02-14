@@ -25,6 +25,7 @@ from backend.config import get_settings
 from backend.supabase_client import supabase
 from backend.utils.framework_detector import FrameworkDetector
 from backend.utils.port_manager import PortManager
+from backend.utils.github_repo import normalize_github_repo, github_https_clone_url, safe_workdir_slug
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +61,7 @@ class CIPipeline:
 
         try:
             # Strategy 1: Check for preview deployment
-            preview_url = await self._check_preview_deployment(
-                project["github_repo"], github_sha
-            )
+            preview_url = await self._check_preview_deployment(project, github_sha)
             if preview_url:
                 build_log_parts.append(f"Found preview deployment: {preview_url}")
                 self._update_status(ci_run_id, "testing", "\n".join(build_log_parts))
@@ -167,19 +166,19 @@ class CIPipeline:
                 except Exception:
                     logger.debug(f"Failed to clean up {work_dir}")
 
-    async def _check_preview_deployment(self, repo: str, sha: str) -> Optional[str]:
+    async def _check_preview_deployment(self, project: dict, sha: str) -> Optional[str]:
         """Check GitHub Deployments API for Vercel/Netlify preview URL."""
         try:
-            # Get GitHub token from project owner
-            project = supabase.table("projects").select(
-                "user_id"
-            ).eq("github_repo", repo).execute()
-            if not project.data:
+            repo_raw = project.get("github_repo", "")
+            repo_full_name = normalize_github_repo(repo_raw)
+            if not repo_full_name or "/" not in repo_full_name:
                 return None
 
-            user = supabase.table("users").select(
-                "github_access_token"
-            ).eq("id", project.data[0]["user_id"]).execute()
+            user_id = project.get("user_id")
+            if not user_id:
+                return None
+
+            user = supabase.table("users").select("github_access_token").eq("id", user_id).execute()
             if not user.data or not user.data[0].get("github_access_token"):
                 return None
 
@@ -187,7 +186,7 @@ class CIPipeline:
 
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
-                    f"https://api.github.com/repos/{repo}/deployments",
+                    f"https://api.github.com/repos/{repo_full_name}/deployments",
                     params={"sha": sha, "per_page": 5},
                     headers={
                         "Authorization": f"Bearer {token}",
@@ -236,12 +235,16 @@ class CIPipeline:
         """Shallow clone the repository."""
         # Use UUID to guarantee unique dir (avoids stale leftovers from prior runs)
         run_id = uuid.uuid4().hex[:8]
-        work_dir = self._work_base / f"{repo.replace('/', '_')}_{run_id}"
+
+        repo_full_name = normalize_github_repo(repo)
+        # Windows-safe, short workdir name (avoid ':', '?', etc.)
+        slug = safe_workdir_slug(repo_full_name)
+        work_dir = self._work_base / f"{slug}_{run_id}"
         if work_dir.exists():
             self._force_rmtree(work_dir)
 
         # Clone with depth=1 for speed
-        clone_url = f"https://github.com/{repo}.git"
+        clone_url = github_https_clone_url(repo_full_name)
         # If sha is a branch name (not 40-char hex), clone that branch
         if len(sha) < 40:
             clone_cmd = f"git clone --depth 1 --branch {sha} {clone_url} \"{work_dir}\""

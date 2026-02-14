@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from backend.supabase_client import supabase
 from backend.utils.auth_middleware import get_current_user
+from backend.utils.github_repo import normalize_github_repo
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +93,18 @@ async def receive_github_webhook(request: Request):
         raise HTTPException(status_code=400, detail="Missing repository in payload")
 
     # Find project by repo
-    project_result = supabase.table("projects").select("*").eq(
-        "github_repo", repo_full_name
-    ).execute()
+    normalized = normalize_github_repo(repo_full_name)
+    candidate_keys = [
+        repo_full_name,
+        normalized,
+        f"https://github.com/{normalized}",
+        f"https://github.com/{normalized}.git",
+    ]
+    project_result = None
+    for key in candidate_keys:
+        project_result = supabase.table("projects").select("*").eq("github_repo", key).execute()
+        if project_result.data:
+            break
 
     if not project_result.data:
         logger.info(f"Webhook for unregistered repo: {repo_full_name}")
