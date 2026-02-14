@@ -347,11 +347,13 @@ class TelegramNotifier:
         self,
         test_id: str,
         target_results: Optional[Dict[str, dict]] = None,
-        root_causes: list,
+        root_causes: Optional[List[dict]] = None,
     ) -> bool:
         """Send end-of-test summary to default group."""
         if not self.enabled:
             return False
+
+        root_causes = root_causes or []
 
         p0_count = sum(1 for rc in root_causes if rc.get("severity") == "P0")
         p1_count = sum(1 for rc in root_causes if rc.get("severity") == "P1")

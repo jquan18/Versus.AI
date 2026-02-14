@@ -405,3 +405,39 @@ export interface UserInfo {
   github_avatar_url?: string | null;
   email?: string | null;
 }
+
+// ============================================
+// Investigation Review Types
+// ============================================
+
+export interface TracerReport {
+  tracer_name: string;
+  file_path: string | null;
+  line_number: number | null;
+  code_snippet: string | null;
+  confidence: number;
+  explanation: string;
+}
+
+export interface CodeFixDiff {
+  file_path: string;
+  language: string;
+  code_before: string;
+  code_after: string;
+  explanation: string;
+}
+
+export type ReviewStatus = 'pending' | 'accepted' | 'refused' | 'regression_running' | 'merged';
+
+export interface IssueReviewData {
+  proposal_id: string;
+  issue_id: string;
+  issue_text: string;
+  severity: string;
+  category: string;
+  tracer_reports: TracerReport[];
+  code_fixes: CodeFixDiff[];
+  screenshots: string[];
+  reproduction_steps: string[];
+  status: ReviewStatus;
+}

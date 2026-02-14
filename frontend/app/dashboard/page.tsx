@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { apiClient } from '@/app/lib/api';
+import { apiClient, getProjects, triggerCITest } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
@@ -19,16 +19,19 @@ import type {
   FlowEvent,
   PersistedFlowRunState,
   WebSocketMessage,
+  Project,
+  CIRun,
 } from '@/app/lib/types';
 
 import {
   Header,
   TacticalSetup,
   AgentRoster,
-  MissionSummary,
+  MissionChat,
   BattleHeader,
   LiveBrainView,
   PostBattleDebrief,
+  CIBattlePlaceholder,
   LogModal,
   RecruitModal,
   AlertToast,
@@ -47,6 +50,16 @@ export default function Dashboard() {
 
   // ── Personas ──
   const [personas, setPersonas] = useState<Persona[]>([]);
+
+  // ── Run Mode / CI ──
+  const [runMode, setRunMode] = useState<'live' | 'ci'>('live');
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [ciRef, setCiRef] = useState('main');
+  const [ciRun, setCiRun] = useState<CIRun | null>(null);
+  const [ciBattleActive, setCiBattleActive] = useState(false);
 
   // ── Test state ──
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
@@ -82,8 +95,9 @@ export default function Dashboard() {
     type: 'url',
   });
   const [targets, setTargets] = useState<TestTarget[]>([
-    buildTarget('https://deriv.com/signup', 'Deriv'),
-    buildTarget('https://my.exness.com/accounts/sign-up', 'Competitor'),
+    buildTarget('http://localhost:5000/signin', 'Signin'),
+    buildTarget('http://localhost:5000/signinbug', 'Signin Bug'),
+    buildTarget('http://localhost:5000/signinsmall', 'Signin Small'),
   ]);
   const [controlTargetId, setControlTargetId] = useState<string | null>(null);
   const [networkProfile, setNetworkProfile] = useState<NetworkProfile>('4G');
@@ -109,14 +123,19 @@ export default function Dashboard() {
   const startTimeRef = useRef<number>(0);
 
   // ── Derived ──
-  const enabledPersonas = personas.filter((p) => p.enabled);
+  const selectedProject = projects.find((p) => p.id === selectedProjectId) || null;
+  const liveEnabledPersonas = personas.filter((p) => p.enabled);
+  const ciEnabledPersonas = selectedProject?.enabled_persona_ids?.length
+    ? personas.filter((p) => selectedProject.enabled_persona_ids?.includes(p.id))
+    : [];
+  const enabledPersonas = runMode === 'ci' ? ciEnabledPersonas : liveEnabledPersonas;
   const enabledCount = enabledPersonas.length;
-  const totalAgents = enabledCount * targets.length;
+  const totalAgents = runMode === 'ci' ? 0 : enabledCount * targets.length;
   const activeAgentCount = Object.keys(agentUpdates).length;
 
   // Determine current view
   const view: 'setup' | 'battle' | 'debrief' =
-    testRunning ? 'battle' :
+    (testRunning || ciBattleActive) ? 'battle' :
       testResults ? 'debrief' :
         'setup';
 
@@ -165,6 +184,31 @@ export default function Dashboard() {
     }).catch((error) => {
       if (!cancelled) console.error('Failed to load personas:', error);
     });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Load CI projects on mount
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadProjects = async () => {
+      setProjectsLoading(true);
+      setProjectsError(null);
+      try {
+        const data = await getProjects();
+        if (cancelled) return;
+        setProjects(data);
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Failed to load projects:', error);
+          setProjectsError('Failed to load projects');
+        }
+      } finally {
+        if (!cancelled) setProjectsLoading(false);
+      }
+    };
+
+    void loadProjects();
     return () => { cancelled = true; };
   }, []);
 
@@ -385,6 +429,26 @@ export default function Dashboard() {
     }
   };
 
+  const startCITest = async () => {
+    if (!selectedProjectId) {
+      alert('Please select a project');
+      return;
+    }
+    if (!ciRef.trim()) {
+      alert('Please provide a git ref');
+      return;
+    }
+
+    try {
+      const result = await triggerCITest(selectedProjectId, ciRef.trim());
+      setCiRun(result);
+      setCiBattleActive(true);
+    } catch (error) {
+      console.error('Failed to trigger CI run:', error);
+      alert('Failed to trigger CI run');
+    }
+  };
+
   const stopTest = async () => {
     if (!testId) return;
     try {
@@ -394,6 +458,21 @@ export default function Dashboard() {
       console.error('Failed to stop test:', error);
       setTestStopping(false);
     }
+  };
+
+  const handleRunModeChange = (mode: 'live' | 'ci') => {
+    setRunMode(mode);
+    if (mode === 'live') {
+      setCiBattleActive(false);
+    }
+  };
+
+  const handleStart = async () => {
+    if (runMode === 'ci') {
+      await startCITest();
+      return;
+    }
+    await startTest();
   };
 
   const handleViewLogs = (personaName: string, siteUrl: string, targetId?: string) => {
@@ -459,11 +538,17 @@ export default function Dashboard() {
     setRecruitModalOpen(false);
   };
 
-  const canStart =
+  const canStartLive =
     enabledCount > 0 &&
     !!aiInstruction.trim() &&
     targets.length > 0 &&
     targets.every((t) => t.url.trim().length > 0);
+  const canStartCi =
+    !!selectedProjectId &&
+    !!ciRef.trim() &&
+    !projectsLoading &&
+    !projectsError;
+  const canStart = runMode === 'ci' ? canStartCi : canStartLive;
 
   // ============================================
   // Render
@@ -484,6 +569,15 @@ export default function Dashboard() {
               {/* Left column: Tactical Setup */}
               <div className="lg:col-span-3">
                 <TacticalSetup
+                  runMode={runMode}
+                  onRunModeChange={handleRunModeChange}
+                  projects={projects}
+                  projectsLoading={projectsLoading}
+                  projectsError={projectsError}
+                  selectedProjectId={selectedProjectId}
+                  onSelectProjectId={setSelectedProjectId}
+                  ciRef={ciRef}
+                  onCiRefChange={setCiRef}
                   targets={targets}
                   onTargetsChange={setTargets}
                   controlTargetId={controlTargetId}
@@ -503,27 +597,38 @@ export default function Dashboard() {
               {/* Center column: Agent Roster */}
               <div className="lg:col-span-6">
                 <AgentRoster
-                  personas={personas}
-                  enabledPersonaIds={enabledPersonas.map((p) => p.id)}
+                  personas={runMode === 'ci' ? ciEnabledPersonas : personas}
+                  enabledPersonaIds={(runMode === 'ci' ? ciEnabledPersonas : liveEnabledPersonas).map((p) => p.id)}
                   onTogglePersona={(id) => {
                     const p = personas.find((pp) => pp.id === id);
                     if (p) togglePersona(id, !p.enabled);
                   }}
-                  disabled={testRunning}
+                  disabled={testRunning || runMode === 'ci'}
                   onOpenRecruit={() => setRecruitModalOpen(true)}
+                  readOnlyNote={runMode === 'ci' ? 'CI mode uses project-configured agents. Edit in Project Settings.' : undefined}
                 />
               </div>
 
-              {/* Right column: Mission Summary */}
+              {/* Right column: Mission Control */}
               <div className="lg:col-span-3">
-                <MissionSummary
+                <MissionChat
+                  runMode={runMode}
                   targets={targets}
                   networkProfile={networkProfile}
                   deviceProfile={deviceProfile}
+                  aiInstruction={aiInstruction}
+                  locale={locale}
+                  personas={personas}
                   enabledPersonas={enabledPersonas}
-                  onStartTest={startTest}
                   canStart={canStart}
                   disabled={testRunning}
+                  onTargetsChange={setTargets}
+                  onNetworkProfileChange={setNetworkProfile}
+                  onDeviceProfileChange={setDeviceProfile}
+                  onAiInstructionChange={setAiInstruction}
+                  onLocaleChange={setLocale}
+                  onTogglePersona={togglePersona}
+                  onStartTest={handleStart}
                 />
               </div>
             </div>
@@ -532,7 +637,7 @@ export default function Dashboard() {
       )}
 
       {/* ── Live Battle Feed ── */}
-      {view === 'battle' && (
+      {view === 'battle' && runMode === 'live' && (
         <div className="flex-1 flex flex-col min-h-0 animate-fade-in">
           <BattleHeader
             missionName={aiInstruction.slice(0, 40)}
@@ -558,6 +663,18 @@ export default function Dashboard() {
               onViewLogs={handleViewLogs}
             />
           </div>
+        </div>
+      )}
+
+      {/* ── CI Battle Placeholder ── */}
+      {view === 'battle' && runMode === 'ci' && ciBattleActive && selectedProject && (
+        <div className="flex-1 overflow-y-auto animate-fade-in">
+          <CIBattlePlaceholder
+            project={selectedProject}
+            ciRef={ciRef}
+            status={ciRun?.status || 'queued'}
+            onBack={() => setCiBattleActive(false)}
+          />
         </div>
       )}
 

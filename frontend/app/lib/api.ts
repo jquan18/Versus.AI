@@ -266,6 +266,14 @@ export async function getProjectRuns(projectId: string, limit = 20) {
   return handleResponse<import('./types').CIRun[]>(response);
 }
 
+export async function getProjectBranches(projectId: string) {
+  const response = await fetch(
+    `${API_BASE_URL}/api/projects/${projectId}/branches`,
+    { credentials: 'include' },
+  );
+  return handleResponse<{ project_id: string; branches: { name: string; sha?: string }[] }>(response);
+}
+
 export async function getCIRunResults(projectId: string, runId: string) {
   const response = await fetch(
     `${API_BASE_URL}/api/projects/${projectId}/runs/${runId}`,

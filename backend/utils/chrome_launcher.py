@@ -8,6 +8,7 @@ Used by:
 Real Chrome (not Playwright Chromium) is required because Cloudflare fingerprints
 and blocks Playwright's bundled browser regardless of injected cookies.
 """
+import atexit
 import asyncio
 import json
 import logging
@@ -471,16 +472,36 @@ async def launch_chrome_and_wait(
     return proc
 
 
+def _kill_process_tree(pid: int) -> None:
+    """Kill a process and all its children using psutil.
+
+    Works cross-platform and handles Chrome's multi-process architecture
+    (renderer, GPU, utility processes).
+    """
+    import psutil
+    try:
+        parent = psutil.Process(pid)
+        children = parent.children(recursive=True)
+        parent.kill()
+        for child in children:
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
+        psutil.wait_procs(children, timeout=3)
+    except psutil.NoSuchProcess:
+        pass  # Already dead
+
+
 def kill_chrome(proc: subprocess.Popen, timeout: int = 5) -> None:
-    """Gracefully kill a Chrome subprocess (terminate -> wait -> kill).
+    """Kill a Chrome subprocess and its entire process tree.
 
     Args:
         proc: Chrome subprocess to kill
         timeout: Seconds to wait for graceful termination before force-killing
     """
     try:
-        proc.terminate()
-        proc.wait(timeout=timeout)
+        _kill_process_tree(proc.pid)
     except Exception:
         try:
             proc.kill()
@@ -490,13 +511,28 @@ def kill_chrome(proc: subprocess.Popen, timeout: int = 5) -> None:
 
 
 def kill_all_tracked_chrome() -> None:
-    """Kill all tracked Chrome subprocesses. Used for emergency cleanup on hard exit."""
+    """Kill all tracked Chrome subprocesses and their children.
+
+    Used for emergency cleanup on hard exit (signal handlers, atexit).
+    """
     for proc in list(_active_chrome_procs):
         try:
-            proc.kill()
+            _kill_process_tree(proc.pid)
         except Exception:
-            pass
+            try:
+                proc.kill()
+            except Exception:
+                pass
     _active_chrome_procs.clear()
+
+
+def _atexit_kill_chrome():
+    """Last-resort cleanup: kill any Chrome processes still tracked at interpreter exit."""
+    if _active_chrome_procs:
+        kill_all_tracked_chrome()
+
+
+atexit.register(_atexit_kill_chrome)
 
 
 def cleanup_temp_profile(profile_dir: str) -> None:

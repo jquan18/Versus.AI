@@ -14,12 +14,14 @@ export type { LogEntry } from './LogTerminal';
 export { default as TacticalSetup } from './TacticalSetup';
 export { default as AgentRoster } from './AgentRoster';
 export { default as MissionSummary } from './MissionSummary';
+export { default as MissionChat } from './MissionChat';
 
 // ── Live Battle Feed ──
 export { default as BattleHeader } from './BattleHeader';
 export { default as BattleAgentCard } from './BattleAgentCard';
 export { default as LiveBattleFeed } from './LiveBattleFeed';
 export { default as LiveBrainView } from './LiveBrainView';
+export { default as CIBattlePlaceholder } from './CIBattlePlaceholder';
 
 // ── Post-Battle Debrief ──
 export { default as RadarScoreChart } from './RadarScoreChart';
@@ -38,3 +40,7 @@ export { default as CIPipelineView } from './CIPipelineView';
 // ── Modals ──
 export { default as LogModal } from './LogModal';
 export { default as RecruitModal } from './RecruitModal';
+
+// ── Investigation Review ──
+export { default as CodeDiffViewer } from './CodeDiffViewer';
+export { default as IssueReviewCard } from './IssueReviewCard';

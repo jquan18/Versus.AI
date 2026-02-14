@@ -3,7 +3,15 @@ import os
 import asyncio
 
 # Add project root to sys.path to allow running from backend directory
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(_project_root)
+
+# Remove the script's own directory (backend/) from sys.path[0] so that
+# ``import mcp`` inside third-party libs (fastmcp) resolves to the PyPI
+# ``mcp`` package rather than the local ``backend/mcp`` sub-package.
+_backend_dir = os.path.dirname(os.path.abspath(__file__))
+if _backend_dir in sys.path:
+    sys.path.remove(_backend_dir)
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
