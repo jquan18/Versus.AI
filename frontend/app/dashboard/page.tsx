@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { apiClient, getProjects, createProject, triggerCITest, getCIRunResults, getTestStatus, getTestResults } from '@/app/lib/api';
-import { API_BASE_URL, WS_URL } from '@/app/lib/constants';
+import { WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
 import type {
@@ -71,7 +71,6 @@ export default function Dashboard() {
   // ── CI Fix Review ──
   const [ciFixReviewActive, setCiFixReviewActive] = useState(false);
   const [ciFixProposals, setCiFixProposals] = useState<FixProposal[]>([]);
-  const [ciFixGenerating, setCiFixGenerating] = useState(false);
 
   // ── Test state ──
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
@@ -144,10 +143,12 @@ export default function Dashboard() {
   const activeAgentCount = Object.keys(agentUpdates).length;
 
   // Determine current view
+  // ciActive means CI pipeline is running (not idle/failed), but once testResults are
+  // available the test has finished and we should show the debrief, not the pipeline popup.
   const ciActive = ciPhase !== 'idle' && ciPhase !== 'failed';
   const view: 'setup' | 'battle' | 'debrief' =
-    (testRunning || ciActive) ? 'battle' :
-      testResults ? 'debrief' :
+    testResults ? 'debrief' :
+      (testRunning || ciActive) ? 'battle' :
         'setup';
 
   // Compute global frustration (average of all current metric_values)
@@ -820,37 +821,6 @@ export default function Dashboard() {
     stopCIPoll();
   };
 
-  // ── CI Fix Generation ──
-  const handleGenerateFix = async () => {
-    const tid = testId || ciRun?.test_id;
-    if (!tid) return;
-    setCiFixGenerating(true);
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/fixes/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ test_id: tid }),
-      });
-      if (!res.ok) {
-        const detail = await res.text();
-        throw new Error(`Failed to generate fixes: ${detail}`);
-      }
-      const data = await res.json();
-      const proposals: FixProposal[] = data.proposals || [];
-      if (proposals.length === 0) {
-        alert('No fix proposals were generated. The AI could not determine code changes for the detected issues.');
-        return;
-      }
-      setCiFixProposals(proposals);
-      setCiFixReviewActive(true);
-    } catch (err) {
-      console.error('Generate fix error:', err);
-      alert(err instanceof Error ? err.message : 'Failed to generate fixes');
-    } finally {
-      setCiFixGenerating(false);
-    }
-  };
-
   const handleFixReviewBack = () => {
     setCiFixReviewActive(false);
   };
@@ -984,19 +954,8 @@ export default function Dashboard() {
       {/* ── Battle View (unified for live + CI) ── */}
       {view === 'battle' && (
         <div className="flex-1 flex flex-col min-h-0 animate-fade-in">
-          {/* CI Fix Review: shown when fix proposals are being reviewed */}
-          {runMode === 'ci' && ciFixReviewActive && selectedProject && (
-            <div className="flex-1 overflow-y-auto">
-              <CIFixReview
-                proposals={ciFixProposals}
-                project={selectedProject}
-                onBack={handleFixReviewBack}
-              />
-            </div>
-          )}
-
           {/* Pipeline progress: shown for CI before testing starts */}
-          {runMode === 'ci' && ciPhase !== 'idle' && !testRunning && !ciFixReviewActive && selectedProject && (
+          {runMode === 'ci' && ciPhase !== 'idle' && !testRunning && selectedProject && (
             <div className="flex-1 overflow-y-auto">
               <CIPipelineProgress
                 project={selectedProject}
@@ -1004,15 +963,12 @@ export default function Dashboard() {
                 phase={ciPhase}
                 error={ciError}
                 buildLog={ciRun?.build_log}
-                testId={testId || ciRun?.test_id}
-                fixGenerating={ciFixGenerating}
                 onBack={() => {
                   setCiPhase('idle');
                   setCiRun(null);
                   setCiError(null);
                   stopCIPoll();
                 }}
-                onGenerateFix={handleGenerateFix}
               />
             </div>
           )}
@@ -1049,13 +1005,26 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* ── Post-Battle Debrief ── */}
+      {/* ── Post-Battle Debrief (or CI Fix Review) ── */}
       {view === 'debrief' && testResults && (
         <div className="flex-1 overflow-y-auto animate-fade-in">
-          <PostBattleDebrief
-            results={testResults}
-            onNewMission={handleNewMission}
-          />
+          {ciFixReviewActive && selectedProject ? (
+            <CIFixReview
+              proposals={ciFixProposals}
+              project={selectedProject}
+              onBack={handleFixReviewBack}
+            />
+          ) : (
+            <PostBattleDebrief
+              results={testResults}
+              onNewMission={handleNewMission}
+              project={runMode === 'ci' ? selectedProject : null}
+              onGenerateFixReview={(proposals) => {
+                setCiFixProposals(proposals);
+                setCiFixReviewActive(true);
+              }}
+            />
+          )}
         </div>
       )}
 

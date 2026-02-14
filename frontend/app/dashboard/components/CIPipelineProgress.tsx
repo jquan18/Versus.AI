@@ -38,10 +38,7 @@ interface CIPipelineProgressProps {
   phase: CIPipelinePhase;
   error?: string | null;
   buildLog?: string | null;
-  testId?: string | null;
-  fixGenerating?: boolean;
   onBack: () => void;
-  onGenerateFix?: () => void;
 }
 
 export default function CIPipelineProgress({
@@ -50,10 +47,7 @@ export default function CIPipelineProgress({
   phase,
   error,
   buildLog,
-  testId,
-  fixGenerating,
   onBack,
-  onGenerateFix,
 }: CIPipelineProgressProps) {
   const currentIndex = PHASE_INDEX[phase] ?? -1;
   const isFailed = phase === 'failed';
@@ -174,30 +168,9 @@ export default function CIPipelineProgress({
             >
               Back to Setup
             </button>
-            {testId && onGenerateFix ? (
-              <button
-                type="button"
-                onClick={onGenerateFix}
-                disabled={fixGenerating}
-                className="flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-mono uppercase tracking-wider bg-primary/20 border border-primary/40 text-primary hover:bg-primary/30 hover:border-primary/60 transition disabled:opacity-50 disabled:cursor-wait"
-              >
-                {fixGenerating ? (
-                  <>
-                    <span className="material-icons text-sm animate-spin">autorenew</span>
-                    Generating Fix…
-                  </>
-                ) : (
-                  <>
-                    <span className="material-icons text-sm">auto_fix_high</span>
-                    Generate Fix
-                  </>
-                )}
-              </button>
-            ) : (
-              <span className="text-[10px] font-mono text-text-faint/60">
-                Live agent streaming begins when testing starts
-              </span>
-            )}
+            <span className="text-[10px] font-mono text-text-faint/60">
+              Live agent streaming begins when testing starts
+            </span>
           </div>
         </div>
       </PanelCard>

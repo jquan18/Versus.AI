@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import type { TestComplete, Severity, FixProposal, EvaluationMetrics, TestTargetResult } from '../../lib/types';
+import type { TestComplete, Severity, FixProposal, EvaluationMetrics, TestTargetResult, Project } from '../../lib/types';
 import { API_BASE_URL } from '../../lib/constants';
 import RadarScoreChart from './RadarScoreChart';
 import PersonaDropoff from './PersonaDropoff';
@@ -11,6 +11,12 @@ import ActionableInsights from './ActionableInsights';
 interface PostBattleDebriefProps {
   readonly results: TestComplete;
   readonly onNewMission: () => void;
+  /** If provided, this was a CI build with a connected repo — enables "Generate Fix" flow */
+  readonly project?: Project | null;
+  /** Called when user wants to review & apply generated fixes (transitions to CIFixReview) */
+  readonly onGenerateFixReview?: (proposals: FixProposal[]) => void;
+  /** External generating state (when generation is triggered from parent) */
+  readonly fixGenerating?: boolean;
 }
 
 function inferSeverity(issues: string[]): Severity {
@@ -19,7 +25,7 @@ function inferSeverity(issues: string[]): Severity {
   return 'P2';
 }
 
-export default function PostBattleDebrief({ results, onNewMission }: Readonly<PostBattleDebriefProps>) {
+export default function PostBattleDebrief({ results, onNewMission, project, onGenerateFixReview, fixGenerating }: Readonly<PostBattleDebriefProps>) {
   const router = useRouter();
   const targetResults = Object.values(results.target_results || {}) as TestTargetResult[];
   const sortedTargets = [...targetResults].sort((a, b) => {
@@ -55,6 +61,8 @@ export default function PostBattleDebrief({ results, onNewMission }: Readonly<Po
       .catch(() => {});
   }, [results.test_id]);
 
+  const isCIBuild = !!project?.github_repo;
+
   async function handleGenerateAllFixes() {
     setAllFixesStatus('generating');
     try {
@@ -64,12 +72,22 @@ export default function PostBattleDebrief({ results, onNewMission }: Readonly<Po
         body: JSON.stringify({ test_id: results.test_id }),
       });
       const data = await res.json();
-      if (data.proposals) {
-        setFixProposals(data.proposals);
-      }
+      const proposals: FixProposal[] = data.proposals || [];
+      setFixProposals(proposals);
       setAllFixesStatus('done');
+
+      // For CI builds, automatically transition to fix review if we have proposals
+      if (isCIBuild && onGenerateFixReview && proposals.length > 0) {
+        onGenerateFixReview(proposals);
+      }
     } catch {
       setAllFixesStatus('idle');
+    }
+  }
+
+  function handleViewFixReview() {
+    if (onGenerateFixReview && fixProposals.length > 0) {
+      onGenerateFixReview(fixProposals);
     }
   }
 
@@ -111,6 +129,35 @@ export default function PostBattleDebrief({ results, onNewMission }: Readonly<Po
             )}
           </div>
           <div className="flex items-center gap-3">
+            {/* Generate Fix — only for CI builds with a connected repo */}
+            {isCIBuild && results.root_causes.length > 0 && (
+              <>
+                {allFixesStatus === 'idle' && !fixGenerating && (
+                  <button
+                    onClick={handleGenerateAllFixes}
+                    className="bg-success/10 border border-success/30 text-success text-xs font-mono font-bold px-4 py-2 rounded cursor-pointer hover:bg-success/20 transition-colors uppercase tracking-wider flex items-center gap-2"
+                  >
+                    <span className="material-icons text-sm">auto_fix_high</span>
+                    Generate Fix
+                  </button>
+                )}
+                {(allFixesStatus === 'generating' || fixGenerating) && (
+                  <span className="text-xs font-mono text-primary/60 flex items-center gap-2 px-4 py-2">
+                    <span className="material-icons text-sm animate-spin">autorenew</span>
+                    Generating…
+                  </span>
+                )}
+                {allFixesStatus === 'done' && fixProposals.length > 0 && (
+                  <button
+                    onClick={handleViewFixReview}
+                    className="bg-success/10 border border-success/30 text-success text-xs font-mono font-bold px-4 py-2 rounded cursor-pointer hover:bg-success/20 transition-colors uppercase tracking-wider flex items-center gap-2"
+                  >
+                    <span className="material-icons text-sm">compare</span>
+                    Review Fixes ({fixProposals.length})
+                  </button>
+                )}
+              </>
+            )}
             <button
               onClick={() => router.push('/history')}
               className="bg-surface-dark border border-primary/20 text-text-muted text-xs font-mono font-bold px-4 py-2 rounded cursor-pointer hover:text-primary hover:border-primary/40 transition-colors uppercase tracking-wider"
@@ -205,26 +252,37 @@ export default function PostBattleDebrief({ results, onNewMission }: Readonly<Po
                   Actionable Insights
                 </h2>
               </div>
-              {allFixesStatus === 'idle' && (
+              {allFixesStatus === 'idle' && !fixGenerating && (
                 <button
                   onClick={handleGenerateAllFixes}
                   className="bg-primary/10 border border-primary/30 text-primary text-[10px] font-mono font-bold px-4 py-1.5 rounded cursor-pointer hover:bg-primary/20 transition-colors uppercase tracking-wider flex items-center gap-2"
                 >
-                    <span className="material-icons text-sm">auto_fix_high</span>{' '}
-                  Generate All Fixes
+                  <span className="material-icons text-sm">auto_fix_high</span>{' '}
+                  {isCIBuild ? 'Generate Fix' : 'Generate All Fixes'}
                 </button>
               )}
-              {allFixesStatus === 'generating' && (
+              {(allFixesStatus === 'generating' || fixGenerating) && (
                 <span className="text-[10px] font-mono text-primary/60 flex items-center gap-2">
                   <span className="material-icons text-sm animate-spin">autorenew</span>{' '}
                   Generating fixes for all issues...
                 </span>
               )}
               {allFixesStatus === 'done' && fixProposals.length > 0 && (
-                <span className="text-[10px] font-mono text-success flex items-center gap-2">
-                  <span className="material-icons text-sm">check_circle</span>
-                  {fixProposals.length} fix{fixProposals.length > 1 ? 'es' : ''} ready
-                </span>
+                <>
+                  <span className="text-[10px] font-mono text-success flex items-center gap-2">
+                    <span className="material-icons text-sm">check_circle</span>
+                    {fixProposals.length} fix{fixProposals.length > 1 ? 'es' : ''} ready
+                  </span>
+                  {isCIBuild && onGenerateFixReview && (
+                    <button
+                      onClick={handleViewFixReview}
+                      className="bg-success/10 border border-success/30 text-success text-[10px] font-mono font-bold px-3 py-1 rounded cursor-pointer hover:bg-success/20 transition-colors uppercase tracking-wider flex items-center gap-1.5 ml-2"
+                    >
+                      <span className="material-icons text-xs">compare</span>
+                      Review & Apply
+                    </button>
+                  )}
+                </>
               )}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
