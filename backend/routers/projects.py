@@ -28,6 +28,7 @@ class CreateProjectRequest(BaseModel):
     name: Optional[str] = None
     github_repo: str = Field(..., description="Repository in owner/repo format")
     target_path: str = Field("/", description="URL path to test (e.g., /signup)")
+    target_paths: Optional[List[str]] = Field(None, description="Multiple paths to test (e.g., ['/signin', '/signup'])")
     targets: Optional[List[dict]] = None
     control_target_id: Optional[str] = None
     build_command: Optional[str] = None
@@ -50,6 +51,7 @@ class CreateProjectRequest(BaseModel):
 class UpdateProjectRequest(BaseModel):
     name: Optional[str] = None
     target_path: Optional[str] = None
+    target_paths: Optional[List[str]] = None
     targets: Optional[List[dict]] = None
     control_target_id: Optional[str] = None
     build_command: Optional[str] = None
@@ -66,6 +68,7 @@ class ProjectResponse(BaseModel):
     name: str
     github_repo: str
     target_path: str
+    target_paths: Optional[List[str]] = None
     targets: Optional[List[dict]] = None
     control_target_id: Optional[str] = None
     build_command: Optional[str] = None
@@ -158,7 +161,13 @@ async def create_project(
 ):
     """Create a new project and install GitHub webhook."""
     user_id = user["sub"]
-    github_token = await _get_github_token(user_id)
+    
+    # Try to get GitHub token, but proceed without it if unavailable (e.g., for public repos or quick demo projects)
+    github_token = None
+    try:
+        github_token = await _get_github_token(user_id)
+    except HTTPException:
+        logger.warning(f"No GitHub token for user {user_id}, webhook installation will be skipped")
 
     # Generate webhook secret
     webhook_secret = secrets.token_hex(32)
@@ -173,6 +182,7 @@ async def create_project(
         "github_repo": request.github_repo,
         "github_webhook_secret": webhook_secret,
         "target_path": request.target_path,
+        "target_paths": request.target_paths,
         "targets": request.targets,
         "control_target_id": request.control_target_id,
         "build_command": request.build_command,
@@ -191,15 +201,17 @@ async def create_project(
     project = result.data[0]
 
     # Install webhook (best-effort — project still created if this fails)
-    # TODO: webhook_url should be configurable (use ngrok for dev, production URL for prod)
-    webhook_url = f"https://your-domain.com/api/webhooks/github"
-    hook_id = await _install_webhook(
-        request.github_repo, github_token, webhook_secret, webhook_url
-    )
-    if hook_id:
-        supabase.table("projects").update(
-            {"github_webhook_id": hook_id}
-        ).eq("id", project["id"]).execute()
+    # Only attempt if we have a GitHub token
+    if github_token:
+        # TODO: webhook_url should be configurable (use ngrok for dev, production URL for prod)
+        webhook_url = f"https://your-domain.com/api/webhooks/github"
+        hook_id = await _install_webhook(
+            request.github_repo, github_token, webhook_secret, webhook_url
+        )
+        if hook_id:
+            supabase.table("projects").update(
+                {"github_webhook_id": hook_id}
+            ).eq("id", project["id"]).execute()
 
     return ProjectResponse(**{k: project.get(k) for k in ProjectResponse.model_fields})
 

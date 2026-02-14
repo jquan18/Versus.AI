@@ -491,7 +491,25 @@ class CIPipeline:
         else:
             clone_cmd = f"git clone --depth 1 {clone_url} \"{work_dir}\""
 
-        clone_output = await self._run_command(clone_cmd, self._work_base, timeout=120)
+        try:
+            clone_output = await self._run_command(clone_cmd, self._work_base, timeout=120)
+        except RuntimeError as e:
+            # If branch not found, try the other common default (main <-> master)
+            err_msg = str(e)
+            if len(sha) < 40 and "not found" in err_msg:
+                fallback = "master" if sha == "main" else "main" if sha == "master" else None
+                if fallback:
+                    logger.warning(
+                        f"Branch '{sha}' not found, retrying with '{fallback}'"
+                    )
+                    if work_dir.exists():
+                        self._force_rmtree(work_dir)
+                    fallback_cmd = f"git clone --depth 1 --branch {fallback} {clone_url} \"{work_dir}\""
+                    clone_output = await self._run_command(fallback_cmd, self._work_base, timeout=120)
+                else:
+                    raise
+            else:
+                raise
 
         # If SHA is a full commit hash, fetch and checkout
         if len(sha) == 40:
@@ -614,7 +632,25 @@ class CIPipeline:
         if normalized_targets:
             targets = normalized_targets
         else:
-            targets = [TestTarget(id="ci_target", url=test_url, name="CI Build").model_dump(mode="json")]
+            # No external targets — construct from CI build URL + target paths
+            target_paths = project.get("target_paths") or [project.get("target_path", "/")]
+            targets = []
+            for path in target_paths:
+                # Ensure path starts with /
+                if not path.startswith("/"):
+                    path = "/" + path
+                # Combine test_url base with path
+                parsed_base = urlparse(test_url)
+                full_url = f"{parsed_base.scheme}://{parsed_base.netloc}{path}"
+                # Generate slug for ID (e.g. "/signin" -> "signin")
+                slug = path.strip("/").replace("/", "_") or "root"
+                targets.append(
+                    TestTarget(
+                        id=slug,
+                        url=full_url,
+                        name=path,
+                    ).model_dump(mode="json")
+                )
 
         logger.info(
             f"CI run {ci_run_id}: enabled_persona_ids={persona_ids} targets={len(targets)}"

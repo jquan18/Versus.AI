@@ -363,12 +363,14 @@ export interface FixProposal {
 // ============================================
 
 export type CIRunStatus = 'queued' | 'cloning' | 'building' | 'serving' | 'testing' | 'completed' | 'failed';
+export type CIPipelinePhase = 'idle' | 'queued' | 'cloning' | 'building' | 'serving' | 'testing' | 'completed' | 'failed';
 
 export interface Project {
   id: string;
   name: string;
   github_repo: string;
   target_path: string;
+  target_paths?: string[] | null;
   targets?: TestTarget[] | null;
   control_target_id?: string | null;
   build_command?: string | null;

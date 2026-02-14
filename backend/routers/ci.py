@@ -51,6 +51,10 @@ class TriggerRequest(BaseModel):
         None,
         description="Optional target list to compare for this run. If omitted, uses project setting.",
     )
+    target_paths: Optional[List[str]] = Field(
+        None,
+        description="Optional target paths (e.g. ['/signin', '/signup']) to test on the CI build. If omitted, uses project setting.",
+    )
     control_target_id: Optional[str] = Field(
         None,
         description="Optional control target ID for this run.",
@@ -280,6 +284,8 @@ async def trigger_ci_run(
     # Apply per-run overrides (do not persist to project)
     if request.targets is not None:
         project = {**project, "targets": request.targets}
+    if request.target_paths is not None:
+        project = {**project, "target_paths": request.target_paths}
     if request.control_target_id is not None:
         project = {**project, "control_target_id": request.control_target_id}
     if request.enabled_persona_ids is not None:

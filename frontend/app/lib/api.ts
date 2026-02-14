@@ -232,6 +232,7 @@ export async function getProjects() {
 export async function createProject(data: {
   github_repo: string;
   target_path?: string;
+  target_paths?: string[];
   name?: string;
   targets?: import('./types').TestTarget[];
   control_target_id?: string;
@@ -300,6 +301,7 @@ export async function triggerCITest(
   ref: string = 'main',
   options?: {
     targets?: import('./types').TestTarget[];
+    target_paths?: string[];
     control_target_id?: string;
     enabled_persona_ids?: string[];
   }
@@ -313,6 +315,7 @@ export async function triggerCITest(
       body: JSON.stringify({
         ref,
         targets: options?.targets,
+        target_paths: options?.target_paths,
         control_target_id: options?.control_target_id,
         enabled_persona_ids: options?.enabled_persona_ids,
       }),

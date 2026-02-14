@@ -15,6 +15,10 @@ interface TacticalSetupProps {
   onSelectProjectId?: (id: string | null) => void;
   ciRef?: string;
   onCiRefChange?: (ref: string) => void;
+  ciRepoUrl?: string;
+  onCiRepoUrlChange?: (url: string) => void;
+  ciTargetPaths?: string[];
+  onCiTargetPathsChange?: (paths: string[]) => void;
   targets: TestTarget[];
   onTargetsChange: (targets: TestTarget[]) => void;
   controlTargetId: string | null;
@@ -40,6 +44,10 @@ export default function TacticalSetup({
   onSelectProjectId,
   ciRef = 'main',
   onCiRefChange,
+  ciRepoUrl = '',
+  onCiRepoUrlChange,
+  ciTargetPaths = [],
+  onCiTargetPathsChange,
   targets,
   onTargetsChange,
   controlTargetId,
@@ -298,32 +306,31 @@ export default function TacticalSetup({
             </>
           )}
 
-          {/* CI mode: project selection */}
+          {/* CI mode: project selection or new project */}
           {isCiMode && (
             <div className="space-y-3">
               <div className="space-y-2">
-                <label className={sectionLabelClass}>Connected Project</label>
+                <label className={sectionLabelClass}>Project</label>
                 {projectsLoading ? (
                   <div className="px-3 py-2 rounded-lg bg-surface-darker/85 border border-slate-700/80 text-xs text-text-muted">
                     Loading projects...
                   </div>
-                ) : projects.length === 0 ? (
-                  <a
-                    href="/projects"
-                    className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-darker/85 border border-slate-700/80 text-xs text-text-muted hover:text-primary hover:border-primary/50 transition"
-                  >
-                    <span className="material-icons text-sm">folder</span>
-                    Connect a repository
-                  </a>
                 ) : (
                   <div className="relative">
                     <select
-                      value={selectedProjectId || ''}
-                      onChange={(e) => onSelectProjectId?.(e.target.value || null)}
+                      value={selectedProjectId || 'new'}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === 'new') {
+                          onSelectProjectId?.(null);
+                        } else {
+                          onSelectProjectId?.(val);
+                        }
+                      }}
                       disabled={disabled}
                       className={selectBaseClass}
                     >
-                      <option value="">Select a project</option>
+                      <option value="new">+ New Project</option>
                       {projects.map((project) => (
                         <option key={project.id} value={project.id}>
                           {project.name || project.github_repo}
@@ -342,7 +349,27 @@ export default function TacticalSetup({
                 )}
               </div>
 
-              {selectedProject ? (
+              {/* Show new project form when no project selected */}
+              {!selectedProjectId && (
+                <div className="space-y-3 rounded-xl border border-slate-800 bg-surface-dark/65 p-3">
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-mono uppercase tracking-[0.2em] text-text-secondary">
+                      Repository URL
+                    </label>
+                    <input
+                      type="text"
+                      value={ciRepoUrl}
+                      onChange={(e) => onCiRepoUrlChange?.(e.target.value)}
+                      disabled={disabled}
+                      placeholder="owner/repo or https://github.com/owner/repo"
+                      className={`${inputBaseClass} font-mono`}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Show project summary when existing project selected */}
+              {selectedProject && (
                 <div className="rounded-xl border border-slate-800 bg-surface-dark/65 p-3 space-y-2">
                   <div className="flex items-center justify-between">
                     <div>
@@ -360,26 +387,56 @@ export default function TacticalSetup({
                       Edit
                     </a>
                   </div>
-                  <div className="grid grid-cols-1 gap-1 text-[10px] text-text-secondary">
-                    <div className="flex items-center justify-between">
-                      <span className="text-text-faint">Target Path</span>
-                      <span className="font-mono">{selectedProject.target_path || '/'}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-text-faint">Targets</span>
-                      <span className="font-mono">{targetSummary}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-text-faint">Personas</span>
-                      <span className="font-mono">{personaSummary}</span>
-                    </div>
-                  </div>
                 </div>
-              ) : (
-                <p className="text-[10px] font-mono text-warning">
-                  Select a project to continue.
-                </p>
               )}
+
+              {/* Target Paths editor (for both new and existing projects) */}
+              <div className="space-y-2">
+                <label className="text-[10px] font-mono uppercase tracking-[0.2em] text-text-secondary">
+                  Target Paths
+                  {selectedProject && (
+                    <span className="ml-2 text-[9px] text-text-faint normal-case">
+                      (override for this run)
+                    </span>
+                  )}
+                </label>
+                {ciTargetPaths.map((path, idx) => (
+                  <div key={idx} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={path}
+                      onChange={(e) => {
+                        const newPaths = [...ciTargetPaths];
+                        newPaths[idx] = e.target.value;
+                        onCiTargetPathsChange?.(newPaths);
+                      }}
+                      disabled={disabled}
+                      placeholder="/signin"
+                      className={`${inputBaseClass} flex-1 font-mono`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newPaths = ciTargetPaths.filter((_, i) => i !== idx);
+                        onCiTargetPathsChange?.(newPaths);
+                      }}
+                      disabled={disabled}
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-700/90 bg-surface-darker/75 px-3 text-xs text-text-muted transition hover:border-danger hover:text-danger disabled:opacity-40"
+                    >
+                      <span className="material-icons text-sm">close</span>
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => onCiTargetPathsChange?.([...ciTargetPaths, '/'])}
+                  disabled={disabled}
+                  className="group inline-flex w-full items-center justify-center gap-2 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-primary transition-all hover:border-primary hover:bg-primary/20 hover:text-white disabled:opacity-50"
+                >
+                  <span className="material-icons text-sm transition-transform group-hover:rotate-90">add</span>
+                  Add Path
+                </button>
+              </div>
 
               <div className="space-y-2">
                 <label className={sectionLabelClass}>Git Ref</label>

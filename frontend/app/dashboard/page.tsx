@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { apiClient, getProjects, triggerCITest, getTestStatus, getTestResults } from '@/app/lib/api';
+import { apiClient, getProjects, triggerCITest, getCIRunResults, getTestStatus, getTestResults } from '@/app/lib/api';
 import { WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
@@ -21,6 +21,7 @@ import type {
   WebSocketMessage,
   Project,
   CIRun,
+  CIPipelinePhase,
 } from '@/app/lib/types';
 
 import {
@@ -31,7 +32,7 @@ import {
   BattleHeader,
   LiveBrainView,
   PostBattleDebrief,
-  CIBattlePlaceholder,
+  CIPipelineProgress,
   LogModal,
   RecruitModal,
   AlertToast,
@@ -58,8 +59,12 @@ export default function Dashboard() {
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [ciRef, setCiRef] = useState('main');
+  const [ciRepoUrl, setCiRepoUrl] = useState('');
+  const [ciTargetPaths, setCiTargetPaths] = useState<string[]>(['/signin']);
   const [ciRun, setCiRun] = useState<CIRun | null>(null);
-  const [ciBattleActive, setCiBattleActive] = useState(false);
+  const [ciPhase, setCiPhase] = useState<CIPipelinePhase>('idle');
+  const [ciError, setCiError] = useState<string | null>(null);
+  const ciPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ── Test state ──
   const [agentUpdates, setAgentUpdates] = useState<Record<string, AgentUpdate>>({});
@@ -125,17 +130,16 @@ export default function Dashboard() {
   // ── Derived ──
   const selectedProject = projects.find((p) => p.id === selectedProjectId) || null;
   const liveEnabledPersonas = personas.filter((p) => p.enabled);
-  const ciEnabledPersonas = selectedProject?.enabled_persona_ids?.length
-    ? personas.filter((p) => selectedProject.enabled_persona_ids?.includes(p.id))
-    : [];
-  const enabledPersonas = runMode === 'ci' ? ciEnabledPersonas : liveEnabledPersonas;
+  // CI mode now uses same persona selection as live mode (unlocked)
+  const enabledPersonas = liveEnabledPersonas;
   const enabledCount = enabledPersonas.length;
-  const totalAgents = runMode === 'ci' ? 0 : enabledCount * targets.length;
+  const totalAgents = enabledCount * targets.length;
   const activeAgentCount = Object.keys(agentUpdates).length;
 
   // Determine current view
+  const ciActive = ciPhase !== 'idle' && ciPhase !== 'failed';
   const view: 'setup' | 'battle' | 'debrief' =
-    (testRunning || ciBattleActive) ? 'battle' :
+    (testRunning || ciActive) ? 'battle' :
       testResults ? 'debrief' :
         'setup';
 
@@ -550,20 +554,151 @@ export default function Dashboard() {
     }
   };
 
-  const startCITest = async () => {
-    if (!selectedProjectId) {
-      alert('Please select a project');
-      return;
+  const stopCIPoll = () => {
+    if (ciPollRef.current) {
+      clearInterval(ciPollRef.current);
+      ciPollRef.current = null;
     }
+  };
+
+  const startCIPoll = (projectId: string, runId: string, paths: string[]) => {
+    stopCIPoll();
+
+    const poll = async () => {
+      try {
+        const run = await getCIRunResults(projectId, runId);
+        setCiRun(run);
+
+        // Map run status to pipeline phase
+        const phase = run.status as CIPipelinePhase;
+        setCiPhase(phase === 'completed' || phase === 'failed' ? phase : phase);
+
+        if (run.status === 'failed') {
+          setCiError(run.error_message || 'CI run failed');
+          stopCIPoll();
+          return;
+        }
+
+        // Bridge to live view: when testing starts and we have a test_id
+        if (run.status === 'testing' && run.test_id && !testIdRef.current) {
+          setTestId(run.test_id);
+          setTestRunning(true);
+
+          // Construct targets from ciTargetPaths to match backend target IDs.
+          // The backend CI pipeline creates TestTarget IDs by slugifying paths
+          // (e.g., "/signin" -> "signin", "/signinbug" -> "signinbug").
+          // We must match these IDs so WebSocket agent_update messages are
+          // correctly associated with the right target lanes.
+          const pathTargets = paths
+            .filter((p) => p.trim())
+            .map((p) => {
+              const trimmed = p.trim();
+              const slug = trimmed.replace(/^\//, '').replace(/\//g, '_') || 'root';
+              return {
+                id: slug,
+                url: trimmed,
+                name: trimmed,
+                type: 'url' as const,
+              };
+            });
+
+          if (pathTargets.length > 0) {
+            setTargets(pathTargets);
+          } else if (selectedProject?.targets?.length) {
+            setTargets(selectedProject.targets);
+          } else {
+            setTargets([{
+              id: 'ci_target',
+              url: '/',
+              name: 'CI Build',
+              type: 'url',
+            }]);
+          }
+        }
+
+        if (run.status === 'completed') {
+          stopCIPoll();
+          // WebSocket / REST fallback handles test completion transition
+        }
+      } catch (err) {
+        console.error('CI poll error:', err);
+      }
+    };
+
+    // Poll immediately, then every 3 seconds
+    void poll();
+    ciPollRef.current = setInterval(() => { void poll(); }, 3000);
+  };
+
+  const startCITest = async () => {
+    let projectId = selectedProjectId;
+
+    // If no project selected, create a new one from ciRepoUrl and ciTargetPaths
+    if (!projectId) {
+      if (!ciRepoUrl.trim()) {
+        alert('Please enter a repository URL');
+        return;
+      }
+      if (ciTargetPaths.length === 0 || ciTargetPaths.every((p) => !p.trim())) {
+        alert('Please add at least one target path');
+        return;
+      }
+
+      try {
+        const newProject = await createProject({
+          github_repo: ciRepoUrl.trim(),
+          target_paths: ciTargetPaths.filter((p) => p.trim()),
+          enabled_persona_ids: enabledPersonas.map((p) => p.id),
+        });
+        projectId = newProject.id;
+        setSelectedProjectId(projectId);
+        // Refresh projects list
+        const updatedProjects = await getProjects();
+        setProjects(updatedProjects);
+      } catch (error) {
+        console.error('Failed to create project:', error);
+        alert('Failed to create project. Check the repository URL and try again.');
+        return;
+      }
+    }
+
     if (!ciRef.trim()) {
       alert('Please provide a git ref');
       return;
     }
 
     try {
-      const result = await triggerCITest(selectedProjectId, ciRef.trim());
+      // Trigger CI test with target_paths and enabled persona IDs
+      // Always pass target_paths to override project defaults if user specified any
+      const result = await triggerCITest(projectId, ciRef.trim(), {
+        target_paths: ciTargetPaths.filter((p) => p.trim()),
+        enabled_persona_ids: enabledPersonas.map((p) => p.id),
+      });
       setCiRun(result);
-      setCiBattleActive(true);
+      setCiPhase('queued');
+      setCiError(null);
+
+      // Clear all agent state (same resets as startTest)
+      setTestResults(null);
+      setAgentUpdates({});
+      agentUpdatesRef.current = {};
+      setCompletedAgents(new Set());
+      completedAgentsRef.current = new Set();
+      screenshotMapRef.current = {};
+      emotionalTimelineRef.current = {};
+      flowEventIdsRef.current = new Set();
+      flowEventCountRef.current = 0;
+      setFlowEventsByRun({});
+      setPersistedRunsById({});
+      setPersistenceSnapshotAtMs(null);
+      setRecoveredFromPersistence(false);
+      setRecoveryBannerDismissed(false);
+      setElapsed(0);
+      setTestId(null);
+      setTestRunning(false);
+
+      // Start polling the CI run — pass target paths so the bridge can construct matching targets
+      startCIPoll(projectId, result.id, ciTargetPaths.filter((p) => p.trim()));
     } catch (error) {
       console.error('Failed to trigger CI run:', error);
       alert('Failed to trigger CI run');
@@ -584,7 +719,27 @@ export default function Dashboard() {
   const handleRunModeChange = (mode: 'live' | 'ci') => {
     setRunMode(mode);
     if (mode === 'live') {
-      setCiBattleActive(false);
+      setCiPhase('idle');
+      setCiRun(null);
+      setCiError(null);
+      stopCIPoll();
+    }
+  };
+
+  const handleSelectProjectId = (id: string | null) => {
+    setSelectedProjectId(id);
+    // When a project is selected, populate target paths from project config
+    if (id) {
+      const project = projects.find((p) => p.id === id);
+      if (project?.target_paths && project.target_paths.length > 0) {
+        setCiTargetPaths(project.target_paths);
+      } else if (project?.target_path) {
+        // Fallback to single target_path if target_paths not set
+        setCiTargetPaths([project.target_path]);
+      }
+    } else {
+      // Reset to default when deselecting (new project)
+      setCiTargetPaths(['/signin']);
     }
   };
 
@@ -634,6 +789,10 @@ export default function Dashboard() {
     setRecoveryBannerDismissed(false);
     setTestId(null);
     setElapsed(0);
+    setCiPhase('idle');
+    setCiRun(null);
+    setCiError(null);
+    stopCIPoll();
   };
 
   const handlePersonasSaved = (newPersonas: Persona[]) => {
@@ -667,10 +826,10 @@ export default function Dashboard() {
     targets.length > 0 &&
     targets.every((t) => t.url.trim().length > 0);
   const canStartCi =
-    !!selectedProjectId &&
     !!ciRef.trim() &&
     !projectsLoading &&
-    !projectsError;
+    !projectsError &&
+    (!!selectedProjectId || (!!ciRepoUrl.trim() && ciTargetPaths.some((p) => p.trim())));
   const canStart = runMode === 'ci' ? canStartCi : canStartLive;
 
   // ============================================
@@ -698,9 +857,13 @@ export default function Dashboard() {
                   projectsLoading={projectsLoading}
                   projectsError={projectsError}
                   selectedProjectId={selectedProjectId}
-                  onSelectProjectId={setSelectedProjectId}
+                  onSelectProjectId={handleSelectProjectId}
                   ciRef={ciRef}
                   onCiRefChange={setCiRef}
+                  ciRepoUrl={ciRepoUrl}
+                  onCiRepoUrlChange={setCiRepoUrl}
+                  ciTargetPaths={ciTargetPaths}
+                  onCiTargetPathsChange={setCiTargetPaths}
                   targets={targets}
                   onTargetsChange={setTargets}
                   controlTargetId={controlTargetId}
@@ -720,15 +883,14 @@ export default function Dashboard() {
               {/* Center column: Agent Roster */}
               <div className="lg:col-span-6">
                 <AgentRoster
-                  personas={runMode === 'ci' ? ciEnabledPersonas : personas}
-                  enabledPersonaIds={(runMode === 'ci' ? ciEnabledPersonas : liveEnabledPersonas).map((p) => p.id)}
+                  personas={personas}
+                  enabledPersonaIds={liveEnabledPersonas.map((p) => p.id)}
                   onTogglePersona={(id) => {
                     const p = personas.find((pp) => pp.id === id);
                     if (p) togglePersona(id, !p.enabled);
                   }}
-                  disabled={testRunning || runMode === 'ci'}
+                  disabled={testRunning}
                   onOpenRecruit={() => setRecruitModalOpen(true)}
-                  readOnlyNote={runMode === 'ci' ? 'CI mode uses project-configured agents. Edit in Project Settings.' : undefined}
                 />
               </div>
 
@@ -759,45 +921,57 @@ export default function Dashboard() {
         </main>
       )}
 
-      {/* ── Live Battle Feed ── */}
-      {view === 'battle' && runMode === 'live' && (
+      {/* ── Battle View (unified for live + CI) ── */}
+      {view === 'battle' && (
         <div className="flex-1 flex flex-col min-h-0 animate-fade-in">
-          <BattleHeader
-            missionName={aiInstruction.slice(0, 40)}
-            elapsedTime={formatElapsed(elapsed)}
-            activeAgents={activeAgentCount}
-            totalAgents={totalAgents}
-            globalFrustration={globalFrustration}
-            logTickerEntries={logTickerEntries}
-            onAbort={stopTest}
-            testRunning={testRunning}
-          />
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            <LiveBrainView
-              agentUpdates={agentUpdates}
-              personas={enabledPersonas}
-              targets={targets}
-              flowEventsByRun={flowEventsByRun}
-              persistedRunsById={persistedRunsById}
-              persistenceSnapshotAtMs={persistenceSnapshotAtMs}
-              testRunning={testRunning}
-              recoveredFromPersistence={recoveredFromPersistence && !recoveryBannerDismissed}
-              onDismissRecoveryBanner={() => setRecoveryBannerDismissed(true)}
-              onViewLogs={handleViewLogs}
-            />
-          </div>
-        </div>
-      )}
+          {/* Pipeline progress: shown for CI before testing starts */}
+          {runMode === 'ci' && ciPhase !== 'idle' && !testRunning && selectedProject && (
+            <div className="flex-1 overflow-y-auto">
+              <CIPipelineProgress
+                project={selectedProject}
+                ciRef={ciRef}
+                phase={ciPhase}
+                error={ciError}
+                buildLog={ciRun?.build_log}
+                onBack={() => {
+                  setCiPhase('idle');
+                  setCiRun(null);
+                  setCiError(null);
+                  stopCIPoll();
+                }}
+              />
+            </div>
+          )}
 
-      {/* ── CI Battle Placeholder ── */}
-      {view === 'battle' && runMode === 'ci' && ciBattleActive && selectedProject && (
-        <div className="flex-1 overflow-y-auto animate-fade-in">
-          <CIBattlePlaceholder
-            project={selectedProject}
-            ciRef={ciRef}
-            status={ciRun?.status || 'queued'}
-            onBack={() => setCiBattleActive(false)}
-          />
+          {/* Live battle view: shown once testRunning is true (both live and CI) */}
+          {testRunning && (
+            <>
+              <BattleHeader
+                missionName={runMode === 'ci' ? `CI: ${selectedProject?.name || 'Build'}` : aiInstruction.slice(0, 40)}
+                elapsedTime={formatElapsed(elapsed)}
+                activeAgents={activeAgentCount}
+                totalAgents={totalAgents}
+                globalFrustration={globalFrustration}
+                logTickerEntries={logTickerEntries}
+                onAbort={stopTest}
+                testRunning={testRunning}
+              />
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <LiveBrainView
+                  agentUpdates={agentUpdates}
+                  personas={enabledPersonas}
+                  targets={targets}
+                  flowEventsByRun={flowEventsByRun}
+                  persistedRunsById={persistedRunsById}
+                  persistenceSnapshotAtMs={persistenceSnapshotAtMs}
+                  testRunning={testRunning}
+                  recoveredFromPersistence={recoveredFromPersistence && !recoveryBannerDismissed}
+                  onDismissRecoveryBanner={() => setRecoveryBannerDismissed(true)}
+                  onViewLogs={handleViewLogs}
+                />
+              </div>
+            </>
+          )}
         </div>
       )}
 
