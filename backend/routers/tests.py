@@ -120,6 +120,31 @@ async def get_test_status(
     }
 
 
+@router.get("/{test_id}/flow-runs", response_model=dict)
+async def get_test_flow_runs(
+    test_id: str,
+    orchestrator: TestOrchestrator = Depends(get_orchestrator),
+):
+    """
+    Get persisted PlanningFlow run/step state for battle view recovery and consistency checks.
+
+    Args:
+        test_id: Test ID
+        orchestrator: Test orchestrator instance
+
+    Returns:
+        dict with test_id and persisted flow runs
+    """
+    try:
+        runs = await orchestrator.get_flow_runs(test_id)
+        return {"test_id": test_id, "runs": runs}
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Flow persistence unavailable: {exc}",
+        ) from exc
+
+
 @router.get("/{test_id}/results", response_model=dict)
 async def get_test_results(
     test_id: str,

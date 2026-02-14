@@ -202,6 +202,38 @@ class FlowPersistenceTests(unittest.TestCase):
         self.assertIsInstance(state, FlowRunRecoveryState)
         self.assertFalse(state.resumable)
 
+    def test_list_test_recovery_states_filters_by_test_id(self):
+        fake_client = _FakeClient(
+            read_data={
+                "flow_runs": [
+                    {
+                        "run_id": "run-1",
+                        "test_id": "test-a",
+                        "status": "running",
+                        "goal": "signup",
+                        "plan_id": "plan-1",
+                    },
+                    {
+                        "run_id": "run-2",
+                        "test_id": "test-b",
+                        "status": "completed",
+                        "goal": "signup",
+                        "plan_id": "plan-2",
+                    },
+                ],
+                "flow_steps": [
+                    {"run_id": "run-1", "step_id": "step-0", "step_order": 0, "status": "in_progress"},
+                    {"run_id": "run-2", "step_id": "step-0", "step_order": 0, "status": "completed"},
+                ],
+            }
+        )
+        repo = FlowPersistenceRepository(client_factory=lambda: fake_client, use_thread=False)
+
+        states = asyncio.run(repo.list_test_recovery_states(test_id="test-a"))
+        self.assertEqual(1, len(states))
+        self.assertEqual("run-1", states[0].run["run_id"])
+        self.assertTrue(states[0].resumable)
+
 
 if __name__ == "__main__":
     unittest.main()

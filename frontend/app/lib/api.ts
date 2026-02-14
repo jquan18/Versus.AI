@@ -4,7 +4,8 @@ import type {
   TestConfig,
   TestStatusData,
   StartTestResponse,
-  StopTestResponse
+  StopTestResponse,
+  FlowRunsResponse,
 } from './types';
 
 // ============================================
@@ -141,6 +142,16 @@ export async function stopTest(testId: string): Promise<StopTestResponse> {
   return handleResponse<StopTestResponse>(response);
 }
 
+/**
+ * Get persisted flow runtime state for all runs in a test.
+ */
+export async function getFlowRuns(testId: string): Promise<FlowRunsResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/tests/${testId}/flow-runs`, {
+    cache: 'no-store',
+  });
+  return handleResponse<FlowRunsResponse>(response);
+}
+
 // ============================================
 // Population Engine API
 // ============================================
@@ -186,6 +197,7 @@ export const apiClient = {
   togglePersona,
   startTest,
   stopTest,
+  getFlowRuns,
   generatePersonas,
   saveGeneratedPersonas,
 };

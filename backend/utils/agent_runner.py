@@ -20,7 +20,7 @@ import random
 import re
 import shutil
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from typing import Optional, Callable, Dict, Any, List
@@ -147,7 +147,7 @@ class PersonaAgent:
         self.network_profile = network_profile
         self.ai_instruction = ai_instruction
         self.enable_recording = enable_recording
-        self.test_id = test_id or datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        self.test_id = test_id or datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         self.viewport = viewport or {"width": 393, "height": 852}
         self.locale = locale
 
@@ -185,6 +185,7 @@ class PersonaAgent:
         self._flow_managed = False
         self._flow_step_text: Optional[str] = None
         self._flow_agent: Optional[ObservableAgent] = None
+        self._captcha_solver_unavailable_logged = False
 
         # Time requirement enforcement (for instructions like "browse for 2 minutes")
         self._start_time = None  # Set when run() starts
@@ -645,6 +646,13 @@ CRITICAL BROWSER INTERACTION RULES:
     async def _on_step_error(self, agent: Agent, error: Exception):
         """Callback for when a step fails (e.g., LLM validation error)."""
         self.logger.error(f"Step {self.step_count} failed with error: {error}")
+        self._log_flow_diagnostic(
+            "on_step_error_callback",
+            error_type=type(error).__name__,
+            error_message=str(error),
+            consecutive_failures=int(getattr(getattr(agent, "state", None), "consecutive_failures", 0)),
+            extracted_step_error=self._extract_agent_step_error(agent),
+        )
 
         # Broadcast error update to frontend so it doesn't get stuck
         try:
@@ -664,6 +672,12 @@ CRITICAL BROWSER INTERACTION RULES:
             )
         except Exception as e:
             self.logger.error(f"Failed to broadcast error update: {e}")
+            self._log_flow_diagnostic(
+                "on_step_error_broadcast_failed",
+                error_type=type(e).__name__,
+                error_message=str(e),
+                step_count=self.step_count,
+            )
 
 
     # ── Pipeline Stage: Capture browser state ──
@@ -678,6 +692,7 @@ CRITICAL BROWSER INTERACTION RULES:
         # Screenshot capture has shown intermittent watchdog timeouts in this environment.
         state = None
         current_url = self.site_url
+        state_error_message: Optional[str] = None
         try:
             state = await asyncio.wait_for(
                 agent.browser_session.get_browser_state_summary(include_screenshot=False),
@@ -696,8 +711,10 @@ CRITICAL BROWSER INTERACTION RULES:
                     current_url = state.url or self.site_url
             except Exception as e2:
                 self.logger.warning(f"Browser state retry also failed: {e2}")
+                state_error_message = str(e2)
         except Exception as e:
             self.logger.warning(f"Failed to get browser state: {e}")
+            state_error_message = str(e)
 
         # Extract thought from agent's last reasoning
         thought = "Processing..."
@@ -739,7 +756,7 @@ CRITICAL BROWSER INTERACTION RULES:
                 "step": self.step_count,
                 "action": action_text,
                 "url": current_url,
-                "timestamp": datetime.utcnow().isoformat() + "Z",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "thought": thought if thought else ""
             })
 
@@ -755,7 +772,7 @@ CRITICAL BROWSER INTERACTION RULES:
         except Exception as e:
             self.logger.warning(f"Step {self.step_count}: Failed to get screenshot from state: {e}")
 
-        if not screenshot_b64:
+        if not screenshot_b64 and not self._is_fatal_browser_error(state_error_message):
             try:
                 if agent.browser_session:
                     raw_bytes = await asyncio.wait_for(
@@ -770,7 +787,12 @@ CRITICAL BROWSER INTERACTION RULES:
             except asyncio.TimeoutError:
                 self.logger.warning(f"Step {self.step_count}: Screenshot fallback timed out (8s)")
             except Exception as e:
-                self.logger.error(f"Step {self.step_count}: Screenshot fallback error: {e}")
+                if self._is_fatal_browser_error(str(e)):
+                    self.logger.debug(
+                        f"Step {self.step_count}: Screenshot fallback skipped due to unavailable browser session: {e}"
+                    )
+                else:
+                    self.logger.warning(f"Step {self.step_count}: Screenshot fallback error: {e}")
 
         return {
             "state": state,
@@ -904,6 +926,8 @@ CRITICAL BROWSER INTERACTION RULES:
         issue_detected: Optional[str], emotional_state, parsed_metric: Optional[int],
     ) -> None:
         """Stage 5: Record thought history + stream WebSocket update."""
+        step_number = max(1, self.step_count)
+
         # Check quit threshold
         if self.current_metric_value >= self.persona.quit_threshold:
             self.should_quit = True
@@ -914,8 +938,8 @@ CRITICAL BROWSER INTERACTION RULES:
 
         # Accumulate thought history entry WITHOUT screenshot (prevents OOM)
         thought_entry = AgentThoughtEntry(
-            step_number=self.step_count,
-            timestamp=datetime.utcnow().isoformat() + "Z",
+            step_number=step_number,
+            timestamp=datetime.now(timezone.utc).isoformat(),
             current_url=current_url,
             thought=thought or "",
             evaluation=evaluation,
@@ -935,14 +959,14 @@ CRITICAL BROWSER INTERACTION RULES:
                 update = AgentUpdate(
                     persona=self.persona.name,
                     site=self.site_url,
-                    timestamp=datetime.utcnow().isoformat() + "Z",
+                    timestamp=datetime.now(timezone.utc).isoformat(),
                     current_url=current_url,
                     screenshot=screenshot_b64,
                     thought=thought or "",
                     metric_value=self.current_metric_value,
                     metric_name=self.persona.metric_name,
                     issue_detected=issue_detected,
-                    step_number=self.step_count,
+                    step_number=step_number,
                     thought_history=[e.model_dump() for e in self.thought_history],
                     emotional_state=emotional_state.value if emotional_state else None,
                     compressed_progress=self.state_manager.get_compressed_progress() if self._last_page_context else None,
@@ -1060,7 +1084,11 @@ CRITICAL BROWSER INTERACTION RULES:
             await self._handle_runtime_captcha(agent, ctx)
             self.logger.info(f"Step {self.step_count}: === CAPTCHA CHECK END ===")
         else:
-            self.logger.warning(f"Step {self.step_count}: CAPTCHA solver not available!")
+            if not self._captcha_solver_unavailable_logged:
+                self._captcha_solver_unavailable_logged = True
+                self.logger.info(
+                    "CAPTCHA solver not configured; runtime CAPTCHA checks are disabled for this agent"
+                )
 
         # Stage 2: Extract page context (Phase 1) — pass pre-fetched URL/title to avoid redundant evaluate()
         try:
@@ -1868,15 +1896,96 @@ CRITICAL BROWSER INTERACTION RULES:
         agent.register_error_callback = self._on_step_error
         return agent
 
-    async def _safe_browser_state(self, agent: Agent):
+    def _log_flow_diagnostic(self, event: str, **fields: Any) -> None:
+        """Emit structured runtime diagnostics for flow-managed execution."""
+        payload: Dict[str, Any] = {
+            "event": event,
+            "persona": self.persona.name,
+            "site": self.site_url,
+            "test_id": self.test_id,
+            "step_count": self.step_count,
+        }
+        payload.update(fields)
+        if payload.get("error_message"):
+            payload["error_message"] = str(payload["error_message"])[:800]
+        self.logger.info("FLOW_DIAG %s", payload)
+
+    async def _safe_browser_state(
+        self,
+        agent: Agent,
+        *,
+        phase: str = "unknown",
+        run_id: Optional[str] = None,
+        step_id: Optional[str] = None,
+    ):
         """Best-effort state summary for flow receipts."""
         try:
             return await asyncio.wait_for(
                 agent.browser_session.get_browser_state_summary(include_screenshot=False),
                 timeout=5.0,
             )
+        except Exception as exc:
+            self._log_flow_diagnostic(
+                "browser_state_summary_failed",
+                phase=phase,
+                run_id=run_id,
+                step_id=step_id,
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+                consecutive_failures=int(getattr(getattr(agent, "state", None), "consecutive_failures", 0)),
+            )
+            return None
+
+    @staticmethod
+    def _extract_agent_step_error(agent: Agent) -> Optional[str]:
+        """Extract browser-use step error text from agent state, if present."""
+        try:
+            last_result = getattr(agent.state, "last_result", None)
+            if isinstance(last_result, list) and last_result:
+                error = getattr(last_result[-1], "error", None)
+                if error:
+                    return str(error)
         except Exception:
             return None
+        return None
+
+    @staticmethod
+    def _is_fatal_browser_error(error_message: Optional[str]) -> bool:
+        """Detect unrecoverable browser/CDP session failures."""
+        if not error_message:
+            return False
+        text = error_message.lower()
+        fatal_markers = (
+            "browserstaterequestevent",
+            "expected at least one handler to return a non-none result",
+            "root cdp client not initialized",
+            "target closed",
+            "session closed",
+            "connection closed",
+            "browser disconnected",
+        )
+        return any(marker in text for marker in fatal_markers)
+
+    @staticmethod
+    def _is_retryable_startup_browser_error(error_message: Optional[str]) -> bool:
+        """Detect startup browser errors that are often transient."""
+        if not error_message:
+            return False
+        text = error_message.lower()
+        return (
+            "browserstaterequestevent" in text
+            and "expected at least one handler to return a non-none result" in text
+        )
+
+    @staticmethod
+    def _max_total_failures(agent: Agent) -> int:
+        """Get browser-use total failure threshold (max + optional final retry)."""
+        try:
+            max_failures = int(getattr(agent.settings, "max_failures", 0))
+            final_retry = int(bool(getattr(agent.settings, "final_response_after_failure", False)))
+            return max_failures + final_retry
+        except Exception:
+            return 0
 
     def _build_semantic_observation_fingerprint(self, url: str, state=None) -> str:
         """Generate a semantic page fingerprint resilient to minor visual noise."""
@@ -1940,10 +2049,44 @@ CRITICAL BROWSER INTERACTION RULES:
         agent = self._flow_agent
         issues_before = len(self.issues_detected)
         started = time.perf_counter()
+        self._log_flow_diagnostic(
+            "flow_step_begin",
+            run_id=request.run_id,
+            step_id=request.step_id,
+            plan_id=request.plan_id,
+            plan_revision=request.plan_revision,
+            step_timeout_sec=request.step_timeout_sec,
+            max_actions_per_step=request.max_actions_per_step,
+            safety_decision=request.safety_decision,
+            safety_policy_id=request.safety_policy_id,
+            safety_trace_id=request.safety_trace_id,
+        )
 
-        before_state = await self._safe_browser_state(agent)
+        before_state = await self._safe_browser_state(
+            agent,
+            phase="pre_step_initial",
+            run_id=request.run_id,
+            step_id=request.step_id,
+        )
+        if before_state is None:
+            # One short retry helps avoid false positives during transient tab startup.
+            await asyncio.sleep(0.3)
+            before_state = await self._safe_browser_state(
+                agent,
+                phase="pre_step_retry",
+                run_id=request.run_id,
+                step_id=request.step_id,
+            )
         before_url = (before_state.url if before_state and getattr(before_state, "url", None) else (self._previous_url or self.site_url))
         before_hash = self._build_semantic_observation_fingerprint(before_url, before_state)
+        self._log_flow_diagnostic(
+            "flow_step_pre_state",
+            run_id=request.run_id,
+            step_id=request.step_id,
+            pre_state_available=before_state is not None,
+            pre_state_url=before_url,
+            pre_state_hash=before_hash,
+        )
 
         tool_status = "ok"
         error_code = None
@@ -1955,9 +2098,107 @@ CRITICAL BROWSER INTERACTION RULES:
 
         self._flow_step_text = request.step_text
         try:
+            if before_state is None:
+                # Warm-start races are possible just after browser/session creation.
+                # Continue with execution and let explicit step failures drive termination.
+                self.logger.debug(
+                    "Flow step pre-state unavailable for %s/%s; proceeding with bounded step execution",
+                    request.run_id,
+                    request.step_id,
+                )
+
+            failures_before = int(getattr(agent.state, "consecutive_failures", 0))
+            self._log_flow_diagnostic(
+                "flow_step_invoke",
+                run_id=request.run_id,
+                step_id=request.step_id,
+                failures_before=failures_before,
+            )
             await asyncio.wait_for(self._on_step_start(agent), timeout=request.step_timeout_sec)
             await asyncio.wait_for(agent.step(), timeout=request.step_timeout_sec)
-            await asyncio.wait_for(self._on_step_end(agent), timeout=request.step_timeout_sec)
+
+            failures_after = int(getattr(agent.state, "consecutive_failures", 0))
+            step_error_message = self._extract_agent_step_error(agent)
+            has_step_failure = failures_after > failures_before or bool(step_error_message)
+            self._log_flow_diagnostic(
+                "flow_step_post_invoke",
+                run_id=request.run_id,
+                step_id=request.step_id,
+                failures_after=failures_after,
+                has_step_failure=has_step_failure,
+                step_error_message=step_error_message,
+            )
+
+            if has_step_failure:
+                tool_status = "error"
+                error_code = "step_execution_error"
+                error_message = step_error_message or "agent step failed without explicit error"
+                max_total_failures = self._max_total_failures(agent)
+                if self._is_fatal_browser_error(error_message):
+                    retryable_startup_error = self._is_retryable_startup_browser_error(error_message)
+                    retryable_limit = 3
+                    if max_total_failures > 0:
+                        retryable_limit = max(1, min(retryable_limit, max_total_failures))
+
+                    if retryable_startup_error and failures_after < retryable_limit:
+                        run_status = "continue"
+                        step_status = "in_progress"
+                        summary = (
+                            f"recoverable startup browser state failure "
+                            f"({failures_after}/{retryable_limit}): {error_message}"
+                        )
+                        self._log_flow_diagnostic(
+                            "flow_step_failure_classified_recoverable_startup",
+                            run_id=request.run_id,
+                            step_id=request.step_id,
+                            failures_after=failures_after,
+                            retryable_limit=retryable_limit,
+                            error_message=error_message,
+                        )
+                    else:
+                        error_code = "browser_session_unavailable"
+                        run_status = "terminated_error"
+                        step_status = "failed"
+                        summary = f"fatal browser session error: {error_message}"
+                        self._log_flow_diagnostic(
+                            "flow_step_failure_classified_fatal_browser",
+                            run_id=request.run_id,
+                            step_id=request.step_id,
+                            failures_after=failures_after,
+                            retryable_startup_error=retryable_startup_error,
+                            retryable_limit=retryable_limit,
+                            error_message=error_message,
+                        )
+                elif max_total_failures > 0 and failures_after >= max_total_failures:
+                    run_status = "terminated_error"
+                    step_status = "failed"
+                    summary = (
+                        f"max consecutive failures reached: {failures_after}/{max_total_failures}. "
+                        f"Last error: {error_message}"
+                    )
+                    self._log_flow_diagnostic(
+                        "flow_step_failure_max_failures",
+                        run_id=request.run_id,
+                        step_id=request.step_id,
+                        failures_after=failures_after,
+                        max_total_failures=max_total_failures,
+                        error_message=error_message,
+                    )
+                else:
+                    # Allow transient parser/tool errors to continue.
+                    run_status = "continue"
+                    step_status = "in_progress"
+                    summary = f"recoverable step failure: {error_message}"
+                    self._log_flow_diagnostic(
+                        "flow_step_failure_recoverable",
+                        run_id=request.run_id,
+                        step_id=request.step_id,
+                        failures_after=failures_after,
+                        max_total_failures=max_total_failures,
+                        error_message=error_message,
+                    )
+            else:
+                await asyncio.wait_for(self._on_step_end(agent), timeout=request.step_timeout_sec)
         except asyncio.TimeoutError:
             tool_status = "error"
             error_code = "step_timeout"
@@ -1965,6 +2206,13 @@ CRITICAL BROWSER INTERACTION RULES:
             run_status = "terminated_abandoned"
             step_status = "abandoned"
             summary = error_message
+            self._log_flow_diagnostic(
+                "flow_step_timeout",
+                run_id=request.run_id,
+                step_id=request.step_id,
+                step_timeout_sec=request.step_timeout_sec,
+                error_message=error_message,
+            )
         except Exception as exc:
             tool_status = "error"
             error_code = "step_execution_error"
@@ -1972,14 +2220,46 @@ CRITICAL BROWSER INTERACTION RULES:
             run_status = "terminated_error"
             step_status = "failed"
             summary = f"step execution error: {exc}"
+            self._log_flow_diagnostic(
+                "flow_step_exception",
+                run_id=request.run_id,
+                step_id=request.step_id,
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+            )
         finally:
             self._flow_step_text = None
 
-        after_state = await self._safe_browser_state(agent)
+        if self._flow_step_text is not None:
+            self._flow_step_text = None
+
+        after_state = await self._safe_browser_state(
+            agent,
+            phase="post_step",
+            run_id=request.run_id,
+            step_id=request.step_id,
+        )
         after_url = (after_state.url if after_state and getattr(after_state, "url", None) else (self._previous_url or before_url))
         after_hash = self._build_semantic_observation_fingerprint(after_url, after_state)
         page_changed = before_url != after_url
         latency_ms = int((time.perf_counter() - started) * 1000)
+        self._log_flow_diagnostic(
+            "flow_step_result",
+            run_id=request.run_id,
+            step_id=request.step_id,
+            run_status=run_status,
+            step_status=step_status,
+            tool_status=tool_status,
+            error_code=error_code,
+            error_message=error_message,
+            latency_ms=latency_ms,
+            before_url=before_url,
+            after_url=after_url,
+            before_hash=before_hash,
+            after_hash=after_hash,
+            page_changed=page_changed,
+            new_issue_count=len(self.issues_detected[issues_before:]),
+        )
 
         new_issues = self.issues_detected[issues_before:]
         evidence_bundle_id = None
@@ -2056,7 +2336,7 @@ CRITICAL BROWSER INTERACTION RULES:
             observation_before_hash=before_hash,
             observation_after_hash=after_hash,
             latency_ms=latency_ms,
-            timestamp_utc=datetime.utcnow().isoformat() + "Z",
+            timestamp_utc=datetime.now(timezone.utc).isoformat(),
             metric_delta=float(self.current_metric_value) - float(request.persona_state.metric_value),
             issue_tags=list(new_issues),
             issue_evidence_bundle_id=evidence_bundle_id,
@@ -2081,8 +2361,20 @@ CRITICAL BROWSER INTERACTION RULES:
         settings = get_settings()
         goal_text = self.ai_instruction or "Complete the signup process"
         run_id = f"{self.test_id}:{self.persona.id}:{abs(hash(self.site_url)) % 100000}"
+        self._log_flow_diagnostic(
+            "flow_runtime_start",
+            run_id=run_id,
+            goal=goal_text,
+            max_steps=self.persona.browser_config.max_steps,
+            flow_max_actions_per_step=max(1, int(getattr(settings, "FLOW_MAX_ACTIONS_PER_STEP", 4))),
+            flow_step_timeout_sec=max(1, int(getattr(settings, "FLOW_STEP_TIMEOUT_SEC", 120))),
+            flow_persistence_enabled=bool(getattr(settings, "FLOW_PERSISTENCE_ENABLED", True)),
+        )
 
         agent = self._build_observable_agent()
+        # Must start browser session before calling agent.step() directly.
+        # agent.run() does this internally, but the flow runtime calls step() directly.
+        await agent.browser_session.start()
         persistence = None
         if bool(getattr(settings, "FLOW_PERSISTENCE_ENABLED", True)):
             try:
@@ -2093,6 +2385,7 @@ CRITICAL BROWSER INTERACTION RULES:
         flow = PlanningFlow(
             evidence_store=EvidenceStore(),
             persistence=persistence,
+            event_callback=self._emit_flow_event,
         )
         self._flow_evidence_store = flow.evidence_store
         self._flow_agent = agent
@@ -2159,6 +2452,15 @@ CRITICAL BROWSER INTERACTION RULES:
             self._flow_managed = False
             self._flow_agent = None
 
+    async def _emit_flow_event(self, event: Dict[str, Any]) -> None:
+        """Best-effort websocket emission for PlanningFlow state machine events."""
+        if not self.websocket_callback:
+            return
+        try:
+            await self.websocket_callback(event)
+        except Exception as exc:
+            self.logger.debug(f"Flow event websocket callback failed: {exc}")
+
     async def run(self) -> Dict[str, Any]:
         """
         Run the persona agent through the target flow.
@@ -2188,6 +2490,8 @@ CRITICAL BROWSER INTERACTION RULES:
 
         try:
             if self.navigation_controller:
+                # Must start browser session before calling agent.step() directly.
+                await agent.browser_session.start()
                 # SOTA 4.7: Manual step loop with navigation decisions
                 max_steps = self.persona.browser_config.max_steps
                 for step_idx in range(max_steps):
@@ -2391,7 +2695,7 @@ CRITICAL BROWSER INTERACTION RULES:
 
         summary_entry = AgentThoughtEntry(
             step_number=self.step_count + 1,
-            timestamp=datetime.utcnow().isoformat() + "Z",
+            timestamp=datetime.now(timezone.utc).isoformat(),
             current_url=last_url,
             thought=final_result,
             evaluation=eval_text,
@@ -2410,7 +2714,7 @@ CRITICAL BROWSER INTERACTION RULES:
                 update = AgentUpdate(
                     persona=self.persona.name,
                     site=self.site_url,
-                    timestamp=datetime.utcnow().isoformat() + "Z",
+                    timestamp=datetime.now(timezone.utc).isoformat(),
                     current_url=last_url,
                     screenshot="",
                     thought=final_result,

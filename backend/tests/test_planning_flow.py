@@ -112,6 +112,56 @@ def _ok_result(request) -> StepExecutionResult:
 
 
 class PlanningFlowTests(unittest.TestCase):
+    def test_flow_emits_state_machine_events(self):
+        emitted = []
+
+        async def on_event(event):
+            emitted.append(event)
+
+        flow = PlanningFlow(
+            persona_store=PersonaStateStore(),
+            task_store=TaskStateStore(),
+            plan_store=PlanStore(),
+            event_log=EventLog(),
+            evidence_store=EvidenceStore(),
+            event_callback=on_event,
+        )
+
+        async def execute_step(request):
+            step_result = _ok_result(request)
+            step_result.plan_step_status = "completed"
+            step_result.run_status = "completed"
+            step_result.summary = "done"
+            return step_result
+
+        async def run_test():
+            return await flow.run(
+                FlowRunRequest(
+                    run_id="run-events",
+                    test_id="test-events",
+                    persona="Margaret",
+                    site="https://example.com",
+                    goal="signup",
+                    plan_steps=["step-a"],
+                    persona_state=_persona_snapshot("run-events"),
+                    task_state=_task_snapshot("run-events"),
+                    max_steps=2,
+                ),
+                execute_step=execute_step,
+            )
+
+        result = asyncio.run(run_test())
+        self.assertEqual("completed", result.run_status)
+        phases = {(e.get("phase"), e.get("phase_status")) for e in emitted}
+        self.assertIn(("plan", "start"), phases)
+        self.assertIn(("plan", "end"), phases)
+        self.assertIn(("gate", "start"), phases)
+        self.assertIn(("gate", "end"), phases)
+        self.assertIn(("execute", "start"), phases)
+        self.assertIn(("execute", "end"), phases)
+        self.assertIn(("commit", "end"), phases)
+        self.assertIn(("refine", "end"), phases)
+
     def test_load_recovery_state_delegates_to_persistence(self):
         expected_state = FlowRunRecoveryState(run={"run_id": "run-recover"}, steps=[], resumable=True)
 

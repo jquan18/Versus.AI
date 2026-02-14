@@ -148,6 +148,19 @@ class FlowPersistenceRepository:
             resumable=result["resumable"],
         )
 
+    async def list_test_recovery_states(self, *, test_id: str) -> list[FlowRunRecoveryState]:
+        result = await self._run_sync(self._sync_list_test_recovery_states, test_id)
+        states: list[FlowRunRecoveryState] = []
+        for item in result:
+            states.append(
+                FlowRunRecoveryState(
+                    run=item["run"],
+                    steps=item["steps"],
+                    resumable=item["resumable"],
+                )
+            )
+        return states
+
     async def _run_sync(self, fn, *args):
         if self._use_thread:
             return await asyncio.to_thread(fn, *args)
@@ -319,4 +332,44 @@ class FlowPersistenceRepository:
             "steps": step_rows,
             "resumable": run_row.get("status") == "running",
         }
-        return {"ok": False, "error": "unexpected_rpc_response", "raw": data}
+
+    def _sync_list_test_recovery_states(self, test_id: str) -> list[dict[str, Any]]:
+        client = self._client_factory()
+        runs_response = (
+            client.table("flow_runs")
+            .select(
+                (
+                    "run_id,test_id,persona,site,goal,plan_id,plan_revision,current_step_id,"
+                    "status,persona_version,task_version,terminal_reason,policy_trace_id,"
+                    "created_at,updated_at"
+                )
+            )
+            .eq("test_id", test_id)
+            .order("created_at")
+            .execute()
+        )
+        runs = runs_response.data or []
+        states: list[dict[str, Any]] = []
+        for run_row in runs:
+            run_id = run_row["run_id"]
+            steps_response = (
+                client.table("flow_steps")
+                .select(
+                    (
+                        "run_id,step_id,step_order,step_text,status,summary,policy_id,"
+                        "safety_decision,policy_trace_id,updated_at"
+                    )
+                )
+                .eq("run_id", run_id)
+                .order("step_order")
+                .execute()
+            )
+            step_rows = steps_response.data or []
+            states.append(
+                {
+                    "run": run_row,
+                    "steps": step_rows,
+                    "resumable": run_row.get("status") == "running",
+                }
+            )
+        return states

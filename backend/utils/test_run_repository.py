@@ -2,7 +2,7 @@
 Test Run Repository - Persist test runs to Supabase for history tracking.
 """
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 
 from backend.utils.supabase_client import get_supabase_client
@@ -35,7 +35,7 @@ class TestRunRepository:
             "ai_instruction": config.get("ai_instruction"),
             "locale": config.get("locale", "en-US"),
             "enabled_persona_ids": config.get("enabled_persona_ids", []),
-            "started_at": datetime.utcnow().isoformat(),
+            "started_at": datetime.now(timezone.utc).isoformat(),
         }
         try:
             self.table.insert(record).execute()
@@ -56,7 +56,7 @@ class TestRunRepository:
             "root_causes": results.get("root_causes", []),
             "evaluation": results.get("evaluation"),
             "stopped": results.get("stopped", False),
-            "completed_at": datetime.utcnow().isoformat(),
+            "completed_at": datetime.now(timezone.utc).isoformat(),
         }
         try:
             self.table.update(update).eq("id", test_id).execute()

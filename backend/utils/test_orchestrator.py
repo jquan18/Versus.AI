@@ -33,6 +33,7 @@ from backend.utils.root_cause_analyzer import RootCauseAnalyzer
 from backend.utils.connection_manager import ConnectionManager
 from backend.utils.evaluation import EvaluationEngine
 from backend.utils.test_run_repository import TestRunRepository
+from backend.utils.flow.persistence import FlowPersistenceRepository
 from backend.utils.captcha.extension_loader import get_extension_chrome_args, cleanup_extension
 from backend.utils.chrome_launcher import (
     find_free_port, launch_chrome_and_wait, kill_chrome, cleanup_temp_profile,
@@ -64,6 +65,7 @@ class TestOrchestrator:
         self.root_cause_analyzer = RootCauseAnalyzer()
         self.evaluation_engine = EvaluationEngine()
         self.test_run_repository = TestRunRepository()
+        self.flow_persistence = FlowPersistenceRepository()
 
         # LLM client for generating summaries (same as root_cause_analyzer)
         settings = get_settings()
@@ -938,8 +940,28 @@ Respond with ONLY the summary text, no formatting or labels."""
                 self.logger.info(f"Cancelling test {test_id}")
                 task_handle.cancel()
                 test_record["status"] = TestStatus.STOPPED
-                test_record["stopped_at"] = datetime.utcnow()
+                test_record["stopped_at"] = datetime.now(timezone.utc)
                 return True
             else:
                 self.logger.warning(f"Test {test_id} task unavailable or already done")
                 return False
+
+    async def get_flow_runs(self, test_id: str) -> list[dict[str, Any]]:
+        """
+        Load persisted PlanningFlow runtime state for all runs under a test.
+
+        Args:
+            test_id: Test identifier
+
+        Returns:
+            List of persisted run snapshots with ordered step state.
+        """
+        states = await self.flow_persistence.list_test_recovery_states(test_id=test_id)
+        return [
+            {
+                "run": state.run,
+                "steps": state.steps,
+                "resumable": state.resumable,
+            }
+            for state in states
+        ]
