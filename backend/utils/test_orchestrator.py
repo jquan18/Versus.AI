@@ -85,6 +85,9 @@ class TestOrchestrator:
         # CAPTCHA solver (set from main.py lifespan)
         self.captcha_solver = None
 
+        # Set True during server shutdown (Ctrl+C) to skip slow summary generation
+        self._shutting_down = False
+
     async def start_test(
         self,
         test_config: TestConfig,
@@ -282,15 +285,15 @@ class TestOrchestrator:
             await self._finalize_test(test_id, agent_results)
 
         except asyncio.CancelledError:
-            # Test was cancelled via stop_test() — generate summaries from collected data
-            self.logger.info(f"Test {test_id} cancelled — generating summaries from collected data")
+            self.logger.info(f"Test {test_id} cancelled — {'server shutdown' if self._shutting_down else 'generating summaries'}")
             async with self._test_lock:
                 if test_id in self.active_tests:
                     self.active_tests[test_id]["status"] = TestStatus.STOPPED
                     self.active_tests[test_id]["stopped_at"] = datetime.now(timezone.utc)
 
-            # Collect partial results from stored agent instances
-            await self._generate_stop_summaries(test_id)
+            # Skip slow summary generation during server shutdown (Ctrl+C)
+            if not self._shutting_down:
+                await self._generate_stop_summaries(test_id)
         except Exception as e:
             self.logger.error(f"Test {test_id} failed: {e}", exc_info=True)
             async with self._test_lock:
@@ -305,16 +308,7 @@ class TestOrchestrator:
                     test_id=test_id,
                 ))
         finally:
-            # Clean up browser-use Browser wrappers
-            for i, b in enumerate(browsers):
-                try:
-                    await b.kill()
-                except Exception as e:
-                    self.logger.error(f"Test {test_id}: Browser {i} cleanup error: {e}", exc_info=True)
-            if browsers:
-                self.logger.info(f"Test {test_id}: Closed {len(browsers)} browser-use sessions")
-
-            # Kill Chrome subprocesses and remove temp profiles
+            # Kill Chrome subprocesses FIRST (synchronous, guaranteed to close windows)
             for i, (proc, temp_dir) in enumerate(chrome_procs):
                 try:
                     kill_chrome(proc)
@@ -326,6 +320,17 @@ class TestOrchestrator:
                     self.logger.warning(f"Test {test_id}: Temp profile cleanup error: {e}")
             if chrome_procs:
                 self.logger.info(f"Test {test_id}: Killed {len(chrome_procs)} Chrome processes")
+
+            # Clean up browser-use sessions (best-effort with timeout, CDP may be broken)
+            for i, b in enumerate(browsers):
+                try:
+                    await asyncio.wait_for(b.kill(), timeout=3.0)
+                except asyncio.TimeoutError:
+                    self.logger.warning(f"Test {test_id}: Browser {i} kill timed out, skipping")
+                except Exception as e:
+                    self.logger.debug(f"Test {test_id}: Browser {i} cleanup error: {e}")
+            if browsers:
+                self.logger.info(f"Test {test_id}: Closed {len(browsers)} browser-use sessions")
 
             # Clean up CapSolver extension temp files
             cleanup_extension()

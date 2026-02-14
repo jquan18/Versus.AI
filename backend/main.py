@@ -485,30 +485,47 @@ async def lifespan(app: FastAPI):
     from backend.mcp import mcp_http_app
     async with mcp_http_app.router.lifespan_context(app):
         logger.info("MCP server initialized at /mcp")
-        yield
-
-    # Shutdown — cancel active tests so their finally blocks kill Chrome
-    for test_id, record in list(orchestrator.active_tests.items()):
-        task = record.get("task_handle")
-        if task and not task.done():
-            task.cancel()
-            logger.info(f"Cancelling active test {test_id}")
-
-    # Give tasks time to run their finally cleanup (kill Chrome, temp profiles)
-    cancelled = [r["task_handle"] for r in orchestrator.active_tests.values()
-                 if r.get("task_handle") and not r["task_handle"].done()]
-    if cancelled:
-        await asyncio.gather(*cancelled, return_exceptions=True)
-        logger.info(f"Cleaned up {len(cancelled)} active test(s)")
-
-    # Close Google Auth browser if open
-    if auth_manager:
         try:
-            await auth_manager.close()
-        except Exception as e:
-            logger.warning(f"Auth manager cleanup error: {e}")
+            yield
+        finally:
+            from backend.utils.chrome_launcher import kill_all_tracked_chrome
 
-    logger.info("Shutting down Versus.AI Backend")
+            # 1. Kill all Chrome browsers IMMEDIATELY (user wants instant window close)
+            kill_all_tracked_chrome()
+            logger.info("Killed all tracked Chrome processes")
+
+            # 2. Signal orchestrator to skip slow summary generation
+            orchestrator._shutting_down = True
+
+            # 3. Cancel active test tasks
+            for test_id, record in list(orchestrator.active_tests.items()):
+                task = record.get("task_handle")
+                if task and not task.done():
+                    task.cancel()
+                    logger.info(f"Cancelling active test {test_id}")
+
+            # 4. Brief wait for task cleanup (temp profiles, state), hard cap 5s
+            cancelled = [r["task_handle"] for r in orchestrator.active_tests.values()
+                         if r.get("task_handle") and not r["task_handle"].done()]
+            if cancelled:
+                _, pending = await asyncio.wait(cancelled, timeout=5)
+                if pending:
+                    logger.warning(f"{len(pending)} test task(s) did not finish in 5s, forcing exit")
+                    for t in pending:
+                        t.cancel()
+                else:
+                    logger.info(f"Cleaned up {len(cancelled)} active test(s)")
+
+            # 5. Close Google Auth browser if open
+            if auth_manager:
+                try:
+                    await auth_manager.close()
+                except Exception as e:
+                    logger.warning(f"Auth manager cleanup error: {e}")
+
+            # 6. Final safety net
+            kill_all_tracked_chrome()
+            logger.info("Shutting down Versus.AI Backend")
 
 
 # Create FastAPI app

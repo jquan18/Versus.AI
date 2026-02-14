@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 
 import type {
   AgentUpdate,
@@ -54,6 +54,13 @@ interface LaneRunData {
   runStatus: string;
   summary: string;
   consistency: ConsistencyState;
+}
+
+interface PhaseTimelineEntry {
+  phase: FlowPhase;
+  state: PhaseDisplayState;
+  detail: string;
+  timestamp: string | null;
 }
 
 function parseTs(ts?: string | null): number {
@@ -163,6 +170,118 @@ function phaseMeta(state: PhaseDisplayState): { dot: string; text: string } {
   }
 }
 
+function phaseLabel(phase: FlowPhase): string {
+  return phase.toUpperCase();
+}
+
+function phaseStateLabel(state: PhaseDisplayState): string {
+  switch (state) {
+    case 'completed':
+      return 'DONE';
+    case 'active':
+      return 'LIVE';
+    case 'error':
+      return 'BLOCKED';
+    default:
+      return 'QUEUED';
+  }
+}
+
+function phaseRowTone(state: PhaseDisplayState): string {
+  switch (state) {
+    case 'completed':
+      return 'border-success/20 bg-success/5';
+    case 'active':
+      return 'border-primary/35 bg-primary/10';
+    case 'error':
+      return 'border-danger/25 bg-danger/10';
+    default:
+      return 'border-slate-700/70 bg-surface-darker/50';
+  }
+}
+
+function fallbackPhaseDetail(phase: FlowPhase, state: PhaseDisplayState): string {
+  if (state === 'pending') return 'Waiting for this step.';
+  if (state === 'completed') return `${phaseLabel(phase)} completed.`;
+  if (state === 'error') return `${phaseLabel(phase)} failed.`;
+  return `${phaseLabel(phase)} in progress.`;
+}
+
+function phaseEventDetail(event: FlowEvent | null, phase: FlowPhase, state: PhaseDisplayState): string {
+  if (!event) return fallbackPhaseDetail(phase, state);
+  if (event.error?.message) return event.error.message;
+  if (event.summary && event.summary.trim()) return event.summary.trim();
+  if (event.policy?.decision === 'policy_blocked') return 'Blocked by policy gate.';
+  if (event.phase_status === 'start') return `${phaseLabel(phase)} started.`;
+  if (event.phase_status === 'end') return `${phaseLabel(phase)} finished.`;
+  if (event.phase_status === 'error') return `${phaseLabel(phase)} encountered an error.`;
+  return fallbackPhaseDetail(phase, state);
+}
+
+function buildPhaseTimeline(
+  events: FlowEvent[],
+  phaseStates: Record<FlowPhase, PhaseDisplayState>,
+): Record<FlowPhase, PhaseTimelineEntry> {
+  const latestByPhase: Partial<Record<FlowPhase, FlowEvent>> = {};
+
+  for (const event of events) {
+    latestByPhase[event.phase] = event;
+  }
+
+  return PHASES.reduce((acc, phase) => {
+    const event = latestByPhase[phase] ?? null;
+    acc[phase] = {
+      phase,
+      state: phaseStates[phase],
+      detail: phaseEventDetail(event, phase, phaseStates[phase]),
+      timestamp: event?.ts || null,
+    };
+    return acc;
+  }, {} as Record<FlowPhase, PhaseTimelineEntry>);
+}
+
+function formatFlowTime(ts: string | null): string {
+  if (!ts) return '--';
+  const parsed = Date.parse(ts);
+  if (Number.isNaN(parsed)) return '--';
+  return new Date(parsed).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function formatRunStatus(runStatus: string): string {
+  return (runStatus || 'running').replace('terminated_', 'halted_').replace(/_/g, ' ');
+}
+
+function buildInteractionSummary(data: LaneRunData): {
+  headline: string;
+  detail: string;
+  location: string | null;
+  timestamp: string | null;
+} {
+  const stepLabel = typeof data.update?.step_number === 'number'
+    ? `STEP ${data.update.step_number}`
+    : 'LATEST STEP';
+  const action = data.latestEvent?.tool?.name?.trim()
+    || data.latestEvent?.phase?.toUpperCase()
+    || 'EXECUTION';
+  const detail = data.latestEvent?.summary?.trim()
+    || data.update?.thought?.trim()
+    || data.summary
+    || 'Agent completed the workflow and is syncing the final state.';
+  const location = data.update?.current_url
+    || data.latestEvent?.tool?.page_after_url
+    || data.latestEvent?.tool?.page_before_url
+    || data.site
+    || null;
+  const timestamp = data.latestEvent?.ts || data.update?.timestamp || null;
+
+  return {
+    headline: `${stepLabel} • ${action}`,
+    detail,
+    location,
+    timestamp,
+  };
+}
+
 function runStatusTone(runStatus: string): string {
   if (runStatus === 'running') return 'text-primary';
   if (runStatus === 'completed') return 'text-success';
@@ -208,32 +327,24 @@ function kpiSummary(runs: LaneRunData[], allEvents: FlowEvent[]): {
 
 function BrainLaneCard({
   data,
-  selected,
-  onSelect,
   onViewLogs,
 }: {
   data: LaneRunData;
-  selected: boolean;
-  onSelect: () => void;
   onViewLogs: () => void;
 }) {
   const consistency = consistencyMeta(data.consistency);
+  const phaseTimeline = buildPhaseTimeline(data.events, data.phaseStates);
+  const allPhasesGreen = PHASES.every((phase) => data.phaseStates[phase] === 'completed');
+  const interactionSummary = buildInteractionSummary(data);
+  const activePhase = PHASES.find((phase) => data.phaseStates[phase] === 'active');
+  const liveActivity = data.latestEvent?.error?.message
+    || data.latestEvent?.summary?.trim()
+    || (activePhase ? `${phaseLabel(activePhase)} in progress.` : data.summary || 'Awaiting flow events...');
 
   return (
     <article
-      className={`bg-surface-dark border rounded-lg p-4 shadow-lg relative overflow-hidden cursor-pointer transition-all ${
-        selected ? 'border-primary/60 shadow-glow-sm' : 'border-primary/20 hover:border-primary/40'
-      }`}
-      onClick={onSelect}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
-      aria-label={`Open flow inspector for ${data.persona} on ${data.siteLabel}`}
+      className="bg-surface-dark border rounded-lg p-4 shadow-lg relative overflow-hidden transition-all border-primary/20 hover:border-primary/40"
+      aria-label={`Agent execution lane for ${data.persona} on ${data.siteLabel}`}
     >
       <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-primary/50 to-transparent" />
 
@@ -252,35 +363,71 @@ function BrainLaneCard({
         </span>
       </div>
 
-      <div className="grid grid-cols-5 gap-1 mb-3">
-        {PHASES.map((phase) => {
-          const meta = phaseMeta(data.phaseStates[phase]);
-          return (
-            <div key={phase} className="flex flex-col items-center gap-1">
-              <span className={`w-2.5 h-2.5 rounded-full ${meta.dot}`} />
-              <span className={`text-[9px] uppercase tracking-widest font-mono ${meta.text}`}>{phase}</span>
-            </div>
-          );
-        })}
-      </div>
+      {allPhasesGreen ? (
+        <div className="mb-3 rounded-lg border border-primary/45 bg-gradient-to-r from-primary/20 via-primary/10 to-primary/5 px-3 py-2.5 shadow-[0_0_24px_rgba(13,166,242,0.14)]">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="text-[10px] uppercase tracking-widest text-primary font-mono">Live Summary</span>
+            <span className="text-[9px] uppercase tracking-widest font-mono text-primary/90">
+              {formatFlowTime(interactionSummary.timestamp)}
+            </span>
+          </div>
+          <p className="text-[10px] uppercase tracking-widest font-mono text-primary/90">{interactionSummary.headline}</p>
+          <p className="mt-1 text-xs text-white/95 leading-snug line-clamp-2">{interactionSummary.detail}</p>
+          {interactionSummary.location && (
+            <p className="mt-1 text-[10px] text-primary/85 font-mono truncate">On: {interactionSummary.location}</p>
+          )}
+        </div>
+      ) : (
+        <div className="mb-3 rounded-lg border border-primary/20 bg-surface-darker/55 p-2.5">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[10px] uppercase tracking-widest text-text-faint font-mono">Agent Steps</span>
+            <span className={`text-[9px] font-mono uppercase tracking-widest ${runStatusTone(data.runStatus)}`}>
+              {activePhase ? `${phaseLabel(activePhase)} LIVE` : formatRunStatus(data.runStatus)}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {PHASES.map((phase, index) => {
+              const step = phaseTimeline[phase];
+              const meta = phaseMeta(step.state);
+              return (
+                <div
+                  key={phase}
+                  className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2 rounded-md border px-2 py-1.5 ${phaseRowTone(step.state)}`}
+                >
+                  <span className={`mt-1 h-2.5 w-2.5 rounded-full ${meta.dot}`} />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[9px] uppercase tracking-widest font-mono ${meta.text}`}>
+                        {index + 1}. {phaseLabel(phase)}
+                      </span>
+                      <span className={`text-[8px] uppercase tracking-widest font-mono ${meta.text}`}>
+                        {phaseStateLabel(step.state)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-text-secondary leading-snug line-clamp-1">{step.detail}</p>
+                  </div>
+                  <span className="text-[9px] font-mono text-text-faint pt-0.5">{formatFlowTime(step.timestamp)}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-12 gap-3">
         <div className="col-span-4">
           <SimulatedViewport screenshot={data.update?.screenshot} isCritical={data.runStatus.includes('terminated')} />
         </div>
         <div className="col-span-8 space-y-2">
-          <div className="text-[10px] uppercase tracking-widest text-text-faint font-mono">Summary</div>
-          <p className="text-xs text-text-secondary line-clamp-2">{data.summary || 'Awaiting flow events...'}</p>
+          <div className="text-[10px] uppercase tracking-widest text-text-faint font-mono">Current Activity</div>
+          <p className="text-xs text-text-secondary line-clamp-2">{liveActivity}</p>
           <div className="flex items-center justify-between gap-2">
             <span className={`text-[10px] font-mono uppercase tracking-widest ${runStatusTone(data.runStatus)}`}>
-              {data.runStatus || 'running'}
+              {formatRunStatus(data.runStatus)}
             </span>
             <button
               className="text-[10px] font-mono text-primary/80 hover:text-primary uppercase tracking-wider cursor-pointer"
-              onClick={(e) => {
-                e.stopPropagation();
-                onViewLogs();
-              }}
+              onClick={onViewLogs}
               aria-label={`View logs for ${data.persona}`}
             >
               View Logs →
@@ -290,74 +437,6 @@ function BrainLaneCard({
         </div>
       </div>
     </article>
-  );
-}
-
-function BrainInspector({ data }: { data: LaneRunData | null }) {
-  if (!data) {
-    return (
-      <aside className="bg-surface-dark border border-primary/20 rounded-lg p-4 h-full min-h-[500px]">
-        <div className="text-[10px] uppercase tracking-widest text-text-faint font-mono mb-2">Flow Inspector</div>
-        <p className="text-sm text-text-muted">Select an agent lane to inspect flow trace and persisted runtime state.</p>
-      </aside>
-    );
-  }
-
-  const consistency = consistencyMeta(data.consistency);
-
-  return (
-    <aside className="bg-surface-dark border border-primary/20 rounded-lg p-4 h-full min-h-[500px] sticky top-4">
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <div>
-          <div className="text-sm text-white font-bold">{data.persona}</div>
-          <div className="text-[10px] uppercase tracking-widest text-text-faint font-mono">{data.siteLabel}</div>
-        </div>
-        <span className={`text-[10px] font-mono font-bold px-2 py-1 border rounded-full ${consistency.className}`}>
-          {consistency.label}
-        </span>
-      </div>
-
-      <div className="text-[10px] uppercase tracking-widest text-text-faint font-mono mb-2">Trace</div>
-      <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
-        {data.events.slice(-20).reverse().map((event) => (
-          <div key={event.event_id} className="border border-slate-700 rounded p-2 bg-surface-darker/60">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] uppercase tracking-widest font-mono text-primary">
-                {event.phase} • {event.phase_status}
-              </span>
-              <span className="text-[9px] font-mono text-text-faint">{new Date(event.ts).toLocaleTimeString()}</span>
-            </div>
-            {event.summary && <p className="text-xs text-text-secondary mt-1">{event.summary}</p>}
-            {event.error?.message && <p className="text-xs text-danger mt-1">{event.error.message}</p>}
-          </div>
-        ))}
-        {data.events.length === 0 && <p className="text-xs text-text-faint">No flow events yet.</p>}
-      </div>
-
-      <div className="h-px bg-primary/10 my-3" />
-
-      <div className="text-[10px] uppercase tracking-widest text-text-faint font-mono mb-2">Persistent State</div>
-      {data.persisted ? (
-        <div className="space-y-2">
-          <div className="text-xs text-text-secondary">
-            Status: <span className={runStatusTone(data.persisted.run.status || '')}>{data.persisted.run.status || 'unknown'}</span>
-          </div>
-          <div className="text-xs text-text-secondary">Plan Revision: {data.persisted.run.plan_revision ?? '-'}</div>
-          <div className="text-xs text-text-secondary">Current Step: {data.persisted.run.current_step_id ?? '-'}</div>
-          <div className="text-xs text-text-secondary">Persona/Task Versions: {data.persisted.run.persona_version ?? '-'} / {data.persisted.run.task_version ?? '-'}</div>
-          <div className="max-h-36 overflow-y-auto border border-slate-700 rounded bg-surface-darker/60 p-2 space-y-1">
-            {data.persisted.steps.map((step) => (
-              <div key={step.step_id} className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                <span className="text-text-muted">{step.step_id}</span>
-                <span className={runStatusTone(step.status || '')}>{step.status || 'unknown'}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <p className="text-xs text-text-faint">Persistence snapshot pending for this run.</p>
-      )}
-    </aside>
   );
 }
 
@@ -373,7 +452,6 @@ export default function LiveBrainView({
   onDismissRecoveryBanner,
   onViewLogs,
 }: LiveBrainViewProps) {
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const targetLabelById = useMemo(() => {
     const map = new Map<string, string>();
@@ -503,7 +581,6 @@ export default function LiveBrainView({
     return Object.values(runsByKey).sort((a, b) => a.persona.localeCompare(b.persona));
   }, [agentUpdates, flowEventsByRun, persistedRunsById, personas, persistenceSnapshotAtMs, targetByUrl, targetLabelById, targets, testRunning]);
 
-  const selected = allRuns.find((run) => run.runId === selectedRunId) || allRuns[0] || null;
   const allEvents = useMemo(() => Object.values(flowEventsByRun).flat(), [flowEventsByRun]);
   const kpi = kpiSummary(allRuns, allEvents);
 
@@ -543,12 +620,12 @@ export default function LiveBrainView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {targets.map((target, idx) => {
           const label = target.name?.trim() || `Target ${alphabet[idx] || idx + 1}`;
           const runs = allRuns.filter((run) => run.targetId === target.id);
           return (
-            <section key={target.id} className="xl:col-span-4 space-y-3">
+            <section key={target.id} className="space-y-3">
               <div className="flex items-center gap-2 mb-1">
                 <span className="w-5 h-5 rounded bg-primary/20 border border-primary/40 flex items-center justify-center text-[10px] font-mono font-bold text-primary">
                   {alphabet[idx] || idx + 1}
@@ -559,18 +636,12 @@ export default function LiveBrainView({
                 <BrainLaneCard
                   key={run.runId}
                   data={run}
-                  selected={selected?.runId === run.runId}
-                  onSelect={() => setSelectedRunId(run.runId)}
                   onViewLogs={() => onViewLogs(run.persona, run.site, run.targetId)}
                 />
               ))}
             </section>
           );
         })}
-
-        <section className="xl:col-span-4">
-          <BrainInspector data={selected} />
-        </section>
       </div>
     </div>
   );
