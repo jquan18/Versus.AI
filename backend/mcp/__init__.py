@@ -7,6 +7,7 @@ from backend.mcp.server import mcp
 
 # HTTP ASGI app for mounting into FastAPI at /mcp
 # path="/" because the parent app.mount("/mcp", ...) provides the prefix
-mcp_http_app = mcp.http_app(path="/")
+# Use SSE transport for broad client compatibility (Kilo Code, Claude Desktop, etc.)
+mcp_http_app = mcp.http_app(path="/", transport="sse")
 
 __all__ = ["mcp", "mcp_http_app"]
