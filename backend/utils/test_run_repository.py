@@ -60,6 +60,7 @@ class TestRunRepository:
             "root_causes": results.get("root_causes", []),
             "evaluation": results.get("evaluation"),
             "stopped": results.get("stopped", False),
+            "summary": results.get("summary"),
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
         try:

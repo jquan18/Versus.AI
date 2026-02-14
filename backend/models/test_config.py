@@ -254,6 +254,10 @@ class RootCause(BaseModel):
     reproduction_steps: List[str] = Field(..., description="Steps to reproduce the issue")
     suggested_fix: str = Field(..., description="Recommended fix")
 
+    # Site/target association
+    affected_sites: List[str] = Field(default_factory=list, description="Site URLs where this issue was observed")
+    target_ids: List[str] = Field(default_factory=list, description="Target IDs where this issue was observed")
+
     # Historical context (NEW)
     related_issues: List[RelatedIssue] = Field(
         default_factory=list,

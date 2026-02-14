@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import type { TestComplete, Severity, FixProposal, EvaluationMetrics, TestTargetResult, Project } from '../../lib/types';
+import type { TestComplete, Severity, FixProposal, EvaluationMetrics, TestTargetResult, Project, RootCause } from '../../lib/types';
 import { API_BASE_URL } from '../../lib/constants';
 import RadarScoreChart from './RadarScoreChart';
 import PersonaDropoff from './PersonaDropoff';
@@ -43,6 +43,21 @@ export default function PostBattleDebrief({ results, onNewMission, project, onGe
       ), sortedTargets[0])
     : undefined;
   const isVictory = controlTarget && bestTarget ? controlTarget.target_id === bestTarget.target_id : false;
+
+  // Group root causes by target
+  const knownTargetIds = new Set(sortedTargets.map((t) => t.target_id));
+  const targetRootCauses: Record<string, RootCause[]> = {};
+  const commonRootCauses: RootCause[] = [];
+  for (const rc of results.root_causes) {
+    const ids = rc.target_ids ?? [];
+    if (ids.length === 1 && knownTargetIds.has(ids[0])) {
+      const tid = ids[0];
+      if (!targetRootCauses[tid]) targetRootCauses[tid] = [];
+      targetRootCauses[tid].push(rc);
+    } else {
+      commonRootCauses.push(rc);
+    }
+  }
 
   // Fix proposals state — try to load existing proposals on mount
   const [fixProposals, setFixProposals] = useState<FixProposal[]>([]);
@@ -258,6 +273,31 @@ export default function PostBattleDebrief({ results, onNewMission, project, onGe
           </div>
         </div>
 
+        {/* Section: Executive Debrief */}
+        {results.summary && (
+          <div>
+            <div className="flex items-center gap-2 mb-6">
+              <span className="material-icons text-primary/70">psychology</span>
+              <h2 className="text-white font-bold tracking-wide uppercase text-sm">
+                Executive Debrief
+              </h2>
+              <span className="text-[10px] font-mono text-primary/50 bg-primary/5 border border-primary/20 px-2 py-0.5 rounded-full uppercase tracking-wider ml-auto">
+                AI-Generated
+              </span>
+            </div>
+            <div className="bg-surface-dark border border-primary/30 rounded-xl p-6 relative overflow-hidden">
+              <div className="absolute left-0 top-0 bottom-0 w-1 bg-gradient-to-b from-primary via-primary/60 to-magenta rounded-l-xl" />
+              <div className="pl-4">
+                {results.summary.split('\n\n').map((paragraph, i) => (
+                  <p key={i} className="text-sm text-text-secondary leading-relaxed mb-4 last:mb-0">
+                    {paragraph}
+                  </p>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Section: Persona Drop-off Analysis */}
         {results.agent_results.length > 0 && (
           <div>
@@ -286,7 +326,7 @@ export default function PostBattleDebrief({ results, onNewMission, project, onGe
         )}
 
         {/* Section: Actionable Insights */}
-        {results.root_causes.length > 0 && (
+        {(results.root_causes.length > 0 || sortedTargets.length > 0) && (
           <div>
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-2">
@@ -295,54 +335,126 @@ export default function PostBattleDebrief({ results, onNewMission, project, onGe
                   Actionable Insights
                 </h2>
               </div>
-              {allFixesStatus === 'idle' && !fixGenerating && (
-                <button
-                  onClick={handleGenerateAllFixes}
-                  className="bg-primary/10 border border-primary/30 text-primary text-[10px] font-mono font-bold px-4 py-1.5 rounded cursor-pointer hover:bg-primary/20 transition-colors uppercase tracking-wider flex items-center gap-2"
-                >
-                  <span className="material-icons text-sm">auto_fix_high</span>{' '}
-                  {isCIBuild ? 'Generate Fix' : 'Generate All Fixes'}
-                </button>
-              )}
-              {(allFixesStatus === 'generating' || fixGenerating) && (
-                <span className="text-[10px] font-mono text-primary/60 flex items-center gap-2">
-                  <span className="material-icons text-sm animate-spin">autorenew</span>{' '}
-                  Generating fixes for all issues...
-                </span>
-              )}
-              {allFixesStatus === 'done' && fixProposals.length > 0 && (
-                <>
-                  <span className="text-[10px] font-mono text-success flex items-center gap-2">
-                    <span className="material-icons text-sm">check_circle</span>
-                    {fixProposals.length} fix{fixProposals.length > 1 ? 'es' : ''} ready
+              <div className="flex items-center gap-2">
+                {allFixesStatus === 'idle' && !fixGenerating && results.root_causes.length > 0 && (
+                  <button
+                    onClick={handleGenerateAllFixes}
+                    className="bg-primary/10 border border-primary/30 text-primary text-[10px] font-mono font-bold px-4 py-1.5 rounded cursor-pointer hover:bg-primary/20 transition-colors uppercase tracking-wider flex items-center gap-2"
+                  >
+                    <span className="material-icons text-sm">auto_fix_high</span>{' '}
+                    {isCIBuild ? 'Generate Fix' : 'Generate All Fixes'}
+                  </button>
+                )}
+                {(allFixesStatus === 'generating' || fixGenerating) && (
+                  <span className="text-[10px] font-mono text-primary/60 flex items-center gap-2">
+                    <span className="material-icons text-sm animate-spin">autorenew</span>{' '}
+                    Generating fixes for all issues...
                   </span>
-                  {isCIBuild && onGenerateFixReview && (
-                    <button
-                      onClick={handleViewFixReview}
-                      className="bg-success/10 border border-success/30 text-success text-[10px] font-mono font-bold px-3 py-1 rounded cursor-pointer hover:bg-success/20 transition-colors uppercase tracking-wider flex items-center gap-1.5 ml-2"
-                    >
-                      <span className="material-icons text-xs">compare</span>
-                      Review & Apply
-                    </button>
-                  )}
-                </>
-              )}
+                )}
+                {allFixesStatus === 'done' && fixProposals.length > 0 && (
+                  <>
+                    <span className="text-[10px] font-mono text-success flex items-center gap-2">
+                      <span className="material-icons text-sm">check_circle</span>
+                      {fixProposals.length} fix{fixProposals.length > 1 ? 'es' : ''} ready
+                    </span>
+                    {isCIBuild && onGenerateFixReview && (
+                      <button
+                        onClick={handleViewFixReview}
+                        className="bg-success/10 border border-success/30 text-success text-[10px] font-mono font-bold px-3 py-1 rounded cursor-pointer hover:bg-success/20 transition-colors uppercase tracking-wider flex items-center gap-1.5 ml-2"
+                      >
+                        <span className="material-icons text-xs">compare</span>
+                        Review & Apply
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {results.root_causes.map((rc, i) => (
-                <ActionableInsights
-                  key={i}
-                  rootCause={rc.root_cause}
-                  team={rc.team}
-                  severity={rc.severity}
-                  affectedComponent={rc.affected_component}
-                  suggestedFix={rc.suggested_fix}
-                  occurrenceCount={rc.occurrence_count}
-                  isRecurring={rc.is_recurring}
-                  testId={results.test_id}
-                  fixProposal={findProposalForInsight(rc.root_cause, rc.affected_component)}
-                />
-              ))}
+
+            {/* Per-target insight groups */}
+            <div className="space-y-6">
+              {sortedTargets.map((tr) => {
+                const issues = targetRootCauses[tr.target_id] ?? [];
+                return (
+                  <div key={tr.target_id}>
+                    <div className="flex items-center gap-2 mb-3">
+                      <span className={`material-icons text-sm ${tr.is_control ? 'text-primary' : 'text-magenta'}`}>
+                        {tr.is_control ? 'shield' : 'compare_arrows'}
+                      </span>
+                      <h3 className="text-white font-bold text-xs tracking-wide uppercase">
+                        {tr.target_name || tr.url || tr.target_id}
+                      </h3>
+                      {tr.is_control && (
+                        <span className="text-[9px] font-mono bg-primary/10 border border-primary/30 text-primary px-1.5 py-0.5 rounded-full uppercase tracking-widest">
+                          Control
+                        </span>
+                      )}
+                      <span className="text-[10px] font-mono text-text-faint">
+                        {issues.length} issue{issues.length !== 1 ? 's' : ''}
+                      </span>
+                    </div>
+                    {issues.length > 0 ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        {issues.map((rc, i) => (
+                          <ActionableInsights
+                            key={i}
+                            rootCause={rc.root_cause}
+                            team={rc.team}
+                            severity={rc.severity}
+                            affectedComponent={rc.affected_component}
+                            suggestedFix={rc.suggested_fix}
+                            occurrenceCount={rc.occurrence_count}
+                            isRecurring={rc.is_recurring}
+                            testId={results.test_id}
+                            fixProposal={findProposalForInsight(rc.root_cause, rc.affected_component)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="bg-surface-dark border border-success/20 rounded-xl p-6 text-center">
+                        <span className="material-icons text-success text-2xl mb-2">verified</span>
+                        <p className="text-success text-xs font-mono font-bold uppercase tracking-wider">
+                          No Issues Detected
+                        </p>
+                        <p className="text-text-faint text-[10px] font-mono mt-1">
+                          All personas completed successfully on this target
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Common / cross-target issues */}
+              {commonRootCauses.length > 0 && (
+                <div>
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="material-icons text-sm text-warning">public</span>
+                    <h3 className="text-white font-bold text-xs tracking-wide uppercase">
+                      Common Issues
+                    </h3>
+                    <span className="text-[10px] font-mono text-text-faint">
+                      {commonRootCauses.length} issue{commonRootCauses.length !== 1 ? 's' : ''}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {commonRootCauses.map((rc, i) => (
+                      <ActionableInsights
+                        key={i}
+                        rootCause={rc.root_cause}
+                        team={rc.team}
+                        severity={rc.severity}
+                        affectedComponent={rc.affected_component}
+                        suggestedFix={rc.suggested_fix}
+                        occurrenceCount={rc.occurrence_count}
+                        isRecurring={rc.is_recurring}
+                        testId={results.test_id}
+                        fixProposal={findProposalForInsight(rc.root_cause, rc.affected_component)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

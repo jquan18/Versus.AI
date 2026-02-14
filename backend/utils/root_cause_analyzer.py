@@ -265,6 +265,7 @@ class RootCauseAnalyzer:
         issue_text = representative.get("issue", "")
         affected_personas = [i.get("persona", "") for i in issue_group]
         affected_sites = list(set([i.get("site", "") for i in issue_group]))
+        target_ids = list(set([i.get("target_id", "") for i in issue_group if i.get("target_id")]))
 
         # Get actual reproduction steps, video, and exit diagnosis from agent results
         actual_reproduction_steps = representative.get("reproduction_steps", [])
@@ -382,6 +383,8 @@ Respond with ONLY the JSON object, no additional text.
                 affected_component=data.get("affected_component", "Unknown"),
                 reproduction_steps=final_reproduction_steps,
                 suggested_fix=data.get("suggested_fix", "Manual investigation required"),
+                affected_sites=affected_sites,
+                target_ids=target_ids,
                 related_issues=related_issues,
                 occurrence_count=total_occurrences,
                 is_recurring=is_recurring,
@@ -427,6 +430,8 @@ Respond with ONLY the JSON object, no additional text.
                 affected_component="Unknown",
                 reproduction_steps=actual_reproduction_steps or ["Issue detected during automated test"],
                 suggested_fix="Manual investigation required",
+                affected_sites=affected_sites,
+                target_ids=target_ids,
                 related_issues=related_issues,
                 occurrence_count=total_occurrences,
                 is_recurring=is_recurring,

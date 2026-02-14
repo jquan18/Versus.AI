@@ -949,6 +949,234 @@ Respond with ONLY the summary text, no formatting or labels."""
 
         return f"Partial evaluation of {agent_inst.site_url} — completed {agent_inst.step_count} step(s) before test was stopped."
 
+    # ── Executive Summary (post-battle narrative) ──
+
+    async def _generate_executive_summary(
+        self,
+        target_results: Dict[str, Dict[str, Any]],
+        agent_results_payload: List[Dict[str, Any]],
+        root_causes: list,
+        test_config,
+        stopped: bool = False,
+    ) -> str:
+        """Generate an LLM-powered executive summary comparing targets through persona perspectives.
+
+        Falls back to a deterministic summary on LLM failure or timeout.
+        """
+        if not self._summary_llm:
+            return self._build_fallback_executive_summary(target_results, agent_results_payload, stopped)
+
+        system_prompt, user_prompt = self._build_executive_prompt(
+            target_results, agent_results_payload, root_causes, test_config, stopped,
+        )
+
+        try:
+            from backend.utils.openai_compat import token_limit_kwargs
+            response = await self._summary_llm.chat.completions.create(
+                model=self._summary_model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.4,
+                **token_limit_kwargs(self._summary_model, 800),
+            )
+            summary = response.choices[0].message.content.strip()
+            if summary:
+                return summary
+        except Exception as e:
+            self.logger.warning(f"Executive summary LLM call failed: {e}")
+
+        return self._build_fallback_executive_summary(target_results, agent_results_payload, stopped)
+
+    def _build_executive_prompt(
+        self,
+        target_results: Dict[str, Dict[str, Any]],
+        agent_results_payload: List[Dict[str, Any]],
+        root_causes: list,
+        test_config,
+        stopped: bool,
+    ) -> Tuple[str, str]:
+        """Build system + user prompts for executive summary, adapting to edge cases."""
+        targets = list(target_results.values())
+        single_target = len(targets) == 1
+
+        # Detect no-issues case
+        all_issues = []
+        for ar in agent_results_payload:
+            all_issues.extend(ar.get("issues_detected", []))
+        no_issues = len(all_issues) == 0 and len(root_causes) == 0
+
+        # Detect tied scores (top 2 within 2 points)
+        tied = False
+        if len(targets) >= 2:
+            scores = sorted([t.get("composite_score", 0) for t in targets], reverse=True)
+            tied = abs(scores[0] - scores[1]) <= 2
+
+        # System prompt adapts to mode
+        if single_target:
+            system_prompt = (
+                "You are a UX analyst writing a concise executive debrief. "
+                "Summarize the overall UX quality and persona satisfaction for this single target. "
+                "Be specific — reference persona names, ages, and their perspectives."
+            )
+        else:
+            system_prompt = (
+                "You are a UX analyst writing a concise executive debrief comparing websites. "
+                "Explain why one target outperformed another through the lens of persona experiences. "
+                "Be specific — reference persona names, ages, and their perspectives."
+            )
+
+        # Build user prompt sections
+        sections = []
+
+        # SECTION 1: Test Context
+        ai_instruction = getattr(test_config, 'ai_instruction', None) or "Complete the primary user flow"
+        device = getattr(test_config, 'device_profile', 'Mobile') or 'Mobile'
+        network = getattr(test_config, 'network_profile', '4G') or '4G'
+        locale = getattr(test_config, 'locale', 'en-US') or 'en-US'
+        ctx = f"TEST CONTEXT:\n- Task: {ai_instruction}\n- Device: {device}, Network: {network}, Locale: {locale}"
+        if stopped:
+            ctx += "\n- NOTE: Test was stopped early by user. Results are partial."
+        sections.append(ctx)
+
+        # SECTION 2: Targets
+        target_lines = ["TARGETS:"]
+        for t in targets:
+            tag = " [CONTROL]" if t.get("is_control") else ""
+            score = round(t.get("composite_score", 0))
+            cr = round(t.get("completion_rate", 0) * 100)
+            delta = t.get("delta_vs_control")
+            delta_str = f", Δ vs control: {delta:+.1f}" if delta is not None else ""
+            target_lines.append(
+                f"- {t.get('target_name', t.get('url', 'Unknown'))}{tag}: "
+                f"Score {score}/100, Completion {cr}%{delta_str}"
+            )
+        sections.append("\n".join(target_lines))
+
+        # SECTION 3: Persona Breakdown
+        persona_lines = ["PERSONA BREAKDOWN:"]
+        for ar in agent_results_payload:
+            status = "COMPLETED" if ar.get("completed") else "DROPPED OFF"
+            quit = f" (Reason: {ar['quit_reason']})" if ar.get("quit_reason") else ""
+            issues = ar.get("issues_detected", [])
+            issues_str = ""
+            if issues:
+                shown = issues[:3]
+                extra = len(issues) - 3
+                issues_str = " | Issues: " + "; ".join(shown)
+                if extra > 0:
+                    issues_str += f" +{extra} more"
+            persona_lines.append(
+                f"- {ar.get('persona', '?')} on {ar.get('target_name', ar.get('site', '?'))}: "
+                f"{status}{quit}, Metric: {ar.get('final_metric_value', 0)}, "
+                f"Steps: {ar.get('steps_taken', 0)}{issues_str}"
+            )
+        sections.append("\n".join(persona_lines))
+
+        # SECTION 4: Top Issues (only if root causes exist)
+        if root_causes:
+            rc_lines = ["TOP ISSUES:"]
+            for rc in root_causes[:5]:
+                rc_dict = rc.model_dump() if hasattr(rc, 'model_dump') else rc
+                sev = rc_dict.get("severity", "?")
+                desc = rc_dict.get("root_cause", "Unknown")
+                comp = rc_dict.get("affected_component", "")
+                team = rc_dict.get("team", "")
+                rc_lines.append(f"- [{sev}] {desc} — {comp} ({team})")
+            sections.append("\n".join(rc_lines))
+
+        # SECTION 5: Instructions (dynamic)
+        instructions = ["INSTRUCTIONS:"]
+        if no_issues:
+            instructions.append(
+                "No UX issues were detected. Focus on what the site does well and where "
+                "personas had smooth experiences. Do NOT fabricate or speculate about problems."
+            )
+        if single_target:
+            instructions.append(
+                "Summarize the overall UX quality and persona satisfaction for this single target."
+            )
+        elif tied:
+            instructions.append(
+                "Targets scored very closely. Do NOT declare a clear winner. Instead, explain "
+                "the nuanced differences each persona experienced and note that the results "
+                "are statistically similar."
+            )
+        else:
+            instructions.append(
+                "State the overall winner and the score differential. Explain WHY through "
+                "persona experiences — what specific UX elements drove the difference."
+            )
+        instructions.append(
+            "Be specific. Reference persona names, ages, and perspectives. "
+            "Write 2-4 paragraphs. Output ONLY the summary text, no headings or labels."
+        )
+        sections.append("\n".join(instructions))
+
+        user_prompt = "\n\n".join(sections)
+        return system_prompt, user_prompt
+
+    def _build_fallback_executive_summary(
+        self,
+        target_results: Dict[str, Dict[str, Any]],
+        agent_results_payload: List[Dict[str, Any]],
+        stopped: bool = False,
+    ) -> str:
+        """Deterministic fallback summary when LLM is unavailable."""
+        targets = list(target_results.values())
+        total_issues = sum(len(ar.get("issues_detected", [])) for ar in agent_results_payload)
+        n_personas = len(agent_results_payload)
+
+        prefix = "Test was stopped before completion. Partial results: " if stopped else ""
+
+        if len(targets) == 0:
+            return f"{prefix}No target data available."
+
+        if len(targets) == 1:
+            t = targets[0]
+            score = round(t.get("composite_score", 0))
+            completed = sum(1 for ar in agent_results_payload if ar.get("completed"))
+            return (
+                f"{prefix}{t.get('target_name', 'Target')} scored {score}/100. "
+                f"{completed}/{n_personas} personas completed. "
+                f"{total_issues} issue{'s' if total_issues != 1 else ''} detected."
+            )
+
+        # Multi-target
+        sorted_targets = sorted(targets, key=lambda t: t.get("composite_score", 0), reverse=True)
+        best = sorted_targets[0]
+        second = sorted_targets[1]
+        best_score = round(best.get("composite_score", 0))
+        second_score = round(second.get("composite_score", 0))
+        delta = best_score - second_score
+
+        best_completed = sum(
+            1 for ar in agent_results_payload
+            if ar.get("completed") and ar.get("target_id") == best.get("target_id")
+        )
+        second_completed = sum(
+            1 for ar in agent_results_payload
+            if ar.get("completed") and ar.get("target_id") == second.get("target_id")
+        )
+        per_target_personas = n_personas // len(targets) if len(targets) > 0 else n_personas
+
+        if delta <= 2:
+            return (
+                f"{prefix}{best.get('target_name', 'Target A')} ({best_score}/100) and "
+                f"{second.get('target_name', 'Target B')} ({second_score}/100) scored similarly. "
+                f"{total_issues} issue{'s' if total_issues != 1 else ''} detected across all targets."
+            )
+
+        return (
+            f"{prefix}{best.get('target_name', 'Winner')} outperformed with {best_score}/100 "
+            f"({delta}pts above {second.get('target_name', 'Runner-up')}). "
+            f"{best_completed}/{per_target_personas} personas completed on "
+            f"{best.get('target_name', 'winner')} vs {second_completed}/{per_target_personas} on "
+            f"{second.get('target_name', 'runner-up')}. "
+            f"{total_issues} total issue{'s' if total_issues != 1 else ''}."
+        )
+
     async def _finalize_test(self, test_id: str, agent_results: List[Dict[str, Any]], stopped: bool = False):
         """
         Finalize test execution with aggregation and root cause analysis.
@@ -1045,7 +1273,10 @@ Respond with ONLY the summary text, no formatting or labels."""
                     # NEW: Include actual browser actions for reproduction
                     "reproduction_steps": result.get("reproduction_steps", []),
                     # NEW: Include video path for debugging
-                    "video_path": result.get("video_path")
+                    "video_path": result.get("video_path"),
+                    # Target association for grouping insights by website
+                    "target_id": result.get("target_id", ""),
+                    "target_name": result.get("target_name", ""),
                 })
 
         # Aggregate Sprint 1 monitoring data from all agent results
@@ -1101,35 +1332,7 @@ Respond with ONLY the summary text, no formatting or labels."""
             self.logger.error(f"Evaluation failed: {e}", exc_info=True)
             test_record["evaluation"] = None
 
-        # Persist final results to Supabase
-        try:
-            await self.test_run_repository.finalize_test_run(test_id, {
-                "status": "stopped" if stopped else "completed",
-                "target_results": target_results,
-                "agent_results": [
-                    {
-                        "persona": r.get("persona"),
-                        "site": r.get("site"),
-                        "target_id": r.get("target_id"),
-                        "target_name": r.get("target_name"),
-                        "completed": r.get("completed", False),
-                        "quit_reason": r.get("quit_reason"),
-                        "steps_taken": r.get("steps_taken", 0),
-                        "final_metric_value": r.get("final_metric_value", 0),
-                        "issues_detected": r.get("issues_detected", []),
-                    }
-                    for r in valid_results
-                ],
-                "root_causes": [rc.model_dump() for rc in root_causes],
-                "evaluation": test_record.get("evaluation"),
-                "stopped": stopped,
-            })
-        except Exception as e:
-            self.logger.warning(f"Failed to finalize test run {test_id}: {e}")
-
-        # ── Broadcast test_complete IMMEDIATELY so frontend transitions ──
-        # This MUST happen before slow operations (auto-fix, Telegram) to avoid
-        # the frontend staying stuck on the battle view.
+        # Build agent results payload once (reused for persist, summary, and broadcast)
         _agent_results_payload = [
             {
                 "persona": r.get("persona"),
@@ -1144,6 +1347,39 @@ Respond with ONLY the summary text, no formatting or labels."""
             }
             for r in valid_results
         ]
+
+        # Generate executive summary (15s timeout → fallback)
+        executive_summary = ""
+        try:
+            executive_summary = await asyncio.wait_for(
+                self._generate_executive_summary(
+                    target_results, _agent_results_payload, root_causes, test_config, stopped,
+                ),
+                timeout=15.0,
+            )
+        except Exception as e:
+            self.logger.warning(f"Executive summary failed: {e}")
+            executive_summary = self._build_fallback_executive_summary(
+                target_results, _agent_results_payload, stopped,
+            )
+
+        # Persist final results to Supabase
+        try:
+            await self.test_run_repository.finalize_test_run(test_id, {
+                "status": "stopped" if stopped else "completed",
+                "target_results": target_results,
+                "agent_results": _agent_results_payload,
+                "root_causes": [rc.model_dump() for rc in root_causes],
+                "evaluation": test_record.get("evaluation"),
+                "stopped": stopped,
+                "summary": executive_summary,
+            })
+        except Exception as e:
+            self.logger.warning(f"Failed to finalize test run {test_id}: {e}")
+
+        # ── Broadcast test_complete IMMEDIATELY so frontend transitions ──
+        # This MUST happen before slow operations (auto-fix, Telegram) to avoid
+        # the frontend staying stuck on the battle view.
         await self.connection_manager.broadcast({
             "type": "test_complete",
             "test_id": test_id,
@@ -1152,6 +1388,7 @@ Respond with ONLY the summary text, no formatting or labels."""
             "root_causes": [rc.model_dump() for rc in root_causes],
             "agent_results": _agent_results_payload,
             "evaluation": test_record.get("evaluation"),
+            "summary": executive_summary,
         })
 
         # ── Post-broadcast: auto-fix generation (slow, runs after frontend is notified) ──

@@ -122,6 +122,8 @@ export interface RootCause {
   affected_component: string;
   reproduction_steps: string[];
   suggested_fix: string;
+  affected_sites?: string[];
+  target_ids?: string[];
   occurrence_count: number;
   is_recurring: boolean;
   historical_context?: string | null;
@@ -320,6 +322,7 @@ export interface TestComplete {
   root_causes: RootCause[];
   agent_results: TestCompleteAgentResult[];
   evaluation?: EvaluationMetrics | null;
+  summary?: string | null;
 }
 
 export interface AlertSent {
