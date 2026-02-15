@@ -87,16 +87,15 @@ class EvaluationEngine:
     ) -> float:
         """Compute a composite UX quality score (0-100) for a set of agent results.
 
-        Completed agents score 80-95 (minor deductions for issues found).
-        Incomplete agents score 10-60 with large deductions for failure,
-        frustration, issues, and low progress.
+        The model emphasizes completion, then differentiates non-completions by
+        progress, frustration pressure, issue load, and completion verification.
 
         Args:
             results: Agent result dicts for a single site.
             personas: Persona objects for max_steps/quit_threshold lookup.
 
         Returns:
-            Score from 0.0 to 95.0 (0.0 if no results).
+            Score from 0.0 to 100.0 (0.0 if no results).
         """
         if not results:
             return 0.0
@@ -113,35 +112,73 @@ class EvaluationEngine:
                 max_steps = getattr(persona.browser_config, "max_steps", 25) or 25
                 quit_threshold = getattr(persona, "quit_threshold", 8) or 8
 
-            steps_taken = r.get("steps_taken", 0)
-            final_metric = r.get("final_metric_value", 0)
+            steps_taken = max(float(r.get("steps_taken", 0) or 0), 0.0)
+            final_metric = max(float(r.get("final_metric_value", 0) or 0), 0.0)
             completed = r.get("completed", False)
-            issues_count = len(r.get("issues_detected", []))
+            issues_count = len(r.get("issues_detected", []) or [])
+
+            progress_ratio = min(steps_taken / max(float(max_steps), 1.0), 1.0)
+            frustration_ratio = min(final_metric / max(float(quit_threshold), 1.0), 1.0)
+            composure_ratio = 1.0 - frustration_ratio
+
+            # Exponential decay avoids hard saturation and keeps "bad vs very bad"
+            # runs separable.
+            issue_quality = math.exp(-issues_count / 4.0)
+
+            completion_verification = r.get("completion_verification") or {}
+            cv_state = str(completion_verification.get("final_state", "")).upper()
+            try:
+                cv_confidence = float(completion_verification.get("confidence", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                cv_confidence = 0.0
+            cv_confidence = max(0.0, min(cv_confidence, 1.0))
 
             if completed:
-                # Completed agents: start at 95, deduct 2 per issue, floor 80
-                score = max(80.0, 95.0 - issues_count * 2.0)
+                # Completed runs remain in high band but still account for quality.
+                score = (
+                    80.0
+                    + progress_ratio * 5.0
+                    + composure_ratio * 5.0
+                    + issue_quality * 10.0
+                )
+
+                # If verification indicates the completion is dubious, down-rank.
+                if cv_state == "PARTIAL":
+                    score -= 8.0 * max(cv_confidence, 0.5)
+                elif cv_state == "BLOCKED":
+                    score -= 15.0 * max(cv_confidence, 0.5)
+                elif cv_state == "ERROR":
+                    score -= 20.0 * max(cv_confidence, 0.5)
+
+                score = max(0.0, min(score, 100.0))
                 agent_scores.append(score)
                 continue
 
-            # Incomplete agents: heavy deductions, floor 0
-            deductions = 0.0
+            # Incomplete runs are scored in low-mid band with visible separation.
+            score = (
+                progress_ratio * 30.0
+                + composure_ratio * 25.0
+                + issue_quality * 20.0
+            )
 
-            # -40 for not completing (primary differentiator)
-            deductions += 40.0
+            if r.get("quit_reason"):
+                score -= 8.0
+            if r.get("error"):
+                score -= 12.0
 
-            # -20 max for high frustration (scaled by frustration ratio)
-            frustration_ratio = min(final_metric / max(quit_threshold, 1), 1.0)
-            deductions += frustration_ratio * 20.0
+            # Completion-verification signal can raise/lower confidence in progress.
+            if cv_state == "SUCCESS":
+                score += 15.0 * max(cv_confidence, 0.5)
+            elif cv_state == "PARTIAL":
+                score += 8.0 * max(cv_confidence, 0.5)
+            elif cv_state == "BLOCKED":
+                score -= 8.0 * max(cv_confidence, 0.5)
+            elif cv_state == "ERROR":
+                score -= 12.0 * max(cv_confidence, 0.5)
 
-            # -15 max for issues detected (5+ issues = max penalty)
-            deductions += min(issues_count / 5.0, 1.0) * 15.0
-
-            # -15 max for low progress (fewer steps = higher penalty)
-            progress_ratio = min(steps_taken / max(max_steps, 1), 1.0)
-            deductions += (1.0 - progress_ratio) * 15.0
-
-            agent_scores.append(max(0.0, 100.0 - deductions))
+            # Keep incomplete results below completed baseline.
+            score = max(0.0, min(score, 79.0))
+            agent_scores.append(score)
 
         return round(sum(agent_scores) / len(agent_scores), 1)
 

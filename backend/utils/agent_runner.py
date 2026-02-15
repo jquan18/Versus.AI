@@ -291,9 +291,15 @@ class PersonaAgent:
         except Exception as e:
             self.logger.warning(f"AsyncOpenAI client init failed (non-fatal): {e}")
 
+        # Check if this is a known prototype URL (skip heavy operations)
+        from urllib.parse import urlparse as _urlparse
+        _PROTOTYPE_PATHS = {"/signin", "/signinbug", "/signinsmall"}
+        _parsed_path = _urlparse(site_url).path.rstrip("/")
+        self._is_prototype = _parsed_path in _PROTOTYPE_PATHS
+
         # SOTA 4.1: Embedding-based memory (additive layer)
         self.embedding_memory: Optional[EmbeddingMemory] = None
-        if _openai_client:
+        if _openai_client and not self._is_prototype:
             try:
                 self.embedding_memory = EmbeddingMemory(
                     persona_name=persona.name,
@@ -324,7 +330,7 @@ class PersonaAgent:
 
         # SOTA 4.6: Per-site knowledge base
         self.knowledge_base: Optional[KnowledgeBase] = None
-        if _openai_client:
+        if _openai_client and not self._is_prototype:
             try:
                 self.knowledge_base = KnowledgeBase(
                     embedding_client=_openai_client,
@@ -1150,8 +1156,8 @@ CRITICAL BROWSER INTERACTION RULES:
             except Exception as e:
                 self.logger.error(f"Step {self.step_count}: WebSocket broadcast error: {e}")
 
-        # Send real-time alert when issue detected
-        if issue_detected and self.notifier:
+        # Send real-time alert when issue detected (skip for prototype URLs)
+        if issue_detected and self.notifier and not self._is_prototype:
             try:
                 asyncio.create_task(
                     self.notifier.send_realtime_issue(
