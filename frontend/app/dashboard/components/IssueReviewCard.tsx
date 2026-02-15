@@ -1,10 +1,7 @@
 'use client';
 
 import { useState, useCallback } from 'react';
-import dynamic from 'next/dynamic';
-
-// Lazy load Monaco to avoid SSR issues
-const CodeDiffViewer = dynamic(() => import('./CodeDiffViewer'), { ssr: false });
+import CodeDiffViewer from './CodeDiffViewer';
 
 type TabId = 'rca' | 'diff' | 'screenshots' | 'steps';
 

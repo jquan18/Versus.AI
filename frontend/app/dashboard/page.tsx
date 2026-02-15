@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { apiClient, getProjects, createProject, triggerCITest, getCIRunResults, getTestStatus, getTestResults } from '@/app/lib/api';
-import { WS_URL } from '@/app/lib/constants';
+import { API_BASE_URL, WS_URL } from '@/app/lib/constants';
 import { normalizeUrl, formatElapsed } from '@/app/lib/utils';
 import { useUser, signOut } from '@/lib/auth';
 import type {
@@ -40,6 +40,8 @@ import {
   AlertToast,
 } from './components';
 import type { AlertToastData } from './components';
+import { isDemoMode, buildCuratedDemoResults } from './utils/demoData';
+import { buildDemoFixProposals } from '../lib/demoFixProposals';
 
 
 
@@ -94,6 +96,7 @@ export default function Dashboard() {
   const agentUpdatesRef = useRef<Record<string, AgentUpdate>>({});
   const flowEventIdsRef = useRef<Set<string>>(new Set());
   const flowEventCountRef = useRef(0);
+  const demoInjectedRef = useRef(false);
 
   // ── Emotional state tracking ──
   const emotionalTimelineRef = useRef<Record<string, Record<number, string>>>({});
@@ -141,11 +144,24 @@ export default function Dashboard() {
   const enabledCount = enabledPersonas.length;
   const totalAgents = enabledCount * targets.length;
   const activeAgentCount = Object.keys(agentUpdates).length;
+  const demoMode = isDemoMode(runMode, ciTargetPaths);
+
+  // Mock project for CIPipelineProgress in demo mode (no real project exists)
+  const DEMO_PROJECT: Project = {
+    id: 'demo',
+    name: 'Demo CI Build',
+    github_repo: 'versus-ai/demo-signin',
+    target_path: '/signin',
+    trigger_on_push: false,
+    trigger_on_pr: false,
+    trigger_on_release: false,
+  };
 
   // Determine current view
-  // ciActive means CI pipeline is running (not idle/failed), but once testResults are
-  // available the test has finished and we should show the debrief, not the pipeline popup.
-  const ciActive = ciPhase !== 'idle' && ciPhase !== 'failed';
+  // ciActive means CI pipeline is in progress or has errored — keep the pipeline
+  // progress panel visible so the user can see errors and click "Back to Setup".
+  // Once testResults are available the test has finished → show debrief instead.
+  const ciActive = ciPhase !== 'idle';
   const view: 'setup' | 'battle' | 'debrief' =
     testResults ? 'debrief' :
       (testRunning || ciActive) ? 'battle' :
@@ -301,9 +317,14 @@ export default function Dashboard() {
         } else if (message.type === 'test_complete') {
           const completeMessage = message as TestComplete;
           if (testIdRef.current && completeMessage.test_id !== testIdRef.current) return;
-          setTestRunning(false);
-          setTestStopping(false);
-          setTestResults(completeMessage);
+          // In demo mode, ignore real results entirely — let demo timer handle transition
+          if (demoInjectedRef.current) {
+            return;
+          } else {
+            setTestRunning(false);
+            setTestStopping(false);
+            setTestResults(completeMessage);
+          }
           // mark all known agents as completed
           const allAgentKeys = new Set(
             Object.keys(agentUpdatesRef.current).map((k) => `${agentUpdatesRef.current[k].persona}-${agentUpdatesRef.current[k].target_id}`)
@@ -373,6 +394,7 @@ export default function Dashboard() {
 
         const st = statusData.status;
         if (st === 'completed' || st === 'stopped' || st === 'failed') {
+          if (demoInjectedRef.current) return; // Don't overwrite curated demo results
           // Fetch full results
           try {
             const fullResults = await getTestResults(testId);
@@ -472,6 +494,7 @@ export default function Dashboard() {
     const timer = setTimeout(() => {
       // Re-check: testRunning may have been cleared by test_complete arriving
       if (!testIdRef.current) return;
+      if (demoInjectedRef.current) return; // Don't overwrite curated demo results
       console.warn(
         `All ${totalAgents} agents done but no test_complete received — forcing debrief`
       );
@@ -504,6 +527,59 @@ export default function Dashboard() {
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, [testRunning]);
+
+  // Demo mode: auto-transition to curated debrief after 3-5 minutes
+  useEffect(() => {
+    if (!demoMode || !testRunning || !testId) return;
+
+    const delay = Math.random() * 120_000 + 180_000; // 3-5 min
+    const timer = setTimeout(async () => {
+      // 1. Stop real agents
+      demoInjectedRef.current = true;
+      try { await apiClient.stopTest(testId); } catch { /* ignore */ }
+
+      // 2. Build curated data before state transitions (avoids closure issues)
+      const curatedResults = buildCuratedDemoResults(testId, personas);
+      const demoProposals = buildDemoFixProposals(testId);
+
+      // 3. Show "Analyzing Results" spinner (empty results triggers it)
+      // NOTE: setTestRunning(false) will trigger this useEffect's cleanup,
+      // so the 6s timer below must NOT be tracked by a variable that cleanup
+      // could cancel. Using a standalone setTimeout is safe — React 18
+      // ignores setState on unmounted components.
+      setTestRunning(false);
+      setTestStopping(false);
+      setTestResults({
+        type: 'test_complete',
+        test_id: testId,
+        stopped: false,
+        target_results: {},
+        root_causes: [],
+        agent_results: [],
+      });
+
+      // 4. Seed backend with curated data for fix/PR flow
+      fetch(`${API_BASE_URL}/api/fixes/seed-demo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          test_id: testId,
+          root_causes: curatedResults.root_causes,
+          fix_proposals: demoProposals,
+        }),
+      }).catch((err) => console.warn('Demo seed failed:', err));
+
+      // 5. After 6s "analyzing" spinner, inject full curated debrief
+      // Standalone setTimeout — not tracked by cleanup (see NOTE above)
+      setTimeout(() => {
+        setTestResults(curatedResults);
+      }, 6000);
+    }, delay);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [demoMode, testRunning, testId]);
 
   // ============================================
   // Handlers
@@ -546,6 +622,7 @@ export default function Dashboard() {
       setTestId(result.test_id);
       setTestRunning(true);
       setTestResults(null);
+      demoInjectedRef.current = false;
       setAgentUpdates({});
       agentUpdatesRef.current = {};
       setCompletedAgents(new Set());
@@ -659,6 +736,78 @@ export default function Dashboard() {
   };
 
   const startCITest = async () => {
+    // ── Demo mode: bypass CI pipeline, start live agents against demo app ──
+    if (demoMode) {
+      const DEMO_BASE = 'http://localhost:5000';
+      const demoTargets: TestTarget[] = ciTargetPaths
+        .filter((p) => p.trim())
+        .map((p) => {
+          const trimmed = p.trim();
+          const slug = trimmed.replace(/^\//, '').replace(/\//g, '_') || 'root';
+          return { id: slug, url: `${DEMO_BASE}${trimmed}`, name: trimmed, type: 'url' as const };
+        });
+
+      const config: TestConfig = {
+        targets: demoTargets,
+        control_target_id: 'signin',
+        network_profile: networkProfile,
+        device_profile: deviceProfile,
+        enabled_persona_ids: personas.filter((p) => p.enabled).map((p) => p.id),
+        ai_instruction: aiInstruction.trim(),
+        user_id: user?.id,
+        locale,
+      };
+
+      try {
+        const result = await apiClient.startTest(config);
+        const currentTestId = result.test_id;
+        setTestId(currentTestId);
+        setTestResults(null);
+        demoInjectedRef.current = true; // Block real results from the start
+        setTargets(demoTargets);
+        setControlTargetId('signin');
+        setAgentUpdates({});
+        agentUpdatesRef.current = {};
+        setCompletedAgents(new Set());
+        completedAgentsRef.current = new Set();
+        screenshotMapRef.current = {};
+        emotionalTimelineRef.current = {};
+        flowEventIdsRef.current = new Set();
+        flowEventCountRef.current = 0;
+        setFlowEventsByRun({});
+        setPersistedRunsById({});
+        setPersistenceSnapshotAtMs(null);
+        setRecoveredFromPersistence(false);
+        setRecoveryBannerDismissed(false);
+        setElapsed(0);
+
+        // Simulate CI pipeline phases before showing live battle
+        setTestRunning(false); // NOT true — let pipeline play first
+        setCiPhase('queued');
+
+        const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+        (async () => {
+          await sleep(1500);
+          if (testIdRef.current !== currentTestId) return;
+          setCiPhase('cloning');
+          await sleep(1500);
+          if (testIdRef.current !== currentTestId) return;
+          setCiPhase('building');
+          await sleep(1500);
+          if (testIdRef.current !== currentTestId) return;
+          setCiPhase('testing');
+          await sleep(1500);
+          if (testIdRef.current !== currentTestId) return;
+          setTestRunning(true); // show live battle (set first to avoid flash)
+          setCiPhase('idle');   // hide pipeline modal
+        })();
+      } catch (error) {
+        console.error('Failed to start demo test:', error);
+        alert('Failed to start demo test. Is the demo app running on localhost:5000?');
+      }
+      return;
+    }
+
     let projectId = selectedProjectId;
 
     // If no project selected, create a new one from ciRepoUrl and ciTargetPaths
@@ -708,6 +857,7 @@ export default function Dashboard() {
 
       // Clear all agent state (same resets as startTest)
       setTestResults(null);
+      demoInjectedRef.current = false;
       setAgentUpdates({});
       agentUpdatesRef.current = {};
       setCompletedAgents(new Set());
@@ -735,6 +885,44 @@ export default function Dashboard() {
 
   const stopTest = async () => {
     if (!testId) return;
+
+    // In demo mode, manually stopping immediately triggers curated debrief
+    if (demoMode) {
+      demoInjectedRef.current = true;
+      try { await apiClient.stopTest(testId); } catch { /* ignore */ }
+      setTestRunning(false);
+      setTestStopping(false);
+
+      // Show "Analyzing Results" spinner first
+      setTestResults({
+        type: 'test_complete',
+        test_id: testId,
+        stopped: false,
+        target_results: {},
+        root_causes: [],
+        agent_results: [],
+      });
+
+      // Seed backend with curated data for fix/PR flow
+      const curatedResults = buildCuratedDemoResults(testId, personas);
+      const demoProposals = buildDemoFixProposals(testId);
+      fetch(`${API_BASE_URL}/api/fixes/seed-demo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          test_id: testId,
+          root_causes: curatedResults.root_causes,
+          fix_proposals: demoProposals,
+        }),
+      }).catch((err) => console.warn('Demo seed failed:', err));
+
+      // After 6s "analyzing" spinner, inject full curated debrief
+      setTimeout(() => {
+        setTestResults(curatedResults);
+      }, 6000);
+      return;
+    }
+
     try {
       setTestStopping(true);
       await apiClient.stopTest(testId);
@@ -959,11 +1147,11 @@ export default function Dashboard() {
       {view === 'battle' && (
         <div className="flex-1 flex flex-col min-h-0 animate-fade-in">
           {/* Pipeline progress: shown for CI before testing starts */}
-          {runMode === 'ci' && ciPhase !== 'idle' && !testRunning && selectedProject && (
+          {runMode === 'ci' && ciPhase !== 'idle' && !testRunning && (selectedProject || demoMode) && (
             <div className="flex-1 overflow-y-auto">
               <CIPipelineProgress
-                project={selectedProject}
-                ciRef={ciRef}
+                project={selectedProject || DEMO_PROJECT}
+                ciRef={ciRef || 'demo'}
                 phase={ciPhase}
                 error={ciError}
                 buildLog={ciRun?.build_log}

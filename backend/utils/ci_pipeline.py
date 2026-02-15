@@ -483,8 +483,9 @@ class CIPipeline:
         if work_dir.exists():
             self._force_rmtree(work_dir)
 
-        # Clone with depth=1 for speed
-        clone_url = github_https_clone_url(repo_full_name)
+        # Clone with depth=1 for speed; include token for private repo access
+        settings = get_settings()
+        clone_url = github_https_clone_url(repo_full_name, token=settings.GITHUB_TOKEN)
         # If sha is a branch name (not 40-char hex), clone that branch
         if len(sha) < 40:
             clone_cmd = f"git clone --depth 1 --branch {sha} {clone_url} \"{work_dir}\""

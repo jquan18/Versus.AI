@@ -179,19 +179,35 @@ class GitHubIntegrator:
     # ------------------------------------------------------------------
 
     def _apply_fix_to_branch(self, branch: str, fp: FixProposal, fix):
-        """Create or update a file on the given branch."""
-        from backend.models.fix_models import CodeFix
-
+        """Create or update a file on the given branch using find-and-replace."""
         path = fix.file_path
         message = f"fix({fp.affected_component}): {fix.explanation[:72]}"
 
         try:
-            # File exists — update it
+            # File exists — apply find-and-replace
             contents = self.repo.get_contents(path, ref=branch)
+            current = contents.decoded_content.decode("utf-8")
+
+            if fix.code_before and fix.code_before in current:
+                new_content = current.replace(fix.code_before, fix.code_after, 1)
+            elif fix.code_before and fix.code_before.strip() in current:
+                new_content = current.replace(
+                    fix.code_before.strip(), fix.code_after.strip(), 1
+                )
+            elif not fix.code_before:
+                # No code_before provided — full replacement intended
+                new_content = fix.code_after
+            else:
+                # code_before provided but not found — skip to avoid destroying file
+                self.logger.warning(
+                    "Could not find code_before in %s, skipping fix", path
+                )
+                return
+
             self.repo.update_file(
                 path=path,
                 message=message,
-                content=fix.code_after,
+                content=new_content,
                 sha=contents.sha,
                 branch=branch,
             )

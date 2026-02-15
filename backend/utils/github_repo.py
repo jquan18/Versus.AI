@@ -86,9 +86,14 @@ def normalize_github_repo(repo: str) -> str:
     return parsed.full_name if parsed else (repo or "").strip()
 
 
-def github_https_clone_url(repo: str) -> str:
-    """Return an HTTPS clone URL for a GitHub repo."""
+def github_https_clone_url(repo: str, *, token: Optional[str] = None) -> str:
+    """Return an HTTPS clone URL for a GitHub repo.
+
+    If *token* is provided, embed it for authenticated access to private repos.
+    """
     full_name = normalize_github_repo(repo)
+    if token:
+        return f"https://x-access-token:{token}@github.com/{full_name}.git"
     return f"https://github.com/{full_name}.git"
 
 
