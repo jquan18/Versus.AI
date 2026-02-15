@@ -1,12 +1,10 @@
 'use client';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import dynamic from 'next/dynamic';
 import type { FixProposal, Project } from '../../lib/types';
 import { API_BASE_URL } from '../../lib/constants';
 import PanelCard from './PanelCard';
-
-const CodeDiffViewer = dynamic(() => import('./CodeDiffViewer'), { ssr: false });
+import CodeDiffViewer from './CodeDiffViewer';
 
 // ── Status types ──
 type PipelineStage = 'idle' | 'applying' | 'regression' | 'merging' | 'done' | 'error';

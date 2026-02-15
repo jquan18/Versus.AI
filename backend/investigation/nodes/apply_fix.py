@@ -56,48 +56,53 @@ async def apply_fix(state: InvestigationState) -> dict[str, Any]:
             else:
                 raise
 
-        # 2. Read the file
-        file_path = fix.file_path if hasattr(fix, "file_path") else fix.get("file_path")
-        code_before = fix.code_before if hasattr(fix, "code_before") else fix.get("code_before")
-        code_after = fix.code_after if hasattr(fix, "code_after") else fix.get("code_after")
+        # 2. Collect all code fixes (support multi-fix proposals)
+        all_fixes = state.get("code_fixes", [])
+        if not all_fixes:
+            # Fallback to single fix_proposal
+            all_fixes = [fix]
 
-        if not file_path or not code_before or not code_after:
-            logger.error("Fix proposal missing file_path, code_before, or code_after")
-            return {"pr_url": None, "errors": ["Incomplete fix proposal"]}
+        errors = []
+        committed = 0
+        for fix_item in all_fixes:
+            fp = fix_item.get("file_path") if isinstance(fix_item, dict) else getattr(fix_item, "file_path", None)
+            cb = fix_item.get("code_before") if isinstance(fix_item, dict) else getattr(fix_item, "code_before", None)
+            ca = fix_item.get("code_after") if isinstance(fix_item, dict) else getattr(fix_item, "code_after", None)
+            expl = fix_item.get("explanation", "") if isinstance(fix_item, dict) else getattr(fix_item, "explanation", "")
 
-        contents = repo.get_contents(file_path, ref=branch_name)
-        current_content = contents.decoded_content.decode("utf-8")
+            if not fp or not cb or not ca:
+                logger.warning("Skipping incomplete code fix (missing file_path/code_before/code_after)")
+                continue
 
-        # 3. Apply the fix
-        if code_before not in current_content:
-            logger.warning(f"code_before not found in {file_path}, attempting partial match")
-            # Try stripping whitespace for fuzzy match
-            stripped_before = code_before.strip()
-            if stripped_before in current_content:
-                new_content = current_content.replace(stripped_before, code_after.strip(), 1)
-            else:
-                return {
-                    "pr_url": None,
-                    "errors": [f"Could not find code_before in {file_path}"],
-                }
-        else:
-            new_content = current_content.replace(code_before, code_after, 1)
+            try:
+                contents = repo.get_contents(fp, ref=branch_name)
+                current_content = contents.decoded_content.decode("utf-8")
 
-        # 4. Commit
-        tracer_info = state.get("verified_location", {})
-        commit_msg = (
-            f"fix: {issue_text[:80]} (Versus.AI auto-fix)\n\n"
-            f"Issue: {issue_id}\n"
-            f"Tracer: {tracer_info}"
-        )
-        repo.update_file(
-            path=file_path,
-            message=commit_msg,
-            content=new_content,
-            sha=contents.sha,
-            branch=branch_name,
-        )
-        logger.info(f"Committed fix to {branch_name}: {file_path}")
+                if cb in current_content:
+                    new_content = current_content.replace(cb, ca, 1)
+                elif cb.strip() in current_content:
+                    new_content = current_content.replace(cb.strip(), ca.strip(), 1)
+                else:
+                    logger.warning(f"code_before not found in {fp}, skipping")
+                    errors.append(f"Could not find code_before in {fp}")
+                    continue
+
+                commit_msg = f"fix: {expl[:80] or issue_text[:80]} (Versus.AI auto-fix)"
+                repo.update_file(
+                    path=fp,
+                    message=commit_msg,
+                    content=new_content,
+                    sha=contents.sha,
+                    branch=branch_name,
+                )
+                committed += 1
+                logger.info(f"Committed fix to {branch_name}: {fp}")
+            except GithubException as e:
+                logger.error(f"Failed to apply fix to {fp}: {e}")
+                errors.append(f"GitHub error on {fp}: {e}")
+
+        if committed == 0:
+            return {"pr_url": None, "errors": errors or ["No fixes could be applied"]}
 
         # 5. Create PR
         pr = repo.create_pull(

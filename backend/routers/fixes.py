@@ -345,6 +345,25 @@ async def _run_investigation_pipeline(
     return proposals
 
 
+class SeedDemoRequest(BaseModel):
+    test_id: str
+    root_causes: list = []
+    fix_proposals: list = []
+
+
+@router.post("/seed-demo", status_code=200)
+async def seed_demo_fixes(
+    request: SeedDemoRequest,
+    orchestrator: TestOrchestrator = Depends(get_orchestrator),
+):
+    """Seed backend with demo fix proposals for the fix/PR flow."""
+    orchestrator.active_tests.setdefault(request.test_id, {})
+    orchestrator.active_tests[request.test_id]["root_causes"] = request.root_causes
+    orchestrator.active_tests[request.test_id]["fix_proposals"] = request.fix_proposals
+    orchestrator.active_tests[request.test_id]["status"] = "completed"
+    return {"test_id": request.test_id, "proposals_seeded": len(request.fix_proposals)}
+
+
 @router.get("/{test_id}")
 async def list_fixes(
     test_id: str,
@@ -494,12 +513,16 @@ async def _run_post_decision_pipeline(
         issue_id = p.get("issue_id", "")
 
         # Build minimal state for the pipeline nodes
+        code_fixes = p.get("code_fixes", [])
         state = {
             "issue_id": issue_id,
+            "test_id": test_id,
             "issue_text": p.get("issue_text", ""),
+            "issue_category": p.get("issue_category", "css_styling"),
             "developer_decision": decision,
             "pr_url": p.get("github_pr_url"),
-            "fix_proposal": p.get("code_fixes", [{}])[0] if p.get("code_fixes") else None,
+            "fix_proposal": code_fixes[0] if code_fixes else None,
+            "code_fixes": code_fixes,  # all fixes for multi-fix proposals
             "repo_info": {},
             "regression_result": None,
         }
