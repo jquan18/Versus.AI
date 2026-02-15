@@ -4,6 +4,201 @@ import React, { useState } from 'react';
 import type { Severity, FixProposal, CodeFix } from '../../lib/types';
 import { API_BASE_URL } from '../../lib/constants';
 
+// ── Unified Diff Utilities ──
+
+type DiffLineType = 'unchanged' | 'removed' | 'added';
+interface DiffLine { type: DiffLineType; content: string; oldNum: number | null; newNum: number | null; }
+
+function computeUnifiedDiff(original: string, modified: string): DiffLine[] {
+  const a = original.split('\n');
+  const b = modified.split('\n');
+  const m = a.length, n = b.length;
+
+  // LCS table
+  const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  for (let i = 1; i <= m; i++)
+    for (let j = 1; j <= n; j++)
+      dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+
+  // Backtrack
+  const raw: { type: DiffLineType; content: string; oldIdx?: number; newIdx?: number }[] = [];
+  let i = m, j = n;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && a[i - 1] === b[j - 1]) {
+      raw.unshift({ type: 'unchanged', content: a[i - 1], oldIdx: i, newIdx: j });
+      i--; j--;
+    } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+      raw.unshift({ type: 'added', content: b[j - 1], newIdx: j });
+      j--;
+    } else {
+      raw.unshift({ type: 'removed', content: a[i - 1], oldIdx: i });
+      i--;
+    }
+  }
+
+  // Assign sequential line numbers
+  let oldNum = 0, newNum = 0;
+  return raw.map((entry) => {
+    if (entry.type === 'unchanged') { oldNum++; newNum++; return { ...entry, oldNum, newNum }; }
+    if (entry.type === 'removed')   { oldNum++; return { ...entry, oldNum, newNum: null }; }
+    /* added */                       newNum++; return { ...entry, oldNum: null, newNum };
+  });
+}
+
+/** Character-level LCS to highlight intra-line changes */
+function highlightIntraLine(
+  oldText: string,
+  newText: string,
+): { oldSegs: { text: string; hi: boolean }[]; newSegs: { text: string; hi: boolean }[] } {
+  const oc = oldText.split(''), nc = newText.split('');
+  const m = oc.length, n = nc.length;
+  if (m > 400 || n > 400) {
+    return { oldSegs: [{ text: oldText, hi: true }], newSegs: [{ text: newText, hi: true }] };
+  }
+  const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  for (let i = 1; i <= m; i++)
+    for (let j = 1; j <= n; j++)
+      dp[i][j] = oc[i - 1] === nc[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+  const oldMatch = new Set<number>(), newMatch = new Set<number>();
+  let ii = m, jj = n;
+  while (ii > 0 && jj > 0) {
+    if (oc[ii - 1] === nc[jj - 1]) { oldMatch.add(ii - 1); newMatch.add(jj - 1); ii--; jj--; }
+    else if (dp[ii - 1][jj] >= dp[ii][jj - 1]) ii--;
+    else jj--;
+  }
+  const build = (chars: string[], matched: Set<number>) => {
+    const segs: { text: string; hi: boolean }[] = [];
+    let cur = '', curHi = false;
+    for (let k = 0; k < chars.length; k++) {
+      const hi = !matched.has(k);
+      if (hi !== curHi && cur) { segs.push({ text: cur, hi: curHi }); cur = ''; }
+      cur += chars[k]; curHi = hi;
+    }
+    if (cur) segs.push({ text: cur, hi: curHi });
+    return segs;
+  };
+  return { oldSegs: build(oc, oldMatch), newSegs: build(nc, newMatch) };
+}
+
+/** Group consecutive removed+added pairs for word highlighting */
+function pairChangedLines(lines: DiffLine[]): Map<number, number> {
+  const pairs = new Map<number, number>();
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].type === 'removed') {
+      const removeStart = i;
+      const removed: number[] = [];
+      while (i < lines.length && lines[i].type === 'removed') { removed.push(i); i++; }
+      const added: number[] = [];
+      while (i < lines.length && lines[i].type === 'added') { added.push(i); i++; }
+      const pairLen = Math.min(removed.length, added.length);
+      for (let k = 0; k < pairLen; k++) { pairs.set(removed[k], added[k]); pairs.set(added[k], removed[k]); }
+    } else {
+      i++;
+    }
+  }
+  return pairs;
+}
+
+// ── Unified Diff Viewer Component ──
+
+function UnifiedDiff({ codeBefore, codeAfter, filePath, language }: {
+  codeBefore: string; codeAfter: string; filePath: string; language: string;
+}) {
+  const lines = computeUnifiedDiff(codeBefore, codeAfter);
+  const pairs = pairChangedLines(lines);
+  const removedCount = lines.filter((l) => l.type === 'removed').length;
+  const addedCount = lines.filter((l) => l.type === 'added').length;
+
+  // Precompute word highlights for paired lines
+  const highlights = new Map<number, { text: string; hi: boolean }[]>();
+  pairs.forEach((pairedIdx, idx) => {
+    if (idx < pairedIdx) { // only compute once per pair
+      const { oldSegs, newSegs } = highlightIntraLine(lines[idx].content, lines[pairedIdx].content);
+      highlights.set(idx, oldSegs);
+      highlights.set(pairedIdx, newSegs);
+    }
+  });
+
+  return (
+    <div className="bg-[#0d1117] border border-[#30363d] rounded-md overflow-hidden">
+      {/* File header */}
+      <div className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border-b border-[#30363d]">
+        <span className="material-icons text-sm text-[#8b949e]">description</span>
+        <span className="text-xs font-mono text-[#c9d1d9] font-semibold flex-1 truncate">{filePath}</span>
+        <span className="text-[10px] font-mono text-[#8b949e] uppercase">{language}</span>
+        <div className="flex items-center gap-2 ml-2 text-xs font-mono font-bold">
+          {addedCount > 0 && <span className="text-[#3fb950]">+{addedCount}</span>}
+          {removedCount > 0 && <span className="text-[#f85149]">&minus;{removedCount}</span>}
+        </div>
+      </div>
+
+      {/* Hunk header */}
+      <div className="px-3 py-1 bg-[#1c2433] border-b border-[#30363d] text-xs font-mono text-[#79c0ff]">
+        @@ -{1},{removedCount + lines.filter(l => l.type === 'unchanged').length} +{1},{addedCount + lines.filter(l => l.type === 'unchanged').length} @@
+      </div>
+
+      {/* Diff lines */}
+      <div className="overflow-x-auto">
+        <table className="w-full font-mono text-[11px] leading-[20px] border-collapse">
+          <tbody>
+            {lines.map((line, idx) => {
+              const segs = highlights.get(idx);
+              const isRemoved = line.type === 'removed';
+              const isAdded = line.type === 'added';
+              const isUnchanged = line.type === 'unchanged';
+
+              // Row background
+              const rowBg = isRemoved ? 'bg-[#3d1f1f]' : isAdded ? 'bg-[#1a3326]' : '';
+              // Line number colors
+              const numColor = isRemoved ? 'text-[#f8514966]' : isAdded ? 'text-[#3fb95066]' : 'text-[#484f58]';
+              // Indicator
+              const indicator = isRemoved ? '\u2212' : isAdded ? '+' : ' ';
+              const indicatorColor = isRemoved ? 'text-[#f85149]' : isAdded ? 'text-[#3fb950]' : 'text-transparent';
+              // Content color
+              const contentColor = isRemoved ? 'text-[#ffa198]' : isAdded ? 'text-[#7ee787]' : 'text-[#c9d1d9]';
+
+              return (
+                <tr key={idx} className={`${rowBg} border-0 hover:brightness-110`}>
+                  {/* Old line number */}
+                  <td className={`w-[1px] min-w-[40px] text-right pr-1.5 pl-2 select-none ${numColor} border-r border-[#30363d20]`}>
+                    {line.oldNum ?? ''}
+                  </td>
+                  {/* New line number */}
+                  <td className={`w-[1px] min-w-[40px] text-right pr-1.5 select-none ${numColor} border-r border-[#30363d40]`}>
+                    {line.newNum ?? ''}
+                  </td>
+                  {/* +/- indicator */}
+                  <td className={`w-[1px] min-w-[20px] text-center select-none font-bold ${indicatorColor}`}>
+                    {indicator}
+                  </td>
+                  {/* Code content */}
+                  <td className={`px-2 whitespace-pre-wrap break-all ${contentColor}`}>
+                    {segs ? (
+                      segs.map((seg, si) => (
+                        <span
+                          key={si}
+                          className={seg.hi ? (
+                            isRemoved ? 'bg-[#f851494d] rounded-[2px]' : 'bg-[#3fb9504d] rounded-[2px]'
+                          ) : ''}
+                        >
+                          {seg.text}
+                        </span>
+                      ))
+                    ) : (
+                      line.content
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 interface InsightCardProps {
   rootCause: string;
   team: string;
@@ -164,25 +359,14 @@ export default function ActionableInsights({
           {showDiff && (
             <div className="space-y-3">
               {proposal.code_fixes.map((fix: CodeFix, i: number) => (
-                <div key={i} className="bg-background/60 border border-primary/10 rounded-lg overflow-hidden">
-                  <div className="flex items-center gap-2 px-3 py-1.5 bg-primary/5 border-b border-primary/10">
-                    <span className="material-icons text-xs text-primary/60">description</span>
-                    <span className="text-[10px] font-mono text-primary/80">{fix.file_path}</span>
-                    <span className="text-[9px] font-mono text-text-faint uppercase ml-auto">{fix.language}</span>
-                  </div>
-                  <div className="p-3 font-mono text-[11px] leading-relaxed overflow-x-auto">
-                    {fix.code_before.split('\n').map((line, j) => (
-                      <div key={`b-${j}`} className="text-danger/80 bg-danger/5 px-1 -mx-1 rounded-sm">
-                        <span className="text-danger/40 select-none mr-2">-</span>{line}
-                      </div>
-                    ))}
-                    {fix.code_after.split('\n').map((line, j) => (
-                      <div key={`a-${j}`} className="text-success/80 bg-success/5 px-1 -mx-1 rounded-sm">
-                        <span className="text-success/40 select-none mr-2">+</span>{line}
-                      </div>
-                    ))}
-                  </div>
-                  <div className="px-3 py-2 text-[10px] text-text-muted border-t border-primary/10">
+                <div key={i}>
+                  <UnifiedDiff
+                    codeBefore={fix.code_before}
+                    codeAfter={fix.code_after}
+                    filePath={fix.file_path}
+                    language={fix.language}
+                  />
+                  <div className="px-3 py-2 text-[10px] text-text-muted bg-[#0d1117] border border-t-0 border-[#30363d] rounded-b-md -mt-[1px]">
                     {fix.explanation}
                   </div>
                 </div>

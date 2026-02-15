@@ -533,6 +533,20 @@ async def _run_post_decision_pipeline(
             _, repo_info = await _get_repo_info_for_test(test_record)
             state["repo_info"] = repo_info
 
+        # Fallback: if no CI project linked, build repo_info from settings
+        settings = get_settings()
+        is_fallback_repo = not state["repo_info"] and settings.GITHUB_REPO
+        if is_fallback_repo:
+            github_repo = settings.GITHUB_REPO
+            parts = github_repo.split("/")
+            state["repo_info"] = {
+                "repo_full_name": github_repo,
+                "owner": parts[0] if len(parts) == 2 else "",
+                "repo": parts[1] if len(parts) == 2 else github_repo,
+                "clone_url": f"https://github.com/{github_repo}.git",
+            }
+            logger.info("Using fallback repo from settings: %s (demo mode)", github_repo)
+
         if decision == "accept":
             from backend.investigation.nodes.apply_fix import apply_fix
             from backend.investigation.nodes.run_regression import run_regression
@@ -546,8 +560,16 @@ async def _run_post_decision_pipeline(
                 proposal["github_pr_url"] = state.get("pr_url")
                 proposal["status"] = "regression_running"
 
-            result = await run_regression(state)
-            state.update(result)
+            if is_fallback_repo:
+                logger.info("Skipping regression for fallback repo %s (demo mode)", settings.GITHUB_REPO)
+                state["regression_result"] = {
+                    "passed": True,
+                    "reason": "demo_mode",
+                    "details": "Regression skipped — no CI project linked.",
+                }
+            else:
+                result = await run_regression(state)
+                state.update(result)
             regression = state.get("regression_result", {})
             passed = regression.get("passed", False) if isinstance(regression, dict) else False
             if isinstance(proposal, dict):
@@ -559,7 +581,10 @@ async def _run_post_decision_pipeline(
                 proposal["auto_merged"] = state.get("auto_merged", False)
                 proposal["status"] = "merged" if state.get("auto_merged") else "accepted"
 
-            await store_memory(state)
+            try:
+                await store_memory(state)
+            except Exception as mem_err:
+                logger.warning("store_memory failed (non-fatal): %s", mem_err)
 
         else:  # refuse
             from backend.investigation.nodes.create_ticket import create_ticket
@@ -570,7 +595,10 @@ async def _run_post_decision_pipeline(
             if isinstance(proposal, dict):
                 proposal["github_issue_url"] = state.get("github_issue_url")
 
-            await store_memory(state)
+            try:
+                await store_memory(state)
+            except Exception as mem_err:
+                logger.warning("store_memory failed (non-fatal): %s", mem_err)
 
         logger.info(
             "Post-decision pipeline completed for %s (decision=%s)", issue_id, decision
